@@ -43,7 +43,30 @@ DDR3 --AXI--> SoC/DDRC；video_scanout --> 双行缓冲 --> dvi_encoder/encode -
 | `riscv_hdmi.xml` | Efinity 工程（顶层 `ddr3_example_top`，IP `soc`） |
 | `riscv_hdmi.peri.xml` | 引脚 / PLL / LVDS 配置；`riscv_hdmi.sdc` 时序约束 |
 | `tests/tb_video.sv`、`tests/simulation.log` | 扫描输出像素级仿真与结果 |
-| `build_firmware.ps1`、`build_fpga.ps1`、`run_on_board.py` | 固件编译、整包编译、JTAG 下载+串口采集 |
+| `scripts/` | 所有可执行脚本（见下） |
+
+## 目录结构
+
+```
+riscv_hdmi/
+├─ riscv_hdmi.xml              Efinity 工程（顶层 ddr3_example_top，IP soc）
+├─ riscv_hdmi.peri.xml         引脚 / PLL / LVDS 配置
+├─ riscv_hdmi.sdc              时序约束（由 update_constraints.py 生成）
+├─ EfxSapphireSoc..._symbol{0..3}.bin   4 个 RAM 初始化文件（**必须在工程根**，见下）
+├─ rtl/                        21 个参与编译的 RTL（自研 + 加密 DDR 控制器）
+├─ firmware/                   自研裸机固件（start.S / main.c / link.ld）
+├─ bsp/                        易灵思官方 BSP 头文件（仅 soc.h 被固件使用）
+├─ ip/soc/                     易灵思生成的 Sapphire IP（soc.v + RAM 初始化副本）
+├─ embedded_sw/                官方 BSP/驱动/示例（coremark/dhrystone/memTest）
+├─ tests/                      仿真 testbench 与日志
+├─ scripts/                    构建、下载、约束、工程修补脚本
+├─ logs/  outflow/  work_syn/  work_pnr/  work_dbg/  ooc/   构建与运行产物（git 忽略）
+└─ README.md  AGENTS.md
+```
+
+**为什么 4 个 `EfxSapphireSoc..._symbolN.bin` 必须留在工程根**：`ip/soc/soc.v` 与 netlist 里的 `$readmemb("EfxSapphireSoc..._symbolN.bin", ...)` 用的是**裸文件名**，Efinity 从工程根按文件名解析；`scripts/build_firmware.ps1` 同时写工程根、`ip/soc`、`ip/soc/source/hardware/netlist` 三处，保证无论从哪里解析都是同一份固件。同理 `riscv_hdmi.xml`/`.peri.xml`/`.sdc` 是工程文件、`bsp/` 由 `-I bsp\include` 引用，都不能移出根目录。
+
+**`scripts/` 内容**：`build_firmware.ps1`（编译固件并写 RAM 初始化）、`build_fpga.ps1`（整包编译）、`open_project.cmd`（打开 GUI 工程）、`run_on_board.py`（JTAG 下载+串口采集）、`update_constraints.py`（从 `outflow/*.pt.sdc` 生成 `riscv_hdmi.sdc`）、`fix_project.py`（调整 xml 中 design_file 顺序）、`inspect_boot.cfg` + `cpu0.yaml`（OpenOCD 查启动邮箱/寄存器，配套使用）。所有脚本都以自身位置推导工程根，从任意目录调用都行。
 
 ## 地址与寄存器（改动前务必确认）
 
@@ -77,16 +100,16 @@ APB 基址 `0xF8100000`；`apb_paddr[15:8]==0x01` 选中视频寄存器（即 `0
 setx EFINITY_HOME "E:\Efinity"
 setx EFINITY_RISCV_TOOLCHAIN "E:\RISCV\toolchain\bin"   # 改完重开终端
 
-.\build_fpga.ps1
-cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\python.exe" run_on_board.py'
+.\scripts\build_fpga.ps1
+cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\python.exe" scripts\run_on_board.py'
 ```
 
-- `build_fpga.ps1`：先跑 `build_firmware.ps1`，再 `call setup.bat && call efx_run.bat riscv_hdmi.xml --flow compile`。**显式先调 setup.bat**，因为 `efx_run.bat` 在 `EFINITY_HOME` 已定义时会跳过自举，导致 PYTHONHOME/PATH 未初始化。
-- `build_firmware.ps1`：用 `EFINITY_RISCV_TOOLCHAIN` 下的 gcc/objcopy 得到 `firmware/build/blit.bin`，再按字节道写成 `EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol{0..3}.bin`，共写入 3 处目录（工程根、`ip/soc`、`ip/soc/source/hardware/netlist`）。
-- **重新 Generate IP 会覆盖 RAM 初始化文件，之后必须先跑 `build_firmware.ps1` 再编译 FPGA。**
-- 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行；`outflow/riscv_hdmi.hex` 走 SPI Active（掉电自启，会替换上电程序）。`run_on_board.py` 用 `EFINITY_HOME` 定位 `pgm\bin\ftdi_pgm.bat`，缺变量时在 `import serial` 之前就报错。
-- 改引脚/PLL 后：Efinity 生成 Interface → 跑 `update_constraints.py` 更新生成约束 → 复核时钟域分组 → 完整编译。
-- **2026-09-11 实测**：`build_fpga.ps1` 在环境变量下跑通全流程（map/interface/pnr/pgm 全 PASS），生成 `outflow/riscv_hdmi.bit`/`.hex`，时序无负 slack（最小 +0.026 ns）。这也验证了删除死代码不影响综合。
+- `scripts/build_fpga.ps1`：先跑 `scripts/build_firmware.ps1`，再 `call setup.bat && call efx_run.bat riscv_hdmi.xml --flow compile`。**显式先调 setup.bat**，因为 `efx_run.bat` 在 `EFINITY_HOME` 已定义时会跳过自举，导致 PYTHONHOME/PATH 未初始化。脚本以自身位置推导工程根（`$PSScriptRoot` 上一级）。
+- `scripts/build_firmware.ps1`：用 `EFINITY_RISCV_TOOLCHAIN` 下的 gcc/objcopy 得到 `firmware/build/blit.bin`，再按字节道写成 `EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol{0..3}.bin`，共写入 3 处目录（**工程根**、`ip/soc`、`ip/soc/source/hardware/netlist`）。
+- **重新 Generate IP 会覆盖 RAM 初始化文件，之后必须先跑 `scripts/build_firmware.ps1` 再编译 FPGA。**
+- 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行；`outflow/riscv_hdmi.hex` 走 SPI Active（掉电自启，会替换上电程序）。`scripts/run_on_board.py` 用 `EFINITY_HOME` 定位 `pgm\bin\ftdi_pgm.bat`，缺变量时在 `import serial` 之前就报错。
+- 改引脚/PLL 后：Efinity 生成 Interface → 跑 `scripts/update_constraints.py` 更新生成约束 → 复核时钟域分组 → 完整编译。
+- **2026-09-11 实测**：`scripts/build_fpga.ps1` 在环境变量下跑通全流程（map/interface/pnr/pgm 全 PASS），生成 `outflow/riscv_hdmi.bit`/`.hex`，时序无负 slack（最小 +0.026 ns）。这也验证了删除死代码不影响综合。
 
 ## 已验证 / 现状
 

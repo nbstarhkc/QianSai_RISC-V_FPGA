@@ -1,5 +1,5 @@
 from pathlib import Path
-p=Path(__file__).resolve().parent
+p=Path(__file__).resolve().parent.parent
 s=(p/'outflow/riscv_hdmi.pt.sdc').read_text()
 lines=['# Based on Efinity 2026.1 I3 Interface Designer output.']
 for line in s.splitlines():

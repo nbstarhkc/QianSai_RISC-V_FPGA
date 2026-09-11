@@ -2,9 +2,10 @@
 # Requires EFINITY_HOME = the Efinity install root (the directory containing bin\efx_run.bat).
 $ErrorActionPreference='Stop'
 if(-not $env:EFINITY_HOME) { throw 'EFINITY_HOME is not set; point it at your Efinity install root (the directory containing bin\efx_run.bat)' }
-Push-Location $PSScriptRoot
+$root=Split-Path $PSScriptRoot -Parent
+Push-Location $root
 try {
- & .\build_firmware.ps1
+ & (Join-Path $PSScriptRoot 'build_firmware.ps1')
  New-Item -ItemType Directory -Force logs | Out-Null
  $setup=Join-Path $env:EFINITY_HOME 'bin\setup.bat'
  $efxRun=Join-Path $env:EFINITY_HOME 'bin\efx_run.bat'

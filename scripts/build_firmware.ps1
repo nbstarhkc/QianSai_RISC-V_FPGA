@@ -6,7 +6,8 @@ $toolchain=$env:EFINITY_RISCV_TOOLCHAIN
 $compiler=Join-Path $toolchain 'riscv-none-elf-gcc.exe'
 $size=Join-Path $toolchain 'riscv-none-elf-size.exe'
 $objcopy=Join-Path $toolchain 'riscv-none-elf-objcopy.exe'
-Push-Location $PSScriptRoot
+$root=Split-Path $PSScriptRoot -Parent
+Push-Location $root
 try {
  New-Item -ItemType Directory -Force firmware\build | Out-Null
  & $compiler -march=rv32im_zicsr_zifencei -mabi=ilp32 -Os -ffreestanding -fno-builtin -fno-pic -msmall-data-limit=0 -Wall -Wextra -Werror -nostdlib -nostartfiles -I bsp\include '-Wl,--no-relax' '-Wl,-T,firmware/link.ld' '-Wl,-Map,firmware/build/blit.map' firmware\start.S firmware\main.c -o firmware\build\blit.elf
@@ -15,11 +16,11 @@ try {
  & $objcopy -O binary firmware\build\blit.elf firmware\build\blit.bin
  if($LASTEXITCODE -ne 0) { throw 'Firmware binary conversion failed' }
  # Byte lanes match the official BmbOnChipRam $readmemb initialization.
- $payload=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'firmware/build/blit.bin'))
+ $payload=[IO.File]::ReadAllBytes((Join-Path $root 'firmware/build/blit.bin'))
  if($payload.Length -gt 3072) { throw 'Firmware exceeds the 3 KiB code allocation' }
  $ramImage=New-Object byte[] 4096
  [Array]::Copy($payload,$ramImage,$payload.Length)
- $initDirs=@($PSScriptRoot,(Join-Path $PSScriptRoot 'ip/soc'),(Join-Path $PSScriptRoot 'ip/soc/source/hardware/netlist'))
+ $initDirs=@($root,(Join-Path $root 'ip/soc'),(Join-Path $root 'ip/soc/source/hardware/netlist'))
  foreach($lane in 0..3) {
   $lines=for($word=0;$word -lt 1024;$word++) { [Convert]::ToString($ramImage[$word*4+$lane],2).PadLeft(8,'0') }
   foreach($initDir in $initDirs) {

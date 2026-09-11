@@ -16,7 +16,7 @@ if not efinity_home: raise SystemExit('EFINITY_HOME is not set; point it at your
 
 import serial
 
-root=Path(__file__).resolve().parent
+root=Path(__file__).resolve().parent.parent
 os.chdir(root)
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--port',default='COM11')

@@ -4,4 +4,4 @@ if not defined EFINITY_HOME (
   exit /b 1
 )
 call "%EFINITY_HOME%\bin\setup.bat"
-start "" "%EFINITY_HOME%\bin\efinity.exe" --project "%~dp0riscv_hdmi.xml"
+start "" "%EFINITY_HOME%\bin\efinity.exe" --project "%~dp0..\riscv_hdmi.xml"

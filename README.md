@@ -4,7 +4,7 @@ RISC-V 控制图像搬运并输出 HDMI
 
 ## 从文件夹打开
 
-进入本目录，双击 **`open_project.cmd`**。它会用已安装的 Efinity 打开 `riscv_hdmi.xml`。
+进入本目录，双击 **`scripts\open_project.cmd`**。它会用已安装的 Efinity 打开 `riscv_hdmi.xml`。
 
 也可以先启动 Efinity，选择 **File → Open Project**，选择本目录的 `riscv_hdmi.xml`。不要直接双击 XML 让 Windows 按默认关联打开，也不要把 `firmware/build/blit.elf` 当作 EDA 工程。
 
@@ -55,7 +55,7 @@ flowchart LR
 
 在原 `riscv_blit` 上增加了 `rtl/video_scanout.v`、`rtl/axi_read_mux.v` 和 HDMI TX 接口；TMDS 编码复用资料包彩条例程。
 
-工程中官方 Sapphire IP 已由 Efinity 2026.1 重新生成到 **v3.4.1**，未自行实现 CPU 内核。原生成配置保留 RV32IM、100 MHz 和片上 4 KiB RAM。重新 Generate IP 会替换 RAM 初始化文件；生成之后必须运行 `build_firmware.ps1` 再编译 FPGA。
+工程中官方 Sapphire IP 已由 Efinity 2026.1 重新生成到 **v3.4.1**，未自行实现 CPU 内核。原生成配置保留 RV32IM、100 MHz 和片上 4 KiB RAM。重新 Generate IP 会替换 RAM 初始化文件；生成之后必须运行 `scripts\build_firmware.ps1` 再编译 FPGA。
 
 | DDR 地址 | 内容 |
 | --- | --- |
@@ -81,19 +81,19 @@ setx EFINITY_HOME "E:\Efinity"                       # Efinity 安装根目录�
 setx EFINITY_RISCV_TOOLCHAIN "E:\RISCV\toolchain\bin" # 含 riscv-none-elf-gcc.exe 的目录
 ```
 
-改完需重开终端生效。`build_fpga.ps1`、`build_firmware.ps1`、`open_project.cmd`、`run_on_board.py` 都从这两个变量取路径，缺任何一个都会明确报错。
+改完需重开终端生效。`scripts\` 下的构建与下载脚本都从这两个变量取路径，缺任何一个都会明确报错。
 
 在本目录 PowerShell 执行：
 
 ```powershell
-.\build_fpga.ps1
-cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\python.exe" run_on_board.py'
+.\scripts\build_fpga.ps1
+cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\python.exe" scripts\run_on_board.py'
 ```
 
 
 第二步只做 JTAG 临时下载并收集约 10 秒串口，结束后 CPU 保持运行。不要用它验证是否从 Flash 启动。它与旧工程的脚本不同，不会在检查后暂停 CPU。
 
-如果修改了引脚/PLL，先在 Efinity 生成 Interface 输出，再运行 `update_constraints.py` 更新相应生成约束，复核时钟域分组后重新完整编译。
+如果修改了引脚/PLL，先在 Efinity 生成 Interface 输出，再运行 `scripts\update_constraints.py` 更新相应生成约束，复核时钟域分组后重新完整编译。
 
 ## 视频寄存器
 

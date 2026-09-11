@@ -1,6 +1,6 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
-p=Path(__file__).resolve().parent/'riscv_hdmi.xml'
+p=Path(__file__).resolve().parent.parent/'riscv_hdmi.xml'
 ns='http://www.efinixinc.com/enf_proj'
 ET.register_namespace('efx',ns)
 ET.register_namespace('xsi','http://www.w3.org/2001/XMLSchema-instance')
