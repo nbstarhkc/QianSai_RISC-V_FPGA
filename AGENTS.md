@@ -172,6 +172,16 @@ FileNotFoundError: .../riscv_hdmi/debug_profile.wizard.json
 
 **官方 demo 的做法（供参考）**：`C:\Users\31212\Desktop\Ti60F225_DemoBoard_v4` 下 17 个工程含 `<efx:debugger>` 段，规律是 `auto_instantiation=on` 一定配有真实存在的 `debug_profile.wizard.json`（内含 `debug_cores` + 绑定 `selected_nets` 到具体信号，如 17_uart_demo 抓 `rx_data/rx_valid/rxd`）；不想要调试器时改为 `off`（如 01_key、05_lvds、07_csi2dsi），profile 名可原样保留。**不存在"on 但文件缺失"的合法状态**——那正是本工程原来报错的原因。若将来要启用调试，需用 GUI 的 Debugger Wizard 生成 profile（选中要观测的信号），而不是手写。
 
+**3. 启动 Efinity 报 `Failed to bind to address 127.0.0.1:60342`（2026-09-12，环境问题，与工程无关）**
+现象：GUI 启动时 `Starting Efinity IP Manager RPC Service...` → `Error in Starting IPM RPC Server. Failed to bind to address 127.0.0.1:60342` → `IP Manager RPC Server Not Connected.`；此时 `efinity.exe` 对 60342 一直 `SYN_SENT`，而 `netstat` 显示 60342 **无人监听**。
+
+根因：Efinity 每次启动用 `efinity_plugin/IpmRpc.py::get_free_port_number()`（`bind(("127.0.0.1",0))` 取临时端口）**动态**选 IPM gRPC 端口，没有固定端口配置；本次选中的 60342 落在 **Windows 保留（excluded）TCP 端口区间 `60334–60433`** 内，普通程序 bind 被拒（WSAEACCES），于是"无人占用却绑定失败"。保留区间由 Hyper-V/WSL2/HNS 产生（本机装有 WSL2 Ubuntu-24.04，`hns`/`vmcompute`/`winnat` 在运行）。`netsh int ipv4 show excludedportrange protocol=tcp` 可见多条 `57970-58069`、`60234-61133` 等区间。之前 6 次启动都成功（选到了未保留端口），故属偶发。
+
+处理：
+- 立即可用：**关掉并重启 Efinity**，会重新随机选端口，通常立刻恢复（无需管理员）。或在**管理员** PowerShell 里 `net stop winnat && net start winnat` 让 HNS 重排保留区间（会短暂中断 WSL/Docker 的网络）。
+- 影响面：只影响 GUI 的 IP Manager（Generate IP / IP 设置）。`scripts/build_fpga.ps1` 走 `efx_run.bat` 批量流程、**不启动 ipm_server**，故编译出 bit 不受影响；本项目 soc IP 已生成，日常编译无需 IPM。
+
+
 **2. 脚本曾硬编码 `D:\Efinity`，本机 Efinity 装在 `E:\Efinity`（2026-09-11 已修复）**
 原先 `open_project.cmd`、`build_fpga.ps1`、`build_firmware.ps1`、`run_on_board.py` 都写死 `D:\Efinity\...`，而该机器上 `D:\Efinity` 不存在。现已全部改为读 `EFINITY_HOME` / `EFINITY_RISCV_TOOLCHAIN` 环境变量（见上一节）。
 
