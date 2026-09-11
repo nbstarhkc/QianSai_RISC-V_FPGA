@@ -168,6 +168,10 @@ FileNotFoundError: .../riscv_hdmi/debug_profile.wizard.json
 ```
 设计里**没有任何 `mark_debug` 属性或调试核**（`outflow/debug_profile.mark_debug.json` 的 `selected_nets` 为空），故最稳做法是把 `auto_instantiation` 改为 `off`（或补一个有效 profile）。约 20:08 的 `--flow compile` 能成功，是因为文件缺失时 `debug_profile` 保持 None、不触发调试步骤。
 
+**已于 2026-09-11 修复**：`riscv_hdmi.xml` 的 `auto_instantiation` 由 `on` 改为 `off`（`profile` 名保留，与官方 demo 的关法一致）。用 Python 复刻 `efx_run.py` 的 `check_and_set_auto_dbg_mark_dbg` 与 `ProjectMeta.IsDebuggerEnabled` 验证：两者均返回不启用，GUI 调试流程与 `compile`/`dbg_auto` 都不会再碰缺失的 profile。
+
+**官方 demo 的做法（供参考）**：`C:\Users\31212\Desktop\Ti60F225_DemoBoard_v4` 下 17 个工程含 `<efx:debugger>` 段，规律是 `auto_instantiation=on` 一定配有真实存在的 `debug_profile.wizard.json`（内含 `debug_cores` + 绑定 `selected_nets` 到具体信号，如 17_uart_demo 抓 `rx_data/rx_valid/rxd`）；不想要调试器时改为 `off`（如 01_key、05_lvds、07_csi2dsi），profile 名可原样保留。**不存在"on 但文件缺失"的合法状态**——那正是本工程原来报错的原因。若将来要启用调试，需用 GUI 的 Debugger Wizard 生成 profile（选中要观测的信号），而不是手写。
+
 **2. 脚本曾硬编码 `D:\Efinity`，本机 Efinity 装在 `E:\Efinity`（2026-09-11 已修复）**
 原先 `open_project.cmd`、`build_fpga.ps1`、`build_firmware.ps1`、`run_on_board.py` 都写死 `D:\Efinity\...`，而该机器上 `D:\Efinity` 不存在。现已全部改为读 `EFINITY_HOME` / `EFINITY_RISCV_TOOLCHAIN` 环境变量（见上一节）。
 
