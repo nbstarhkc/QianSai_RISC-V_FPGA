@@ -1,0 +1,106 @@
+# 项目记忆：riscv_hdmi
+
+本文件是 ZCode 在本工程的项目级指令/记忆。开工前先读它，再读 `README.md` 与相关源码。
+
+## 目标（赛题二）
+
+2026 全国大学生嵌入式芯片与系统设计竞赛·易灵思 FPGA 创新设计赛道
+**赛题二《基于 RISC-V 与 FPGA 异构架构的 2D 图形渲染加速引擎》**。
+
+题目出处：桌面 `efinix.pdf`（选题指南，赛题二在第 7–9 页）。器件手册：桌面 `ti60-ds-v3.8.pdf`。
+提示词里说的"各种 demo"在 `C:\Users\31212\Desktop\Ti60F225_DemoBoard_v4`（官方例程与原理图，非本工程源码）。
+
+题目要点（用于对照完成度）：
+- 基础：硬件 BitBlt 引擎解析"操作类型/源/目的/宽/高"指令；支持 Block Copy 与 Solid Fill；标准 VGA/HDMI 时序 ≥640×480@60Hz；突发传输 + 内部 FIFO；CPU 用 C 驱动配寄存器并做双缓冲防撕裂；Demo 需在屏上对比"纯软件 CPU 渲染 vs 硬件加速"的帧率。
+- 高阶：硬件 Alpha 混合（前景×α + 背景×(1−α)）、颜色键控去背（跳过透明色）、高负载互动游戏 Demo 并挑战稳定 60 FPS 下的同屏精灵数量极限。
+
+## 系统架构
+
+单颗 Ti60F225 上：官方 Sapphire RISC-V 软核（RV32IM、100 MHz、片上 4 KiB RAM）跑裸机 C，通过 APB 下发指令；自定义加速器读/写 DDR3 帧缓存；扫描输出模块逐行取 DDR 并经 TMDS 编码送到板载 HDMI TX。
+
+```
+CPU(Sapphire) --APB--> blit_dma(Fill/Copy) --AXI写--> DDR3
+CPU --APB换帧--> video_scanout --AXI读--> axi_read_mux <--AXI读-- blit_dma
+DDR3 --AXI--> SoC/DDRC；video_scanout --> 双行缓冲 --> dvi_encoder/encode --> TMDS --> HDMI TX
+```
+
+顶层 `rtl/ddr3_example_top.v` 把 CPU、DDR、加速器、扫描输出、HDMI 连在一起。官方 Sapphire IP 由 Efinity 2026.1 生成在 `ip/soc/`，**不自实现 CPU 内核**。
+
+## 关键文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `firmware/start.S`、`firmware/main.c` | 裸机程序：启动、搬图案、双缓冲呈现、逐帧校验、串口上报 |
+| `firmware/link.ld` | RAM 起始 `0xF9000000`，**代码仅 3 KiB**，高 1 KiB 留给栈/邮箱 |
+| `rtl/blit_dma.v` | Fill/Copy 引擎，APB3 + AXI4 INCR，16 字 FIFO，burst ≤16，4 KB 边界拆分，COPY 禁止重叠 |
+| `rtl/video_scanout.v` | 640×480 扫描、VBlank 换帧、DDR 行预取、双行缓存、显示状态计数 |
+| `rtl/axi_read_mux.v` | 显示读与搬运读仲裁，锁定整个 burst 归属，优先扫描输出 |
+| `rtl/hdmi/dvi_encoder.v`、`encode.v` | TMDS 8b/10b 编码（复用官方例程） |
+| `riscv_hdmi.xml` | Efinity 工程（顶层 `ddr3_example_top`，IP `soc`） |
+| `riscv_hdmi.peri.xml` | 引脚 / PLL / LVDS 配置；`riscv_hdmi.sdc` 时序约束 |
+| `tests/tb_video.sv`、`tests/simulation.log` | 扫描输出像素级仿真与结果 |
+| `build_firmware.ps1`、`build_fpga.ps1`、`run_on_board.py` | 固件编译、整包编译、JTAG 下载+串口采集 |
+
+## 地址与寄存器（改动前务必确认）
+
+DDR（DMA 仅限 `0x00100000..0x003FFFFF`）：
+- `0x00100000..0x0022BFFF` 帧缓冲 0；`0x00230000..0x0035BFFF` 帧缓冲 1（各 640×480×4，STRIDE=2560）
+- `0x00360000..0x00363FFF` 64×64 ARGB8888 精灵原图
+
+APB 基址 `0xF8100000`；`apb_paddr[15:8]==0x01` 选中视频寄存器（即 `0xF8100100`），否则选搬运寄存器。
+
+- Blit：`00` ID=`0x424c5431`；`04` 状态{ddr_ready,error,done,busy}；`08` 控制(bit0 start, bit1 clear)；`0c` op(1=Fill,2=Copy)；`10` src；`14` dst；`18` width；`1c` height；`20` src stride；`24` dst stride；`28` color；`2c` cycles；`30` pixels；`34` error_code；`38` sequence_id；`3c` scratch。
+- Video：`00` ID=`0x56494431`；`04` 状态{locked,pending,enabled}；`08` NEXT_BASE（只允许 FB0/FB1）；`0c` PRESENT(写 1)；`10` FRONT_BASE；`14` SCAN_FRAMES；`18` UNDERFLOW_LINES；`1c` AXI_ERRORS；`20` FETCHED_LINES。
+- 调试邮箱 `0xF9000E00`：`0x12340001` 启动、`0x600dc0de` 运行中、`0xdead....`/`FAIL=` 失败；后续字放 frame/scan/underflow/axi/front。
+- 串口：`SYSTEM_UART_0_IO_CTRL`，波特率分频 107，COM11 / 115200 8N1。
+
+## 时钟
+
+- 输入 `clk_25m` 25 MHz。`clk_100m`（DDR/core 域）、`clk_25m` 像素域。
+- 像素时钟 `hdmi_tx_slow_clk` = 25.000 MHz，总时序 800×525 → **59.52 Hz（非严格 60）**；`hdmi_tx_fast_clk` = 125 MHz。
+- 官方固定布线有"HDMI 时钟与 DDR 时钟相邻"的耦合警告，不要靠改引脚掩盖。
+
+## 构建 / 下载
+
+在本目录 PowerShell：
+
+```powershell
+.\build_fpga.ps1
+cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python311\bin\python.exe" run_on_board.py'
+```
+
+- 工具链：Efinity `D:\Efinity\2026.1`；RISC-V GCC `D:\Efinity\efinity-riscv-ide-2026.1\toolchain\bin`。
+- `build_firmware.ps1` 先用 `objcopy` 得到 `firmware/build/blit.bin`，再按字节道写成 `EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol{0..3}.bin`，共写入 3 处目录（工程根、`ip/soc`、`ip/soc/source/hardware/netlist`）。
+- **重新 Generate IP 会覆盖 RAM 初始化文件，之后必须先跑 `build_firmware.ps1` 再编译 FPGA。**
+- 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行；`outflow/riscv_hdmi.hex` 走 SPI Active（掉电自启，会替换上电程序）。
+- 改引脚/PLL 后：Efinity 生成 Interface → 跑 `update_constraints.py` 更新生成约束 → 复核时钟域分组 → 完整编译。
+
+## 已验证 / 现状
+
+- ModelSim `tb_video.sv`：614400 个来自 DDR 的像素逐点比对、VBlank 换帧、随机背压、与 DMA 并发读路由，0 丢行（`tests/simulation.log`）。
+- 综合/布局布线/配置生成通过；`outflow/riscv_hdmi.timing.rpt` core setup slack +3.556 ns、像素域 setup +35.776 ns，均正。
+- 板上 JTAG 下载成功，连续 ≥600 帧，串口 `UNDERFLOW=0`、`AXI errors=0`（`logs/latest_run.txt` 指向的记录）。
+- **物理 HDMI 出图尚未实拍确认**（当时未接显示器）；编译/仿真/板上计数不能替代显示器证据。
+
+## 对照赛题二的缺口（当前工作重点）
+
+基础已基本达标：指令解析、Copy/Fill、DDR 突发+内部 FIFO、C 驱动、VBlank 双缓冲都在。
+
+未完成/需加强：
+1. **严格 60 Hz**：现为 25.000 MHz → 59.52 Hz；标准 640×480@60 用 25.175 MHz，改 `pll_hdmi` 分频即可。
+2. **屏上"软/硬件帧率对比"Demo 缺失**（题目明确要求）。
+3. **高阶三项全未开始**：硬件 Alpha 混合、颜色键控去背、高负载游戏 + 同屏元素极限 + 稳定 60 FPS。
+4. Demo 偏弱：现只有单个 64×64 精灵往返，无大批方块/大图切换场景。
+5. `main.c` 每帧逐像素读回校验右图，是 CPU 密集操作，与"把 CPU 从搬运中解放出来"的叙事相悖；且 `dma_irq` 已接 `userInterruptA`，但固件清 `mie`/`mstatus` 纯轮询。
+6. 物理 HDMI 出图仍需接显示器确认。
+
+做 Alpha 混合的关键约束：`blit_dma` 目前只有"一读一写"通道，Fill 不产生读；混合需要背景读端口，`axi_read_mux` 也需同步扩展，否则显示会被饿死。Color Keying 可先用"命中键色时按字准备 wstrb 屏蔽"的简化实现起步。
+
+## 约定与注意
+
+- 不手写 CPU 内核；官方 IP 保持 Efinity 生成流程。
+- 固件不得超 3 KiB；帧呈现地址只允许 FB0/FB1；DMA 地址限定 `0x00100000..0x003FFFFF`，COPY 不可重叠。
+- 读通道仲裁改动必须保证扫描输出不被饿死，且不得中途改变已接受 burst 的归属。
+- 跨时钟域沿用现有方式：持数据握手 + 同步器 + 双端口 RAM；时序报告不等于完整 CDC 签核。
+- 日志里可能出现旧机器绝对路径（`C:\Users\Eren_change\...`），换机/重生成 IP 时留意。
+- 汇报现状要区分：仿真通过 / 板上计数 / 物理显示器实拍，三者不可互相替代。

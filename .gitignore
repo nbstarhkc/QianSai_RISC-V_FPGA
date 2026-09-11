@@ -1,0 +1,39 @@
+# ============================================================
+# riscv_hdmi — Efinity / RISC-V 工程
+# 只跟踪源码、约束、脚本、官方 BSP 与 IP；忽略构建与运行产物。
+# ============================================================
+
+# --- Efinity 构建输出 ---
+/outflow/
+/work_syn/
+/work_pnr/
+/work_dbg/
+/work_pt/
+/ooc/
+
+# --- ModelSim 仿真工作目录与产物 ---
+/tests/work/
+*.ppm
+*.vcd
+*.wlf
+*.qdb
+*.qtl
+*.qpg
+*.vstf
+transcript
+vsim.wlf
+
+# --- 固件编译产物（由 build_firmware.ps1 生成）---
+/firmware/build/
+
+# --- 板上运行日志（由 run_on_board.py 生成）---
+/logs/
+
+# --- 编辑器 / 操作系统杂项 ---
+Thumbs.db
+desktop.ini
+.DS_Store
+*.swp
+*.bak
+*.tmp
+*~

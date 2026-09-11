@@ -1,0 +1,110 @@
+# RISC-V 控制图像搬运并输出 HDMI
+
+## 从文件夹打开
+
+进入本目录，双击 **`open_project.cmd`**。它会用已安装的 Efinity 打开 `riscv_hdmi.xml`。
+
+也可以先启动 Efinity，选择 **File → Open Project**，选择本目录的 `riscv_hdmi.xml`。不要直接双击 XML 让 Windows 按默认关联打开，也不要把 `firmware/build/blit.elf` 当作 EDA 工程。
+
+本目录绝对路径：`C:\Users\Eren_change\Desktop\some_document\code\2026qs\demo_runs\riscv_hdmi`。
+
+## 现在能看到什么
+
+HDMI TX 接显示器的 HDMI 输入，显示器选择对应输入源。该程序持续输出：
+
+- 640×480 画面，深灰底、顶部绿色条、底部蓝色条、中间竖线。
+- 左边固定显示一个 64×64 的四色图案。
+- 右边的相同图案水平往返移动。
+
+CPU 先在 DDR 中生成位图，再通过 APB 下发硬件 Fill/Copy 命令。两幅图案的像素都来自 DDR；右图的位置变化通过硬件复制到后缓冲完成。CPU 在每次呈现前逐像素校验右图，显示模块在 VBlank 才切换前后缓冲。
+
+目前像素时钟 25.000 MHz，800×525 总时序，实际刷新率约 **59.524 Hz**。这是 HDMI 显示联调版本，尚不是赛题最终的严格 60 Hz 性能测试或完整游戏。
+
+## 下载与 Flash
+
+| 用途 | 文件 | Programmer 模式 |
+| --- | --- | --- |
+| 临时运行 | `outflow/riscv_hdmi.bit` | JTAG |
+| 掉电保存、上电自启 | `outflow/riscv_hdmi.hex` | SPI Active using JTAG Bridge（与此前成功固化彩条相同） |
+
+目标器件为 Ti60F225，JTAG ID `0x10660A79`。Flash 镜像已经包含软核启动 RAM 内的 C 程序，无需额外烧录 ELF。Flash 固化会替换原来上电运行的程序。
+
+烧录后等待校验成功，再断电重新上电测试 Flash 启动。当前已执行的是 JTAG 临时下载，**未替用户写 Flash**。程序持续显示和输出串口状态，因此串口开晚也能看到后续日志。
+
+串口：板载 FT4232H C 通道，目前 COM11，115200、8N1、无流控。每 120 次换帧输出 `COPY VERIFIED; HDMI RUNNING`，以及 PRESENT、SCAN、UNDERFLOW、AXI errors。正常后两项均为零。
+
+## 模块连接
+
+```mermaid
+flowchart LR
+    CPU[官方 Sapphire RISC-V + C 程序] -->|APB 命令| BLIT[Fill / Copy 引擎]
+    CPU -->|VBlank 呈现请求| VIDEO[帧缓存扫描]
+    CPU <-->|读写校验| SOC[官方 SoC 总线]
+    BLIT -->|AXI 写| SOC
+    BLIT -->|AXI 读| MUX[读通道仲裁]
+    VIDEO -->|AXI 读| MUX
+    MUX --> SOC
+    SOC <--> DDRC[官方 DDR3 控制器]
+    DDRC <--> DDR[DDR3：图案与双缓冲]
+    VIDEO --> LINES[双行缓冲]
+    LINES --> TMDS[官方例程 TMDS 编码与 LVDS 串行输出]
+    TMDS --> HDMI[板载 HDMI TX]
+```
+
+在原 `riscv_blit` 上增加了 `rtl/video_scanout.v`、`rtl/axi_read_mux.v` 和 HDMI TX 接口；TMDS 编码复用资料包彩条例程。
+
+工程中官方 Sapphire IP 已由 Efinity 2026.1 重新生成到 **v3.4.1**，未自行实现 CPU 内核。原生成配置保留 RV32IM、100 MHz 和片上 4 KiB RAM。重新 Generate IP 会替换 RAM 初始化文件；生成之后必须运行 `build_firmware.ps1` 再编译 FPGA。
+
+| DDR 地址 | 内容 |
+| --- | --- |
+| `0x00100000..0x0022BFFF` | 帧缓冲 0，640×480×4 字节 |
+| `0x00230000..0x0035BFFF` | 帧缓冲 1，640×480×4 字节 |
+| `0x00360000..0x00363FFF` | 64×64 ARGB8888 原图 |
+
+## 编辑与编译
+
+- `firmware/main.c`：颜色、图案、位置更新、C 命令提交与逐像素校验。
+- `rtl/blit_dma.v`：Fill/Copy 加速器，最多 16 beat burst。
+- `rtl/video_scanout.v`：VBlank 换帧、DDR 行预取、两个跨时钟行缓冲、显示时序和状态。
+- `rtl/axi_read_mux.v`：显示与搬运的读请求仲裁，锁定整个 burst 的所属通道。
+- `rtl/ddr3_example_top.v`：连接 CPU、DDR、加速器与 HDMI。
+- `riscv_hdmi.peri.xml`：引脚和 PLL；`riscv_hdmi.sdc`：时序约束。
+
+在本目录 PowerShell 执行：
+
+```powershell
+.\build_fpga.ps1
+cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python311\bin\python.exe" run_on_board.py'
+```
+
+第二步只做 JTAG 临时下载并收集约 10 秒串口，结束后 CPU 保持运行。不要用它验证是否从 Flash 启动。它与旧工程的脚本不同，不会在检查后暂停 CPU。
+
+如果修改了引脚/PLL，先在 Efinity 生成 Interface 输出，再运行 `update_constraints.py` 更新相应生成约束，复核时钟域分组后重新完整编译。
+
+## 视频寄存器
+
+Fill/Copy 寄存器与原工程相同，基址 `0xF8100000`。新增视频寄存器基址为 **`0xF8100100`**：
+
+| 偏移 | 名称 | 含义 |
+| --- | --- | --- |
+| 00 | ID | `0x56494431`，VID1 |
+| 04 | STATUS | bit0 enabled、bit1 present pending、bit2 HDMI PLL locked |
+| 08 | NEXT_BASE | 只允许两个预留帧缓冲地址 |
+| 0C | PRESENT | 写 1，下一次 VBlank 切换到 NEXT_BASE |
+| 10 | FRONT_BASE | 当前显示地址，等 pending 清零后读取 |
+| 14 | SCAN_FRAMES | 显示帧计数 |
+| 18 | UNDERFLOW_LINES | 未及时读到完整行的累计次数，异常行显示品红 |
+| 1C | AXI_ERRORS | 显示读通道错误计数 |
+| 20 | FETCHED_LINES | 已完成的行请求数 |
+
+## 已验证与限制
+
+2026-09-11：
+
+- ModelSim 检查 614400 个实际 AXI 返回的显示像素、VBlank 换帧、随机背压、并行 DMA 读路由，零丢行，见 `tests/simulation.log`。
+- Efinity 综合、Interface、布局布线、配置文件生成通过。core setup +3.556 ns、hold +0.026 ns；像素域 setup +35.776 ns、hold +0.043 ns；DDR 域报告的 setup/hold 均为正。
+- 板上 JTAG 下载成功。连续呈现至少 600 帧，CPU 每次校验右图所有像素，串口显示 UNDERFLOW=0、AXI errors=0。见 `logs/latest_run.txt` 指向的记录。
+- **用户当时尚未连接显示器，物理 HDMI 出图需接显示器确认。** 编译、像素仿真和板上计数不是显示器实拍证据。
+- Bank 3A 使用 1.8 V，与原理图电源页及官方 HDMI+DDR 例程一致；DDR 引脚保持 1.5 V SSTL。官方固定布线有 HDMI 时钟与 DDR 时钟相邻的噪声耦合警告，未通过改动引脚掩盖。
+- 时钟域通过持有数据的握手、同步器和双端口 RAM 跨越；时序报告不能替代完整 CDC 签核。
+- 没有屏上 FPS、Alpha/Color Key、通用命令队列，也没有严格公平的 CPU 与硬件性能基准。
