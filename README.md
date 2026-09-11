@@ -72,12 +72,24 @@ flowchart LR
 - `rtl/ddr3_example_top.v`：连接 CPU、DDR、加速器与 HDMI。
 - `riscv_hdmi.peri.xml`：引脚和 PLL；`riscv_hdmi.sdc`：时序约束。
 
+### 环境变量（只配一次）
+
+构建脚本不再写死安装路径，请先设置两个环境变量：
+
+```powershell
+setx EFINITY_HOME "E:\Efinity"                       # Efinity 安装根目录（含 bin\efx_run.bat）
+setx EFINITY_RISCV_TOOLCHAIN "E:\RISCV\toolchain\bin" # 含 riscv-none-elf-gcc.exe 的目录
+```
+
+改完需重开终端生效。`build_fpga.ps1`、`build_firmware.ps1`、`open_project.cmd`、`run_on_board.py` 都从这两个变量取路径，缺任何一个都会明确报错。
+
 在本目录 PowerShell 执行：
 
 ```powershell
 .\build_fpga.ps1
-cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python311\bin\python.exe" run_on_board.py'
+cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\python.exe" run_on_board.py'
 ```
+
 
 第二步只做 JTAG 临时下载并收集约 10 秒串口，结束后 CPU 保持运行。不要用它验证是否从 Flash 启动。它与旧工程的脚本不同，不会在检查后暂停 CPU。
 

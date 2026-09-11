@@ -1,6 +1,7 @@
 """JTAG-program the HDMI demo, observe UART, and leave the animation running.
 
-Run with Efinity Python after bin/setup.bat. Does not write Flash or halt CPU.
+Run with Efinity Python after bin/setup.bat, with EFINITY_HOME pointing at the
+Efinity install root. Does not write Flash or halt CPU.
 """
 import argparse
 import os
@@ -9,6 +10,10 @@ import re
 import subprocess
 import threading
 import time
+
+efinity_home=os.environ.get('EFINITY_HOME')
+if not efinity_home: raise SystemExit('EFINITY_HOME is not set; point it at your Efinity install root')
+
 import serial
 
 root=Path(__file__).resolve().parent
@@ -30,7 +35,7 @@ def run(command,name):
     print(out,flush=True)
     if result.returncode: raise RuntimeError(name+' failed')
     return out
-pgm=r'D:\Efinity\2026.1\pgm\bin\ftdi_pgm.bat'
+pgm=os.path.normpath(str(Path(efinity_home)/'pgm'/'bin'/'ftdi_pgm.bat'))
 targets=run(['cmd','/d','/c',pgm,'--list_usb'],'usb.log')
 urls=re.findall(r'url\[1\]:\s*(ftdi://0x0403:0x6011:[^\s]+/2)',targets)
 if len(urls)!=1: raise RuntimeError('Expected one FT4232H channel B')

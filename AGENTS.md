@@ -64,20 +64,29 @@ APB 基址 `0xF8100000`；`apb_paddr[15:8]==0x01` 选中视频寄存器（即 `0
 - 像素时钟 `hdmi_tx_slow_clk` = 25.000 MHz，总时序 800×525 → **59.52 Hz（非严格 60）**；`hdmi_tx_fast_clk` = 125 MHz。
 - 官方固定布线有"HDMI 时钟与 DDR 时钟相邻"的耦合警告，不要靠改引脚掩盖。
 
-## 构建 / 下载
+## 构建 / 下载（已改为环境变量）
 
-在本目录 PowerShell：
+脚本不再写死安装路径，**必须先设两个环境变量**：
+
+| 变量 | 含义 | 本机示例 |
+| --- | --- | --- |
+| `EFINITY_HOME` | Efinity 安装根（含 `bin\efx_run.bat`、`pgm\`、`python311\`） | `E:\Efinity` |
+| `EFINITY_RISCV_TOOLCHAIN` | 含 `riscv-none-elf-gcc.exe` 的目录 | `E:\RISCV\toolchain\bin` |
 
 ```powershell
+setx EFINITY_HOME "E:\Efinity"
+setx EFINITY_RISCV_TOOLCHAIN "E:\RISCV\toolchain\bin"   # 改完重开终端
+
 .\build_fpga.ps1
-cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python311\bin\python.exe" run_on_board.py'
+cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\python.exe" run_on_board.py'
 ```
 
-- 工具链：Efinity `D:\Efinity\2026.1`；RISC-V GCC `D:\Efinity\efinity-riscv-ide-2026.1\toolchain\bin`。
-- `build_firmware.ps1` 先用 `objcopy` 得到 `firmware/build/blit.bin`，再按字节道写成 `EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol{0..3}.bin`，共写入 3 处目录（工程根、`ip/soc`、`ip/soc/source/hardware/netlist`）。
+- `build_fpga.ps1`：先跑 `build_firmware.ps1`，再 `call setup.bat && call efx_run.bat riscv_hdmi.xml --flow compile`。**显式先调 setup.bat**，因为 `efx_run.bat` 在 `EFINITY_HOME` 已定义时会跳过自举，导致 PYTHONHOME/PATH 未初始化。
+- `build_firmware.ps1`：用 `EFINITY_RISCV_TOOLCHAIN` 下的 gcc/objcopy 得到 `firmware/build/blit.bin`，再按字节道写成 `EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol{0..3}.bin`，共写入 3 处目录（工程根、`ip/soc`、`ip/soc/source/hardware/netlist`）。
 - **重新 Generate IP 会覆盖 RAM 初始化文件，之后必须先跑 `build_firmware.ps1` 再编译 FPGA。**
-- 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行；`outflow/riscv_hdmi.hex` 走 SPI Active（掉电自启，会替换上电程序）。
+- 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行；`outflow/riscv_hdmi.hex` 走 SPI Active（掉电自启，会替换上电程序）。`run_on_board.py` 用 `EFINITY_HOME` 定位 `pgm\bin\ftdi_pgm.bat`，缺变量时在 `import serial` 之前就报错。
 - 改引脚/PLL 后：Efinity 生成 Interface → 跑 `update_constraints.py` 更新生成约束 → 复核时钟域分组 → 完整编译。
+- **2026-09-11 实测**：`build_fpga.ps1` 在环境变量下跑通全流程（map/interface/pnr/pgm 全 PASS），生成 `outflow/riscv_hdmi.bit`/`.hex`，时序无负 slack（最小 +0.026 ns）。这也验证了删除死代码不影响综合。
 
 ## 已验证 / 现状
 
@@ -136,8 +145,8 @@ FileNotFoundError: .../riscv_hdmi/debug_profile.wizard.json
 ```
 设计里**没有任何 `mark_debug` 属性或调试核**（`outflow/debug_profile.mark_debug.json` 的 `selected_nets` 为空），故最稳做法是把 `auto_instantiation` 改为 `off`（或补一个有效 profile）。约 20:08 的 `--flow compile` 能成功，是因为文件缺失时 `debug_profile` 保持 None、不触发调试步骤。
 
-**2. 仓库脚本硬编码 `D:\Efinity`，但本机 Efinity 装在 `E:\Efinity`（2026-09-11 发现）**
-`open_project.cmd`、`build_fpga.ps1`、`build_firmware.ps1`、`run_on_board.py` 都写死 `D:\Efinity\...`；实际 `D:\Efinity` 不存在、`E:\Efinity` 存在（GUI 日志显示 `E:/Efinity/python311/...`）。直接跑这些脚本会失败。换机后需统一改路径（或改用 `EFINITY_HOME` 环境变量）。
+**2. 脚本曾硬编码 `D:\Efinity`，本机 Efinity 装在 `E:\Efinity`（2026-09-11 已修复）**
+原先 `open_project.cmd`、`build_fpga.ps1`、`build_firmware.ps1`、`run_on_board.py` 都写死 `D:\Efinity\...`，而该机器上 `D:\Efinity` 不存在。现已全部改为读 `EFINITY_HOME` / `EFINITY_RISCV_TOOLCHAIN` 环境变量（见上一节）。
 
 ## 约定与注意
 
