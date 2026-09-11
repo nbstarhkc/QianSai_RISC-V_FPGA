@@ -127,6 +127,18 @@ cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python31
 - `ip/soc/soc.v`（约 1.6 MB）：由 `efx_ipmgr` 生成，内含 EfxSapphireSoc、BmbToApb3Bridge、BmbUartCtrl、BmbClint 等；`ip/soc/ipm/*.pickle` 为生成缓存。
 - `bsp/`、`embedded_sw/`：易灵思官方 BSP/驱动/示例（coremark、dhrystone、memTest）。**实际固件是独立的**：`firmware/main.c` 只 `#include "soc.h"`（取地址宏），并不使用 `bsp.h`/`print.h`/`uart.h` 等；`print_full.h`、`semihosting.h`、`freertosHalConfig.h`、`compatibility.h` 均未被固件引用。
 
+## 已知环境/配置问题
+
+**1. 调试器向导报 `FileNotFoundError: debug_profile.wizard.json`（2026-09-11 发现）**
+`riscv_hdmi.xml` 的 `<efx:debugger>` 段为 `auto_instantiation=on` + `profile=debug_profile.wizard.json`，但该文件**从未存在**（git 历史中也没有）。Efinity 的 `efx_run.py::check_and_set_auto_dbg_mark_dbg` 仅当 `os.path.isfile(profile)` 为真才启用自动插入；本项目实际是 GUI/`dbg_auto` 流程把该路径直接传给 `efx_dbg.DbgWizard`，打开即崩：
+```
+FileNotFoundError: .../riscv_hdmi/debug_profile.wizard.json
+```
+设计里**没有任何 `mark_debug` 属性或调试核**（`outflow/debug_profile.mark_debug.json` 的 `selected_nets` 为空），故最稳做法是把 `auto_instantiation` 改为 `off`（或补一个有效 profile）。约 20:08 的 `--flow compile` 能成功，是因为文件缺失时 `debug_profile` 保持 None、不触发调试步骤。
+
+**2. 仓库脚本硬编码 `D:\Efinity`，但本机 Efinity 装在 `E:\Efinity`（2026-09-11 发现）**
+`open_project.cmd`、`build_fpga.ps1`、`build_firmware.ps1`、`run_on_board.py` 都写死 `D:\Efinity\...`；实际 `D:\Efinity` 不存在、`E:\Efinity` 存在（GUI 日志显示 `E:/Efinity/python311/...`）。直接跑这些脚本会失败。换机后需统一改路径（或改用 `EFINITY_HOME` 环境变量）。
+
 ## 约定与注意
 
 - 不手写 CPU 内核；官方 IP 保持 Efinity 生成流程。
