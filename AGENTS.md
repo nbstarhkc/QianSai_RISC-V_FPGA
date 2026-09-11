@@ -103,8 +103,8 @@ cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python31
 ## 版本控制 / 远端
 
 - 本地 Git 仓库已初始化，分支 `main`。`.gitignore` 只忽略构建/仿真/运行产物（`outflow/`、`work_syn/`、`work_pnr/`、`work_dbg/`、`work_pt/`、`ooc/`、`tests/work/`、`firmware/build/`、`logs/`、`*.ppm`、`*.vcd`、`*.qdb`、`*.qtl`、`*.wlf` 等），源码/约束/脚本/官方 BSP/IP 全部入库（约 532 个文件）。
-- 远端：`origin` = https://github.com/nbstarhkc/QianSai_RISC-V_FPGA.git（**PUBLIC**，默认分支 `main`）。推送账号为 `gh` 已登录的 `nbstarhkc`，凭据走 Windows 凭据管理器。
-- 注意：远端是公开仓库，但工程内含易灵思官方 Sapphire IP 生成码、BSP 与驱动（`ip/soc/`、`embedded_sw/`、`bsp/`）。若竞赛/厂商对 IP 再分发有要求，需改为 private 或剔除这些目录。
+- 远端：`origin` = https://github.com/nbstarhkc/QianSai_RISC-V_FPGA.git（**PRIVATE**，默认分支 `main`）。推送账号为 `gh` 已登录的 `nbstarhkc`，凭据走 Windows 凭据管理器。
+- 远端为私有仓库；工程内含易灵思官方 Sapphire IP 生成码、BSP 与驱动（`ip/soc/`、`embedded_sw/`、`bsp/`），私有状态下无再分发暴露风险。
 - 提交/推送仅在用户明确要求时执行。
 
 ## 约定与注意
