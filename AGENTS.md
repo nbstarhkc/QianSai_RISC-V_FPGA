@@ -112,12 +112,15 @@ cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python31
 **真正参与编译的 RTL（`riscv_hdmi.xml` 中列出的 21 个文件）**：
 `blit_dma.v`、`ddr3_example_top.v`、`ddr3_controller/ddr3_parameter.vh`、`ddr3_controller/ddr3_top.v`、`ddr3_controller/local_bus_ctl/local_bus_ctl.v`、`ddr3_controller/memory_bus_ctl/memory_bus_ctl.v`、`ddr3_controller/axi4_bus_ctl/axi4_bus_ctl.v`、`ddr3_controller/phy_ctl/{ddr_mpr_rdlvl,ddr_phy_if,phy_ctl,ddr_phy_wrcal,ddr_phy_rdlvl_dqs,ddr_calibration_ini,ddr_phy_wrlvl}.v`、`rtl/common/simple_dual_port_ram.v`、`ddr3_controller/common/efx_fifo_v2.3/efx_fifo_wrapper.v`、`ddr3_controller/lb2_axi_clk.v`、`video_scanout.v`、`axi_read_mux.v`、`hdmi/dvi_encoder.v`、`hdmi/encode.v`，外加 `ip/soc/`（`include` 参数）与 `ip/soc/soc.v`（IP `soc`）。
 
-**未参与编译的死代码（仓库里有但工程未引用）**：
-- `rtl/common/Ddr_Read.v`、`rtl/common/Ddr_Write.v`：第三方（Richard Zhu，2021）DDR PHY 读写通路，依赖的 `Ddr_Ctrl_Sc_Fifo`/`SC_FIFO`/`Calc_Data_ChkSum` 在本仓库**无定义**，无法独立编译。与本工程用的易灵思 DDR3 控制器无关。
-- `rtl/memory_test/*`（含 `common/`）：DDR 压力测试，未被顶层引用。
-- `rtl/ddr3_controller/axi4_bus_ctl/axi_upsizer.v`、`rtl/ddr3_controller/common/simple_dual_port_ram.v`：未在工程清单中（后者是 `rtl/common/simple_dual_port_ram.v` 的重复件）。
-- `bsp/include/soc.dts`：0 字节空文件。
-- `rtl/define.v`：定义了 `RISCV_SOFT_JTAG`，但顶层用的是 `` `ifdef SOFT_JTAG ``，两者不匹配，实际无用。
+**死代码已于 2026-09-11 清理**：`rtl/` 现恰好等于上面 21 个工程文件（43→21），删除 22 个文件、约 17446 行。已删内容（均经"构建可达集合 + 模块名全仓引用"双重确认无引用）：
+- `rtl/common/Ddr_Read.v`、`rtl/common/Ddr_Write.v`：第三方（Richard Zhu，2021）DDR PHY 读写通路，依赖的 `Ddr_Ctrl_Sc_Fifo`/`SC_FIFO`/`Calc_Data_ChkSum` 本仓库**无定义**，无法编译。
+- `rtl/memory_test/`（含 `common/`，16 个文件）：DDR 压力测试，无引用。
+- `rtl/common/efx_fifo_v2.3/`：与工程实际使用的 `rtl/ddr3_controller/common/efx_fifo_v2.3/efx_fifo_wrapper.v` 重复。
+- `rtl/ddr3_controller/axi4_bus_ctl/axi_upsizer.v`、`rtl/ddr3_controller/common/simple_dual_port_ram.v`：未在工程清单（后者与 `rtl/common/simple_dual_port_ram.v` 重复）。
+- `rtl/define.v`：定义 `RISCV_SOFT_JTAG`，但顶层用 `` `ifdef SOFT_JTAG ``，拼写不匹配，且无 `include` 引用。
+
+保留未删：`bsp/include/soc.dts`（0 字节，SoC IP 生成产物，删它可能影响 BSP 重生成，无害故留着）。
+清理前请知悉：删除只动 `rtl/` 下未被编译的文件，`ip/`、`bsp/`、`embedded_sw/` 的生成/厂商代码均未触碰。
 
 **厂商/生成代码（可读性低，不必逐行审计）**：
 - `rtl/ddr3_controller/*` 除 `ddr3_parameter.vh` 外全部是易灵思**加密**源码（`Encryption begin/end` 包裹）。
