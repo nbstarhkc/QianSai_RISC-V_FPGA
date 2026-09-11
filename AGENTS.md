@@ -2,6 +2,10 @@
 
 本文件是 ZCode 在本工程的项目级指令/记忆。开工前先读它，再读 `README.md` 与相关源码。
 
+> **维护约定（重要）**：本文件需随工程实时更新。每当发生下列变化，必须在同一次工作里同步修订本文件，不要等到用户提醒：
+> 架构或数据流调整、新增/删除模块或文件、寄存器/地址/时钟变化、构建或烧录流程变化、验证结论变化（仿真/时序/板上/实拍）、完成度评估变化、约定或注意事项变化、版本控制与远端变化。
+> 记录状态要标明日期，并区分"已验证"与"待确认"。
+
 ## 目标（赛题二）
 
 2026 全国大学生嵌入式芯片与系统设计竞赛·易灵思 FPGA 创新设计赛道
@@ -95,6 +99,13 @@ cmd /d /c 'call "D:\Efinity\2026.1\bin\setup.bat" && "D:\Efinity\2026.1\python31
 6. 物理 HDMI 出图仍需接显示器确认。
 
 做 Alpha 混合的关键约束：`blit_dma` 目前只有"一读一写"通道，Fill 不产生读；混合需要背景读端口，`axi_read_mux` 也需同步扩展，否则显示会被饿死。Color Keying 可先用"命中键色时按字准备 wstrb 屏蔽"的简化实现起步。
+
+## 版本控制 / 远端
+
+- 本地 Git 仓库已初始化，分支 `main`。`.gitignore` 只忽略构建/仿真/运行产物（`outflow/`、`work_syn/`、`work_pnr/`、`work_dbg/`、`work_pt/`、`ooc/`、`tests/work/`、`firmware/build/`、`logs/`、`*.ppm`、`*.vcd`、`*.qdb`、`*.qtl`、`*.wlf` 等），源码/约束/脚本/官方 BSP/IP 全部入库（约 532 个文件）。
+- 远端：`origin` = https://github.com/nbstarhkc/QianSai_RISC-V_FPGA.git（**PUBLIC**，默认分支 `main`）。推送账号为 `gh` 已登录的 `nbstarhkc`，凭据走 Windows 凭据管理器。
+- 注意：远端是公开仓库，但工程内含易灵思官方 Sapphire IP 生成码、BSP 与驱动（`ip/soc/`、`embedded_sw/`、`bsp/`）。若竞赛/厂商对 IP 再分发有要求，需改为 private 或剔除这些目录。
+- 提交/推送仅在用户明确要求时执行。
 
 ## 约定与注意
 
