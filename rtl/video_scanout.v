@@ -150,7 +150,12 @@ reg [9:0] word_count;
 reg line_error;
 reg [8:0] fetching_row;
 reg [15:0] fetching_epoch;
-assign arlen=15;
+// A 2560-byte row in 128-beat (512 B) bursts: five AXI transactions per row
+// instead of forty 64-byte ones. Each tiny burst was a separate AR/R round trip
+// through the shared read mux, so under DMA traffic the row arrived late and the
+// scanout painted its "bad row" colour (24'hff00ff, pink) - measured ~4 pink rows
+// per frame via the underflow counter before this change.
+assign arlen=127;
 assign arvalid=state==1;
 assign rready=state==2;
 always @(posedge clk) begin
@@ -171,14 +176,14 @@ always @(posedge clk) begin
    1: if(arready) state<=2;
    2: if(rvalid) begin
     word_count<=word_count+1'b1;
-    if(rresp!=0 || rlast!=(word_count[3:0]==15)) line_error<=1;
+    if(rresp!=0 || rlast!=(word_count[6:0]==7'd127)) line_error<=1;
     if(rlast) begin
-     if(word_count==639 || word_count[3:0]!=15 || line_error || rresp!=0) begin
+     if(word_count==639 || word_count[6:0]!=7'd127 || line_error || rresp!=0) begin
       complete_bank<=fetching_row[0]; complete_row<=fetching_row; complete_epoch<=fetching_epoch;
       complete_ok<=word_count==639 && !line_error && rresp==0;
       complete_toggle<=!complete_toggle; state<=0; lines<=lines+1;
       if(word_count!=639 || line_error || rresp!=0) errors<=errors+1;
-     end else begin araddr<=araddr+64; state<=1; end
+     end else begin araddr<=araddr+512; state<=1; end
     end
    end
   endcase

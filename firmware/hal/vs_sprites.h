@@ -21,9 +21,11 @@ static const vs_sprite_t VS_SPRITES[] = {
   {"chest", 227, 14, 12},
   {"slash", 239, 46, 20},
   {"ring", 259, 26, 26},
+  {"mark", 285, 22, 22},
+  {"arrow", 307, 11, 7},
 };
 #define VS_ATLAS_W 46
-#define VS_ATLAS_H 285
+#define VS_ATLAS_H 314
 #define VS_PLAYER 0
 #define VS_ZOMBIE 1
 #define VS_ZOMBIE2 2
@@ -42,3 +44,5 @@ static const vs_sprite_t VS_SPRITES[] = {
 #define VS_CHEST 15
 #define VS_SLASH 16
 #define VS_RING 17
+#define VS_MARK 18
+#define VS_ARROW 19

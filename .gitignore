@@ -54,3 +54,4 @@ desktop.ini
 
 # --- Efinity 工程运行时锁 ---
 .lock
+tmp/

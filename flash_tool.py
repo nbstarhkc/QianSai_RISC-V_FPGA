@@ -85,8 +85,15 @@ def main():
             args[args.index("--address") + 2:args.index("--address") + 2] = ["--num_bytes", num]
         r = run(args)
         print("\n".join([l for l in r.splitlines() if l.strip()][-14:]))
-        ok = ("finished with JTAG programming" in r) or ("uccess" in r) or ("Finished write" in r)
+        # A write is only good if the tool reached its final success line AND
+        # never reported a timeout/abort: "Finished write" appears even when the
+        # verify read afterwards fails, which silently left a stale image in flash.
+        bad = ("ERROR" in r) or ("timeout" in r.lower()) or ("aborting" in r) or ("FAIL" in r.upper())
+        ok = ("JTAG2SPI programming...done" in r) and not bad
         print("FLASH WRITE %s (file=%s at 0x%X)" % ("PASS" if ok else "FAIL", path, addr))
+        if not ok:
+            print("--- programmer output ---")
+            print("\n".join([l for l in r.splitlines() if l.strip()][-12:]))
         sys.exit(0 if ok else 1)
     elif cmd == "erase":
         addr = int(sys.argv[2], 0)

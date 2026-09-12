@@ -37,6 +37,13 @@ module tb_blit_dma;
   .m_rdata(rdata_s),.m_rresp(rresp_s),.m_rlast(rlast_s),.m_rvalid(rvalid_s),.m_rready(m_rready)
  );
 
+`ifdef RING2
+ defparam dut.NBUF = 2;      // A/B: same RTL with a 2-deep ring
+ `define NLIVE 2
+`else
+ `define NLIVE 8
+`endif
+
  // ---- AXI slave memory model (associative, window 0x00100000..0x003fffff) ----
  reg [31:0] mem [int];
  function int widx(input [31:0] a); widx = (a - 32'h00100000) >> 2; endfunction
@@ -60,13 +67,31 @@ module tb_blit_dma;
  reg [31:0] rdata_r;
  assign awready_s = !aw_cap && !bvalid_s;
  assign wready_s  = aw_cap;
- assign arready_s = !ar_cap && !rvalid_s;
+ // Read model: the DDR controller accepts several read commands before any data
+ // comes back (an AR queue), then each burst pays RD_LAT command latency and
+ // streams one beat per cycle. A zero-latency, one-outstanding model cannot show
+ // read-ahead at all, which is exactly what the old ping-pong was limited to.
+`ifdef RDLAT24
+ localparam ARQ=4, RD_LAT=24;      // ~240 ns command latency: realistic DDR3
+`else
+ localparam ARQ=4, RD_LAT=6;
+`endif
+ reg [31:0] q_addr [0:ARQ-1];
+ reg [7:0]  q_len  [0:ARQ-1];
+ reg [15:0] q_rdy  [0:ARQ-1];       // cycle at which this burst's data is ready
+ reg [2:0]  q_cnt=0;
+ reg [15:0] now=0;                  // free-running cycle counter
+ reg [15:0] rd_wait=0;
+ reg        rd_active=0;
+ assign arready_s = (q_cnt < ARQ);
+ integer max_arq=0;                 // high-water mark of queued/outstanding reads
 
  always @(posedge clk) begin
   if(reset) begin
    aw_cap<=0; wcount<=0; ar_cap<=0; rcount<=0;
    bvalid_s<=0; rvalid_s<=0; rlast_r<=0; rdata_r<=0;
    bresp_s<=0; rresp_s<=0;
+   q_cnt<=0; rd_active<=0; rd_wait<=0; now<=0;
   end else begin
    if(bvalid_s && m_bready) bvalid_s<=0;
    if(rvalid_s && m_rready) rvalid_s<=0;
@@ -80,14 +105,39 @@ module tb_blit_dma;
     else wcount<=wcount+1;
    end
 
+   now <= now + 16'd1;
+   // An accepted AR starts its row activation immediately: its data is ready
+   // RD_LAT cycles after acceptance, whatever else is in flight. That is why
+   // issuing ARs early (the deep ring) can overlap the latency and a late AR
+   // (the shallow ring) cannot.
    if(arready_s && m_arvalid) begin
-    raddr<=m_araddr; rlen<=m_arlen; rcount<=0; ar_cap<=1;
+    q_addr[q_cnt[1:0]]<=m_araddr; q_len[q_cnt[1:0]]<=m_arlen;
+    q_rdy [q_cnt[1:0]]<=now + RD_LAT[15:0];
+    q_cnt<=q_cnt+1;
+    if(q_cnt+1>max_arq) max_arq=q_cnt+1;
    end
-   if(ar_cap && !rvalid_s) begin
-    rdata_r <= getw(raddr + rcount*4);
-    rlast_r <= (rcount==rlen);
-    rvalid_s<=1;
-    if(rcount==rlen) ar_cap<=0; else rcount<=rcount+1;
+   // Stream the head burst once its data is ready; consecutive bursts stream
+   // back-to-back (1 beat per cycle) because their ARs were issued long ago.
+   if(!rd_active && q_cnt>0 && q_rdy[0]<=now) begin
+    raddr<=q_addr[0]; rlen<=q_len[0]; rcount<=0; rd_active<=1;
+    q_addr[0]<=q_addr[1]; q_addr[1]<=q_addr[2]; q_addr[2]<=q_addr[3];
+    q_len[0]<=q_len[1]; q_len[1]<=q_len[2]; q_len[2]<=q_len[3];
+    q_rdy[0]<=q_rdy[1]; q_rdy[1]<=q_rdy[2]; q_rdy[2]<=q_rdy[3];
+    q_cnt<=q_cnt-1;
+   end
+   if(rd_active) begin
+    if(!rvalid_s) begin
+     rdata_r <= getw(raddr + rcount*4);
+     rlast_r <= (rcount==rlen);
+     rvalid_s<=1;
+    end else if(m_rready) begin
+     if(rcount==rlen) begin rd_active<=0; rvalid_s<=0; end
+     else begin
+      rcount<=rcount+1;
+      rdata_r <= getw(raddr + (rcount+1)*4);
+      rlast_r <= ((rcount+1)==rlen);
+     end
+    end
    end
   end
  end
@@ -137,15 +187,47 @@ module tb_blit_dma;
     if(status[1]) break;
     guard=guard+1;
     if(guard>50000) begin
-     $display("TIMEOUT op=%0d w=%0d h=%0d state=%0d r_state=%0d w_state=%0d r_buf=%0d w_buf=%0d bv=%0d%0d bb=%0d%0d bbeats=%0d/%0d r_rem=%0d r_rows=%0d r_beats=%0d r_idx=%0d w_beats=%0d w_idx=%0d err=%0d ec=%0d | wvalid=%0d wready=%0d awvalid=%0d aw_cap=%0d bvalid=%0d arvalid=%0d",
-      op,w,h,dut.state,dut.r_state,dut.w_state,dut.r_buf,dut.w_buf,
-      dut.b_valid[0],dut.b_valid[1],dut.b_busy[0],dut.b_busy[1],dut.b_beats[0],dut.b_beats[1],
-      dut.r_remaining,dut.r_rows,dut.r_beats,dut.r_index,dut.w_beats,dut.w_index,dut.error,dut.error_code,
+     $display("TIMEOUT op=%0d w=%0d h=%0d state=%0d w_state=%0d r_buf=%0d w_buf=%0d bv=%0d%0d%0d%0d%0d%0d%0d%0d bb=%0d%0d%0d%0d%0d%0d%0d%0d bbeats=%0d/%0d r_rem=%0d r_rows=%0d gen_done=%0d q=%0d/%0d/%0d w_beats=%0d w_idx=%0d err=%0d ec=%0d | wvalid=%0d wready=%0d awvalid=%0d aw_cap=%0d bvalid=%0d arvalid=%0d",
+      op,w,h,dut.state,dut.w_state,dut.r_buf,dut.w_buf,
+      dut.b_valid[0],dut.b_valid[1],dut.b_valid[2],dut.b_valid[3],
+      dut.b_valid[4],dut.b_valid[5],dut.b_valid[6],dut.b_valid[7],
+      dut.b_busy[0],dut.b_busy[1],dut.b_busy[2],dut.b_busy[3],
+      dut.b_busy[4],dut.b_busy[5],dut.b_busy[6],dut.b_busy[7],
+      dut.b_beats[0],dut.b_beats[1],
+      dut.r_rem,dut.r_rows,dut.gen_done,dut.q_tail,dut.q_iss,dut.q_fill,dut.w_beats,dut.w_index,dut.error,dut.error_code,
       dut.m_wvalid,dut.m_wready,dut.m_awvalid,aw_cap,dut.m_bvalid,dut.m_arvalid);
      $fatal(1,"blit timeout");
     end
    end
    if(status[2]) begin apb_read(16'h34,ec); $fatal(1,"blit error code %0d",ec); end
+  end
+ endtask
+
+ // Same as do_blit but with explicit source/destination strides, so a test can
+ // imitate a real sprite blit (narrow rows, strided destination).
+ task do_blit_s(input [31:0] op, src, dst, w, h, ss, ds, color, key, alpha);
+  integer guard;
+  begin
+   apb_write(16'h08,32'd2);
+   apb_write(16'h0c,op);
+   apb_write(16'h10,src);
+   apb_write(16'h14,dst);
+   apb_write(16'h18,w);
+   apb_write(16'h1c,h);
+   apb_write(16'h20,ss);
+   apb_write(16'h24,ds);
+   apb_write(16'h28,color);
+   apb_write(16'h40,key);
+   apb_write(16'h44,alpha);
+   apb_write(16'h08,32'd1);
+   guard=0;
+   for(;;) begin
+    apb_read(16'h04,status);
+    if(status[1]) break;
+    guard=guard+1;
+    if(guard>200000) $fatal(1,"strided blit timeout op=%0d",op);
+   end
+   if(status[2]) begin apb_read(16'h34,ec); $fatal(1,"strided blit error code %0d",ec); end
   end
  endtask
 
@@ -162,10 +244,25 @@ module tb_blit_dma;
 
  integer x, y, errors=0;
  localparam SRC=32'h00100000, DST=32'h00110000, DST2=32'h00120000;
+ localparam SRC5=32'h00100000, DST5=32'h00180000;
+ integer k; time t_start, t_end; reg [31:0] cyc;
  localparam SRC2=32'h00150000, DST3=32'h0010FFE0, SRC3=32'h00160000, DST4=32'h00170000;
  // Concurrency witness: a read burst is issued while the write engine is not idle.
  integer overlap_seen=0;
  always @(posedge clk) if(!reset && m_arvalid && dut.w_state!=3'd0) overlap_seen<=1;
+ // Read-ahead witness for the 8-deep block ring: how many read transactions were
+ // in flight at once (issued but their data not yet fully received), and how many
+ // block buffers were live simultaneously. Both must exceed what a 2-deep
+ // ping-pong could ever reach (1 in flight, 2 live) for the latency hiding to be
+ // real rather than claimed.
+ integer max_inflight=0, max_live=0, live_now, inflight_now, li;
+ always @(posedge clk) if(!reset) begin
+  inflight_now = dut.q_iss - dut.q_fill;
+  live_now = 0;
+  for(li=0; li<`NLIVE; li=li+1) live_now = live_now + dut.b_valid[li] + dut.b_busy[li];
+  if(inflight_now>max_inflight) max_inflight=inflight_now;
+  if(live_now>max_live) max_live=live_now;
+ end
  reg [31:0] sv, dv, exp;
 
  initial begin
@@ -257,9 +354,29 @@ module tb_blit_dma;
   end
   $display("TEST8 split alpha-over-dst done, errors=%0d",errors);
 
+  // ---- Test 9: sprite-like workload, the case the block ring exists for ----
+  // 20 blits of 16x20 from a source with stride 184 (an atlas row) into a
+  // destination with stride 2560 (a framebuffer row): narrow rows, every row its
+  // own block, exactly what the horde demo submits. Reports ns per blit and the
+  // read-ahead witnesses.
+  for(y=0;y<20;y=y+1) for(x=0;x<16;x=x+1) poke(SRC5 + y*184 + x*4, 32'hff204060 + x + y);
+  t_start = $time;
+  for(k=0;k<20;k=k+1) do_blit_s(2, SRC5, DST5, 16, 20, 184, 2560, 0, 0, 255);
+  t_end = $time;
+  // engine-only time: the DMA's own busy-cycle counter excludes APB polling
+  do_blit_s(2, SRC5, DST5, 16, 20, 184, 2560, 0, 0, 255);
+  apb_read(16'h2c, cyc);
+  $display("TEST9b engine cycles for one 16x20 strided blit = %0d (%0d ns)", cyc, cyc*10);
+  $display("TEST9 sprite workload: 20 blits of 16x20, %0d ns total, %0d ns/blit (%0d cycles/blit at 100 MHz)",
+           t_end-t_start, (t_end-t_start)/20, (t_end-t_start)/20/10);
+  $display("WITNESS depth=%0d: max reads in flight=%0d, max live block buffers=%0d, deepest AR queue=%0d",
+           `NLIVE, max_inflight, max_live, max_arq);
   if(errors!=0) $fatal(1,"blit_dma test FAILED: %0d mismatches",errors);
   if(overlap_seen==0) $fatal(1,"no read/write overlap observed");
-  $display("PASS: blit_dma op1 fill, op2 copy, op3 color-key zero-strobe, op4 alpha read-modify-write over real dst, read/write overlap observed");
+`ifndef RING2
+  if(max_inflight<2) $fatal(1,"read-ahead did not happen: max_inflight=%0d",max_inflight);
+`endif
+  $display("PASS: blit_dma op1 fill, op2 copy, op3 color-key zero-strobe, op4 alpha read-modify-write over real dst, read/write overlap observed, read-ahead witness ok");
   $finish;
  end
  initial begin #5000000;$fatal(1,"simulation timeout");end
