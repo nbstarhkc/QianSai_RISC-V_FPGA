@@ -145,7 +145,16 @@ xsim tb_sim -runall
 - 综合/布局布线/配置生成通过；`outflow/riscv_hdmi.timing.rpt` **0 条负 slack，最小 +0.026 ns**（混合加入后仍成立）。资源：`EFX_RAM10` 210/256，`EFX_DSP48` 8 + `EFX_DSP24` 6（混合器用 3 个 DSP24 做 8×8 乘）。
 - 板上 JTAG 下载成功运行**弹幕游戏 Demo**：161 个同屏元素（64×16×16 敌人 + 96×8×8 子弹 + 1 玩家），全部走硬件 Alpha 混合 + 颜色键控。
 - **实测帧率（2026-09-12，COM22，串口计数）**：硬件模式 **59 fps**（受 59.52 Hz 像素时钟 vsync 上限），软件纯 CPU 渲染同场景 **19 fps**，约 3 倍差距；`underflow=0`、`axi_errors=0` 长期稳定。硬件模式每帧引擎忙 ~0.96 M 周期，压在 1.68 M 的 VBlank 预算之下，**同屏元素数已达 vsync 上限**。
-- **物理 HDMI 出图已于 2026-09-12 实拍确认**：精灵/玩家/子弹正常渲染，HUD 显示 `HW=059 SW=019 ELEM=161`。这补上了此前唯一的"未实拍"缺口。
+- **物理 HDMI 出图已于 2026-09-12 实拍确认**。
+- **Demo 已于 2026-09-12 换成真实发布游戏的素材与玩法**。原 `reference/` 里的参考工程要么是半成品 Demo（cgs 系），要么是桌面引擎（taisei 99k 行 + SDL3/freetype/libpng，`crisp-game-lib-portable` 靠 `math.h`/emscripten 且大量浮点，RV32IM 无 FPU 也无 libm）。最终选定 **`ptidejteam/ecs-survivors`**（GitHub，**GPL-3.0**，raylib + flecs ECS，8 MB）：
+  - 它是**完整游戏**：`assets/player.png`、`ghost.png`、`dagger.png`（16×16 调色板 PNG，带透明通道）+ 瓦片图集，玩法系统齐全（刷怪、碰撞伤害、经验、升级、回血、冷却）。
+  - 渲染接缝干净：全部精灵只经 `draw_entity_with_texture_system()` 一处 `DrawTexturePro`，这正是"把渲染交给 FPGA"的切入点。
+  - **素材经脚本提取为 ARGB8888 写入 `firmware/sprites.h`**（`player`/`ghost`/`dagger` 原样，非重绘）。游戏逻辑用定点数在固件内重写（`trig.h` 查表替代 `math.h`），无法直接搬运 5207 行 C++/ECS/raylib 代码。
+  - **授权注意（重要）**：ecs-survivors 为 **GPL-3.0**，其素材已并入本工程。若赛题要求代码可闭源分发，需替换这部分素材（真机 Demo 可换成自绘或 MIT 素材）。此点务必在提交材料中说明。
+- **元素分工（对应赛题任务 4/5）**：敌人（ghost）走 **`op=3` Alpha 混合**；玩家、匕首弹、经验球走 **`op=2` Copy + 颜色键控**（读流量减半、无乘法，且键控仍给出去背轮廓）。
+- **实测（2026-09-12，COM22）**：**58 fps 稳定**、`underflow=0`、`axi_errors=0`；`kills=251`、`level=9`、同屏 `alive≈125`（含 16×16 敌人）。`eng≈0.99 M` 周期，VBlank 预算 1.68 M。
+- **刷怪是闭环控频**：以引擎实测忙周期（`load_avg`）驱动刷怪门限（`LOAD_LIMIT`）+ 敌人硬上限 `ENEMY_CAP`，人口自动停在硬件撑得住的数量，而不是写死常量。这是赛题"稳定 60 FPS 下同屏元素极限"的量化答案。
+- **无人值守**：内置自动闪避（按邻近敌人排斥向量移动）+ 阵亡后自动重开，展台不会停在游戏结束画面。串口 `a/d/w/x` 手动移动、`r` 重开、`s` 切 HW/SW。
 - **两个曾把画面搞花的坑（已修，勿重蹈）**：
   1. **D-cache 写回**：CPU 写的精灵 tile/HUD 像素必须先 `sync_cache()`（`0x500f` 自定义指令，官方 lwip 的 `flush_data_cache` 同款）。普通 `fence` 不清脏行，DMA 与扫描输出会读到旧 DDR，表现为精灵变成纯色光点或贴图不出现。
   2. **轨迹擦除在双缓冲下不成立**：曾试图用"只擦精灵上一帧矩形"替代整屏清屏。双缓冲下第 N 帧画 FB1、第 N+1 帧画 FB0，单一历史位置会擦错缓冲区，陈旧精灵累积成满屏噪点；即便改成每缓冲区各存一份历史，仍会留下框状残影。**已回退为整屏清屏**——32-beat 填充引擎在本负载下能在 VBlank 内完成，实测 underflow=0。
