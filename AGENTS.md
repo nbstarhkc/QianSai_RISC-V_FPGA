@@ -35,7 +35,7 @@ DDR3 --AXI--> SoC/DDRC；video_scanout --> 双行缓冲 --> dvi_encoder/encode -
 | 文件 | 作用 |
 | --- | --- |
 | `firmware/start.S`、`firmware/main.c` | 裸机程序：启动、搬图案、双缓冲呈现、逐帧校验、串口上报 |
-| `firmware/link.ld` | RAM 起始 `0xF9000000`，**代码仅 3 KiB**，高 1 KiB 留给栈/邮箱 |
+| `firmware/link.ld` | RAM 起始 `0xF9000000`，**128 KiB**（2026-09-12 OCR 扩容后）；顶端 512 B（`0xF901FE00`）留给调试邮箱，栈向下生长 |
 | `rtl/blit_dma.v` | Fill/Copy 引擎，APB3 + AXI4 INCR，16 字 FIFO，burst ≤16，4 KB 边界拆分，COPY 禁止重叠 |
 | `rtl/video_scanout.v` | 640×480 扫描、VBlank 换帧、DDR 行预取、双行缓存、显示状态计数 |
 | `rtl/axi_read_mux.v` | 显示读与搬运读仲裁，锁定整个 burst 归属，优先扫描输出 |
@@ -60,11 +60,27 @@ riscv_hdmi/
 ├─ embedded_sw/                官方 BSP/驱动/示例（coremark/dhrystone/memTest）
 ├─ tests/                      仿真 testbench 与日志
 ├─ scripts/                    构建、下载、约束、工程修补脚本
+├─ reference/                  第三方开源游戏参考源码（git 忽略，见下节）
 ├─ logs/  outflow/  work_syn/  work_pnr/  work_dbg/  ooc/   构建与运行产物（git 忽略）
 └─ README.md  AGENTS.md
 ```
 
-**为什么 4 个 `EfxSapphireSoc..._symbolN.bin` 必须留在工程根**：`ip/soc/soc.v` 与 netlist 里的 `$readmemb("EfxSapphireSoc..._symbolN.bin", ...)` 用的是**裸文件名**，Efinity 从工程根按文件名解析；`scripts/build_firmware.ps1` 同时写工程根、`ip/soc`、`ip/soc/source/hardware/netlist` 三处，保证无论从哪里解析都是同一份固件。同理 `riscv_hdmi.xml`/`.peri.xml`/`.sdc` 是工程文件、`bsp/` 由 `-I bsp\include` 引用，都不能移出根目录。
+**游戏参考源码（`reference/`，2026-09-12 克隆，`.gitignore` 忽略，仅学习/借鉴用）**：为赛题高阶项"高负载游戏 Demo"收集的开源参考，竞赛代码仍需自研。
+- `crisp-game-lib-portable`（MIT，C）：ABA Games 街机小游戏库的纯 C 版，已移植 M5Stack/PyBadge 等设备；`src/games/gameSurvivor.c`、`gameThunder.c` 是现成的幸存者类/射击类纯 C 骨架，`game_Template.c` 为模板，移植层只需实现初始化、按键+帧循环、`md_drawCharacter`（见 `machineDependent.h`）。
+- `rrootage`（BSD 风格，C++）：弹幕图案算法参考；`normal/psy/morph/…` 目录为 BulletML 弹幕数据（**公共领域，可直接用作素材**）。
+- `c-blob-survival`（**无许可证**，仅 game.c/game.h）：纯 C 幸存者类，只可借鉴逻辑，不可拷代码。
+- `sentaur-survivors`（Apache-2.0，Unity C#）：波次刷怪/武器升级玩法逻辑参考。
+- `100KBBH`（MIT，C++）：100 KB 内的紧凑弹幕游戏，通读用。
+- `taisei`（**MIT**，C，1.6k★）：**完整可玩的东方式弹幕游戏**（自由开源同人），是"弹幕射击"玩法最现成的参考。仓库全量约 900 MB（含全部素材），故用**稀疏克隆**只检出 `src/ scripts/ doc/ subprojects/ external/ test/`（13 MB，无 `resources/` 素材）；要编译试玩请从官方 Release 取素材包或补全量克隆。
+- `th06-decomp`（**CC0-1.0**，C++）：《东方红魔乡》反编译源码，东方本体游戏逻辑（GensokyoClub/th06）。
+- `PyTouhou`（**GPL-3.0**，Python/Rust）：东方 6 作 Windows 引擎的开源重实现。
+- `toho-like-js`（**无许可证**，JS）：浏览器东方式弹幕射击完整小游戏，仅查阅。
+- `survivors-starter-kit`（MIT，Godot 4）：幸存者类起步套件（DarkRewar/SurvivorsStarterKit）。
+- 原版《吸血鬼幸存者》《东方 Project》均为闭源商业作品，无合法源码可下；以上为最接近的现成替代。
+- `Danmakufu-ph3`、`ReC98`（许可未标注，仅查阅）：东方系弹幕引擎源码 / PC-98 东方复原工程。
+- 移植硬约束提醒：RV32IM 无浮点需定点化。~~固件现限 3 KiB~~ **已解除**：2026-09-12 Sapphire IP 片上 RAM 扩到 128 KiB（`OCRSize=131072`，128 KiB 是 packing 上限，见构建节实测），代码空间瓶颈已消，DDR 加载路径不再需要。
+
+**为什么 `EfxSapphireSoc..._symbolN.bin` 有三份拷贝（工程根、`ip/soc`、`ip/soc/source/hardware/netlist`）**：`soc.v`/netlist 里的 `$readmemb("EfxSapphireSoc..._symbolN.bin", ...)` 用**裸文件名**，解析位置不受我们控制。**2026-09-12 事故实证：Generate IP 会把 `ip/soc` 与 netlist 下的模板覆盖成 112 字节默认引导桩，且综合读到的是模板而非工程根的固件拷贝**——17:49 的编译产物上电后 CPU 跑的是空桩、无 UART 无 HDMI。因此铁律是：**Generate 之后必须先跑 `scripts/build_firmware.ps1`（三处同时刷新+写后校验）再编 FPGA**，只更新工程根一份是不够的。同理 `riscv_hdmi.xml`/`.peri.xml`/`.sdc` 是工程文件、`bsp/` 由 `-I bsp\include` 引用，不能移出根目录。
 
 **`scripts/` 内容**：`build_firmware.ps1`（编译固件并写 RAM 初始化）、`build_fpga.ps1`（整包编译）、`open_project.cmd`（打开 GUI 工程）、`run_on_board.py`（JTAG 下载+串口采集）、`update_constraints.py`（从 `outflow/*.pt.sdc` 生成 `riscv_hdmi.sdc`）、`fix_project.py`（调整 xml 中 design_file 顺序）、`inspect_boot.cfg` + `cpu0.yaml`（OpenOCD 查启动邮箱/寄存器，配套使用）。所有脚本都以自身位置推导工程根，从任意目录调用都行。
 
@@ -78,7 +94,7 @@ APB 基址 `0xF8100000`；`apb_paddr[15:8]==0x01` 选中视频寄存器（即 `0
 
 - Blit：`00` ID=`0x424c5431`；`04` 状态{ddr_ready,error,done,busy}；`08` 控制(bit0 start, bit1 clear)；`0c` op(1=Fill,2=Copy)；`10` src；`14` dst；`18` width；`1c` height；`20` src stride；`24` dst stride；`28` color；`2c` cycles；`30` pixels；`34` error_code；`38` sequence_id；`3c` scratch。
 - Video：`00` ID=`0x56494431`；`04` 状态{locked,pending,enabled}；`08` NEXT_BASE（只允许 FB0/FB1）；`0c` PRESENT(写 1)；`10` FRONT_BASE；`14` SCAN_FRAMES；`18` UNDERFLOW_LINES；`1c` AXI_ERRORS；`20` FETCHED_LINES。
-- 调试邮箱 `0xF9000E00`：`0x12340001` 启动、`0x600dc0de` 运行中、`0xdead....`/`FAIL=` 失败；后续字放 frame/scan/underflow/axi/front。
+- 调试邮箱 `0xF901FE00`（2026-09-12 随 128 KiB RAM 扩容从 `0xF9000E00` 搬到 RAM 顶端）：`0x12340001` 启动、`0x600dc0de` 运行中、`0xdead....`/`FAIL=` 失败；后续字放 frame/scan/underflow/axi/front。`scripts/inspect_boot.cfg` 的 dump 地址同步。
 - 串口：`SYSTEM_UART_0_IO_CTRL`，波特率分频 107，COM11 / 115200 8N1。
 
 ## 时钟
@@ -107,9 +123,11 @@ cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\
 - `scripts/build_fpga.ps1`：先跑 `scripts/build_firmware.ps1`，再 `call setup.bat && call efx_run.bat riscv_hdmi.xml --flow compile`。**显式先调 setup.bat**，因为 `efx_run.bat` 在 `EFINITY_HOME` 已定义时会跳过自举，导致 PYTHONHOME/PATH 未初始化。脚本以自身位置推导工程根（`$PSScriptRoot` 上一级）。
 - `scripts/build_firmware.ps1`：用 `EFINITY_RISCV_TOOLCHAIN` 下的 gcc/objcopy 得到 `firmware/build/blit.bin`，再按字节道写成 `EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol{0..3}.bin`，共写入 3 处目录（**工程根**、`ip/soc`、`ip/soc/source/hardware/netlist`）。
 - **重新 Generate IP 会覆盖 RAM 初始化文件，之后必须先跑 `scripts/build_firmware.ps1` 再编译 FPGA。**
-- 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行；`outflow/riscv_hdmi.hex` 走 SPI Active（掉电自启，会替换上电程序）。`scripts/run_on_board.py` 用 `EFINITY_HOME` 定位 `pgm\bin\ftdi_pgm.bat`，缺变量时在 `import serial` 之前就报错。
+- **片上 RAM 扩容上限（2026-09-12 实测）**：Ti60F225 块 RAM = 256 × EFX_RAM10（10 Kbit/块，全片 ≈320 KB）。当前设计 OCR 之外固定占用 **80 块**（DDR 控制器 FIFO、I$/D$、行缓冲、寄存器堆等；4 KB 时代总用量 84 块可交叉验证）。OCR 每 4096 字节耗 4 块（1 块/字节道），故 256 KB 需 256 块 → packing 报错 `capacity=256 usage=336` 编译失败；**OCR 实际可设上限 128 KB**（208/256，余 48 块）。Sapphire IP 其余配置（GPIO0 已启用宽度 4、USER_0 中断 IRQ16、APBSlave0 64KB@0xF8100000、DDR AXI4 128 位、SPI0/I2C0 启用但空置）经盘点全部无需改动，IP 变更只动 RAM 一项。
+- 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行（易失，断电即丢）。**固化 Flash 不能选直连 "SPI Active"**——2026-09-12 实测报 `No serial flash detected`：本板 Flash 为 GD25LQ64，挂在 FPGA 配置脚上，板载 FT4232H 只有 JTAG（+UART）接到 FPGA，通用板级配置里 FTDI 的 SPI 通道（interface 1）上根本没接 Flash（官方手册《TI60F225I3-V4 DEMO板软硬件设计说明》2.8 节还注明 AS 直连模式厂方也未验证）。**正确固化方式：Programming Mode 选 `SPI Active using JTAG Bridge`** 烧 `riscv_hdmi.hex`，经 JTAG 由 FPGA 内部桥写 Flash，成功提示 `JTAG2SPI programming done`（手册 p.86-87 的 SoC demo 流程）。本工程固件经 RAM 初始化打进比特流，烧单个 hex 即可，无需官方 bootloader 方案的 logic+firmware 合并流程。**JTAG Bridge 固化已于 2026-09-12 实测跑通**（SPI Active using JTAG Bridge，776 KiB 写入 0x00000000 + 校验通过）。注意烧完后 FPGA 里驻留的是桥接比特流，**必须断电重上电（或按 CRESET 重新配置）才会从 Flash 加载设计**，这是正常现象不是故障。。`scripts/run_on_board.py` 用 `EFINITY_HOME` 定位 `pgm\bin\ftdi_pgm.bat`，缺变量时在 `import serial` 之前就报错。
 - 改引脚/PLL 后：Efinity 生成 Interface → 跑 `scripts/update_constraints.py` 更新生成约束 → 复核时钟域分组 → 完整编译。
 - **2026-09-11 实测**：`scripts/build_fpga.ps1` 在环境变量下跑通全流程（map/interface/pnr/pgm 全 PASS），生成 `outflow/riscv_hdmi.bit`/`.hex`，时序无负 slack（最小 +0.026 ns）。这也验证了删除死代码不影响综合。
+- **2026-09-12 实测（128 KiB OCR 首次构建）**：Sapphire IP 以 `OCRSize=131072` 重新生成后，全流程再次全 PASS（18:06 产物），EFX_RAM10 占用 **208/256**（OCR 128 + 设计固定 80，余 48），时序无负 slack（最小 +0.333 ns）。同日事故与修复：Generate 后未重跑固件脚本导致综合读到 ip/soc 的默认引导桩（112 B NOP 桩），烧录后上电无 UART 无 HDMI；已重写 `build_firmware.ps1`（模板几何自适应 + 三处写后校验）并重建固件（2094 B，邮箱迁至 0xF901FE00）。
 
 ## 已验证 / 现状
 
@@ -188,7 +206,7 @@ FileNotFoundError: .../riscv_hdmi/debug_profile.wizard.json
 ## 约定与注意
 
 - 不手写 CPU 内核；官方 IP 保持 Efinity 生成流程。
-- 固件不得超 3 KiB；帧呈现地址只允许 FB0/FB1；DMA 地址限定 `0x00100000..0x003FFFFF`，COPY 不可重叠。
+- 固件不得超（OCR 128 KiB − 4 KiB 余量），当前由 `build_firmware.ps1` 按模板几何自动校验；帧呈现地址只允许 FB0/FB1；DMA 地址限定 `0x00100000..0x003FFFFF`，COPY 不可重叠。
 - 读通道仲裁改动必须保证扫描输出不被饿死，且不得中途改变已接受 burst 的归属。
 - 跨时钟域沿用现有方式：持数据握手 + 同步器 + 双端口 RAM；时序报告不等于完整 CDC 签核。
 - 日志里可能出现旧机器绝对路径（`C:\Users\Eren_change\...`），换机/重生成 IP 时留意。

@@ -29,6 +29,9 @@ vsim.wlf
 # --- 板上运行日志（由 run_on_board.py 生成）---
 /logs/
 
+# --- 第三方开源游戏参考源码（仅学习用，不入库）---
+/reference/
+
 # --- 编辑器 / 操作系统杂项 ---
 Thumbs.db
 desktop.ini
@@ -37,3 +40,6 @@ desktop.ini
 *.bak
 *.tmp
 *~
+
+# --- Efinity 工程运行时锁 ---
+.lock

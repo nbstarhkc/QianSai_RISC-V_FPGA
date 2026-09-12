@@ -1,8 +1,8 @@
 .section .init
 .global _start
 _start:
-  li sp, 0xf9000dc0
-  li t0, 0xf9000e00
+  li sp, 0xf901fdc0
+  li t0, 0xf901fe00
   li t1, 0x12340000
   sw t1, 0(t0)
   csrw mie, zero
@@ -18,7 +18,7 @@ _start:
 2: call main
 3: j 3b
 trap:
-  li t0, 0xf9000e00
+  li t0, 0xf901fe00
   li t1, 0xdead0001
   sw t1, 0(t0)
   csrr t1, mcause

@@ -3,7 +3,7 @@
 #define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define B(o) REG(IO_APB_SLAVE_0_INPUT+(o))
 #define V(o) REG(IO_APB_SLAVE_0_INPUT+0x100u+(o))
-#define M(o) REG(0xf9000e00u+(o))
+#define M(o) REG(0xf901fe00u+(o))
 #define FB0 0x00100000u
 #define FB1 0x00230000u
 #define SPRITE 0x00360000u

@@ -15,18 +15,33 @@ try {
  & $size firmware\build\blit.elf
  & $objcopy -O binary firmware\build\blit.elf firmware\build\blit.bin
  if($LASTEXITCODE -ne 0) { throw 'Firmware binary conversion failed' }
- # Byte lanes match the official BmbOnChipRam $readmemb initialization.
+ # RAM geometry is derived from the template that IP generation leaves in ip/soc:
+ # 4 byte lanes, one 8-bit line per byte, depth = OCR bytes / lane. Generate rewrites
+ # these templates with a default stub, so ALWAYS run this script after regenerating
+ # the IP and BEFORE compiling the FPGA, otherwise the bitstream boots without firmware.
+ $template=Join-Path $root 'ip/soc/EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol0.bin'
+ if(-not (Test-Path $template)) { throw 'Missing ip/soc RAM init template; generate the SoC IP first' }
+ $ramWords=[IO.File]::ReadAllLines($template).Count
+ $ramBytes=4*$ramWords
  $payload=[IO.File]::ReadAllBytes((Join-Path $root 'firmware/build/blit.bin'))
- if($payload.Length -gt 3072) { throw 'Firmware exceeds the 3 KiB code allocation' }
- $ramImage=New-Object byte[] 4096
+ if($payload.Length -gt $ramBytes-0x1000) { throw ('Firmware ('+$payload.Length+' B) leaves no 4 KiB headroom in the '+($ramBytes/1KB)+' KiB boot RAM') }
+ $ramImage=New-Object byte[] $ramBytes
  [Array]::Copy($payload,$ramImage,$payload.Length)
  $initDirs=@($root,(Join-Path $root 'ip/soc'),(Join-Path $root 'ip/soc/source/hardware/netlist'))
  foreach($lane in 0..3) {
-  $lines=for($word=0;$word -lt 1024;$word++) { [Convert]::ToString($ramImage[$word*4+$lane],2).PadLeft(8,'0') }
+  $lines=for($word=0;$word -lt $ramWords;$word++) { [Convert]::ToString($ramImage[$word*4+$lane],2).PadLeft(8,'0') }
   foreach($initDir in $initDirs) {
    $initPath=Join-Path $initDir ('EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol'+$lane+'.bin')
    [IO.File]::WriteAllLines($initPath,[string[]]$lines,[Text.Encoding]::ASCII)
   }
  }
- Write-Host ('Boot RAM initialized with '+$payload.Length+' bytes. Recompile the FPGA before programming.')
+ # All three copies must carry the firmware: synthesis resolves $readmemb against
+ # one of them, and a stale/empty copy silently produces a firmware-less bitstream.
+ $expect=[Convert]::ToString($ramImage[0],2).PadLeft(8,'0')
+ foreach($initDir in $initDirs) {
+  $initPath=Join-Path $initDir ('EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol0.bin')
+  $lines=[IO.File]::ReadAllLines($initPath)
+  if($lines.Count -ne $ramWords -or $lines[0] -ne $expect) { throw "RAM init verification failed for $initPath" }
+ }
+ Write-Host ('Boot RAM ('+($ramBytes/1KB)+' KiB) initialized with '+$payload.Length+' bytes of firmware in '+$initDirs.Count+' locations. Recompile the FPGA before programming.')
 } finally { Pop-Location }
