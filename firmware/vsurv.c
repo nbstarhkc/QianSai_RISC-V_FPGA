@@ -59,7 +59,9 @@ static int nwpn;
 typedef struct {
   int32_t x, y;                  // world coordinates (the map is infinite)
   int16_t vx, vy;
-  uint8_t hp, type, act;
+  int16_t ox, oy;                // last painted screen position, per buffer
+  uint8_t dw, dh;
+  uint8_t hp, type, act, drawn[2];
   uint8_t extra;                 // pierce left, or gem value, or fx life
 } ent_t;
 
@@ -85,11 +87,13 @@ static int opts[3];
 
 // ---------------------------------------------------------------- low level
 static uint32_t tick_(void) { return REG(SYSTEM_CLINT_CTRL + 0xbff8u); }
+static int pmod(int v, int m) { int r = v % m; return r < 0 ? r + m : r; }
 static void barrier_(void) { __asm__ volatile("fence iorw,iorw" ::: "memory"); }
 static void putc_(char c) { while (((REG(SYSTEM_UART_0_IO_CTRL + 4) >> 16) & 255) == 0) {} REG(SYSTEM_UART_0_IO_CTRL) = (uint32_t)c; }
 static void puts_(const char* s) { while (*s) putc_(*s++); }
 static void hex_(uint32_t v) { for (int n = 28; n >= 0; n -= 4) putc_("0123456789abcdef"[(v >> n) & 15]); }
 
+static int err_n;                       // rejected-command counter
 static void cmd_ds(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
                    uint32_t ss, uint32_t ds, uint32_t color, uint32_t key, uint32_t alpha) {
   B(8) = 2; B(12) = op; B(16) = src; B(20) = dst; B(24) = w; B(28) = h;
@@ -98,11 +102,13 @@ static void cmd_ds(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t
   g_cmds++;
   uint32_t t = tick_();
   while (!(B(4) & 2)) if ((uint32_t)(tick_() - t) > 200000000u) { puts_("CMD TIMEOUT\r\n"); for (;;) {} }
-  if (B(4) & 4) {
-    puts_("CMD ERR code="); hex_(B(0x34)); puts_(" op="); hex_(op);
-    puts_(" src="); hex_(src); puts_(" dst="); hex_(dst);
-    puts_(" w="); hex_(w); puts_(" h="); hex_(h); puts_("\r\n");
-    for (;;) {}
+  if (B(4) & 4) {                      // reject and carry on: a bad command
+    err_n++;                           // must never freeze the whole game
+    if (err_n < 8) {
+      puts_("CMD ERR code="); hex_(B(0x34)); puts_(" op="); hex_(op);
+      puts_(" src="); hex_(src); puts_(" dst="); hex_(dst);
+      puts_(" w="); hex_(w); puts_(" h="); hex_(h);
+    }
   }
 }
 static void cmd(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
@@ -112,12 +118,16 @@ static void cmd(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
 static const vs_sprite_t* spr(int id) { return &VS_SPRITES[id]; }
 static int32_t cam_x, cam_y;             // view top-left in world coordinates
 static int title_t, unlocked = 1;        // title countdown; species pool
+static int32_t bcx[2], bcy[2];           // camera each buffer was painted with
+static int warm, force_full;             // menu warm-up frames / full repaint request
 
 static void restore(int x, int y, int w, int h) {
   if (x < 0 || y < 0 || x + w > W || y + h > H) return;
-  cmd(2, BG_BASE + (uint32_t)y * W * 4u + (uint32_t)x * 4u,
-      g_back + (uint32_t)y * STRIDE + (uint32_t)x * 4u,
-      (uint32_t)w, (uint32_t)h, (uint32_t)W * 4u, 0, 0, 255);
+  int b = g_buf;
+  uint32_t sx = (uint32_t)pmod(bcx[b] + x, 640), sy = (uint32_t)pmod(bcy[b] + y, 512);
+  cmd_ds(2, TILE_BASE + sy * 2560u + sx * 4u,
+         g_back + (uint32_t)y * STRIDE + (uint32_t)x * 4u,
+         (uint32_t)w, (uint32_t)h, 2560u, STRIDE, 0, 0, 255);
 }
 static void fill_rect(int x, int y, int w, int h, uint32_t c) {
   if (x < 0 || y < 0 || x + w > W || y + h > H) return;
@@ -131,11 +141,37 @@ static void blit(int id, int x, int y) {
       s->w, s->h, VS_ATLAS_W * 4u, 0, 0, 255);
   g_drawn++;
 }
-// The view is repainted from the tile pattern first, so entities are drawn
-// without any erase bookkeeping: stale pixels cannot exist by construction.
+// Hybrid rendering: after a camera move the whole view is repainted and the
+// bookkeeping is reset; while the camera stands still each entity only erases
+// its own previous rectangle (sampled from the tile pattern at that buffer's
+// camera offset), which is far cheaper than repainting 2.4 MB every frame.
+static void ent_erase(ent_t* e) {
+  int b = g_buf;
+  if (!e->drawn[b]) return;
+  uint32_t sx = (uint32_t)pmod(bcx[b] + e->ox, 640), sy = (uint32_t)pmod(bcy[b] + e->oy, 512);
+  cmd_ds(2, TILE_BASE + sy * 2560u + sx * 4u,
+         g_back + (uint32_t)e->oy * STRIDE + (uint32_t)e->ox * 4u,
+         e->dw, e->dh, 2560u, STRIDE, 0, 0, 255);
+  e->drawn[b] = 0;
+}
 static void ent_center(int id, ent_t* e) {
   const vs_sprite_t* s = spr(id);
-  blit(id, (int)(e->x - cam_x) - s->w / 2, (int)(e->y - cam_y) - s->h / 2);
+  int sx = (int)(e->x - cam_x) - s->w / 2, sy = (int)(e->y - cam_y) - s->h / 2;
+  ent_erase(e);
+  if (sx < 0 || sy < 0 || sx + (int)s->w > W || sy + (int)s->h > H) return;
+  e->ox = (int16_t)sx; e->oy = (int16_t)sy;
+  e->dw = (uint8_t)s->w; e->dh = (uint8_t)s->h;
+  e->drawn[g_buf] = 1;
+  blit(id, sx, sy);
+}
+static void box_center(ent_t* e, int w, int h, uint32_t c) {
+  int sx = (int)(e->x - cam_x) - w / 2, sy = (int)(e->y - cam_y) - h / 2;
+  ent_erase(e);
+  if (sx < 0 || sy < 0 || sx + w > W || sy + h > H) return;
+  e->ox = (int16_t)sx; e->oy = (int16_t)sy;
+  e->dw = (uint8_t)w; e->dh = (uint8_t)h;
+  e->drawn[g_buf] = 1;
+  fill_rect(sx, sy, w, h, c);
 }
 // A flat-coloured puff in world coordinates.
 static void box_at(int32_t wx, int32_t wy, int w, int h, uint32_t c) {
@@ -148,24 +184,27 @@ static void box_at(int32_t wx, int32_t wy, int w, int h, uint32_t c) {
 // up to four modular window copies: the map never ends and nothing large is
 // ever stored or regenerated.
 static void build_pattern(void) {
+  // 640x512 pattern = the seamless 64px grass tile tiled 10x8; the row pitch
+  // matches the framebuffer, so any window copy up to 640 px wide is one legal
+  // command (a 2048-pitch pattern broke every restore wider than 128 px)
   for (int ty = 0; ty < 8; ty++)
-    for (int tx = 0; tx < 8; tx++)
-      cmd_ds(2, BG_BASE, TILE_BASE + (uint32_t)ty * 131072u + (uint32_t)tx * 256u,
-             64, 64, (uint32_t)W * 4u, 2048u, 0, 0, 255);
+    for (int tx = 0; tx < 10; tx++)
+      cmd_ds(2, BG_BASE, TILE_BASE + (uint32_t)ty * 163840u + (uint32_t)tx * 256u,
+             64, 64, 2560u, 2560u, 0, 0, 255);
 }
 static void paint_view(void) {
-  uint32_t px = (uint32_t)cam_x & 511u, py = (uint32_t)cam_y & 511u;
+  int px = pmod(cam_x, 640), py = pmod(cam_y, 512);
   int ty = 0;
   while (ty < H) {
-    uint32_t sy = (py + (uint32_t)ty) & 511u;
-    int sh = 512 - (int)sy; if (sh > H - ty) sh = H - ty;
+    int sy = (py + ty) % 512;
+    int sh = 512 - sy; if (sh > H - ty) sh = H - ty;
     int tx = 0;
     while (tx < W) {
-      uint32_t sx = (px + (uint32_t)tx) & 511u;
-      int sw = 512 - (int)sx; if (sw > W - tx) sw = W - tx;
-      cmd(2, TILE_BASE + sy * 2048u + sx * 4u,
-          g_back + (uint32_t)ty * STRIDE + (uint32_t)tx * 4u,
-          (uint32_t)sw, (uint32_t)sh, 2048u, 0, 0, 255);
+      int sx = (px + tx) % 640;
+      int sw = 640 - sx; if (sw > W - tx) sw = W - tx;
+      cmd_ds(2, TILE_BASE + (uint32_t)sy * 2560u + (uint32_t)sx * 4u,
+             g_back + (uint32_t)ty * STRIDE + (uint32_t)tx * 4u,
+             (uint32_t)sw, (uint32_t)sh, 2560u, STRIDE, 0, 0, 255);
       tx += sw;
     }
     ty += sh;
@@ -353,7 +392,7 @@ static void weapon_fire(weapon_t* w) {
     if (best < 0) return;
     int cnt = 1 + lv / 3;
     for (int k = 0; k < cnt; k++) {
-      int dx = enemies[best].x - playerX + (k - cnt / 2) * 24, dy = enemies[best].y - playerY;
+      int dx = enemies[best].x - playerX + (k - cnt / 2) * 8, dy = enemies[best].y - playerY;
       int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
       int st = ax > ay ? ax : ay; if (st == 0) st = 1;
       for (int i = 0; i < MAX_SHOT; i++) if (!shots[i].act) {
@@ -396,6 +435,7 @@ static void reset_game(void) {
   wpn[0].id = W_WHIP; wpn[0].lvl = 1; wpn[0].timer = 0; nwpn = 1;
   playerX = 0; playerY = 0; face = 1;
   cam_x = -W / 2; cam_y = -H / 2; title_t = 0; unlocked = 1;
+  force_full = 1; warm = 2;
   hp = 100; maxhp = 100; speed = 5; magnet = 120;
   level_n = 1; xp = 0; xpNeed = 5; coins = 0; kills = 0; iframes = 90;
   frame = 0; spawn_cd = 30; swarm_cd = 900; elite_cd = 2400; elite_pending = 0;
@@ -405,6 +445,7 @@ static void reset_game(void) {
 static void enter_title(void) {
   reset_game();
   state = 0;
+  warm = 2; force_full = 1;
 }
 
 static void player_hit(int dmg) {
@@ -420,6 +461,7 @@ static void level_up(void) {
   hp += 8; if (hp > maxhp) hp = maxhp;
   state = 2;
   sel = 0;
+  warm = 2; force_full = 1;            // freeze the world onto both buffers
   pick_option();
 }
 
@@ -503,7 +545,7 @@ static void update(void) {
   if (state == 2) {                    // level-up: hard pause while choosing
     if (in_l) { sel = (sel + 2) % 3; }
     if (in_r) { sel = (sel + 1) % 3; }
-    if (in_u || in_d || in_dash) { apply_option(opts[sel]); state = 1; iframes = 20; }
+    if (in_u || in_d || in_dash) { apply_option(opts[sel]); state = 1; iframes = 20; force_full = 1; }
     return;
   }
   if (state == 3) {                    // dead
@@ -531,12 +573,15 @@ static void update(void) {
   // ENEMY_CAP - that ceiling is the number this demo exists to measure
   unlocked = 1 + (int)(frame / 1800u);           // a new species every 30 s
   if (unlocked > 8) unlocked = 8;
+  // closed-loop controller: top the horde up to a smoothly ramping target, so
+  // kills never open a "no enemies" hole (the old open-loop timer did)
+  int target = 10 + (int)(frame / 40);
+  if (target > ENEMY_CAP) target = ENEMY_CAP;
   if (--spawn_cd == 0) {
-    int n = 2 + (int)(frame / 600);
-    if (n > 8) n = 8;
+    int n = target - alive_enemies();
+    if (n > 4) n = 4;
     for (int i = 0; i < n; i++) spawn_enemy();
-    spawn_cd = 8 - (int)(frame / 1200);
-    if (spawn_cd < 2) spawn_cd = 2;
+    spawn_cd = 2;
   }
   if (--swarm_cd == 0) {                         // ring rush, just off-screen
     for (int i = 0; i < 6; i++) {
@@ -690,8 +735,30 @@ static void draw_hud(void) {
 }
 static void draw(void) {
   g_drawn = 0; g_cmds = 0;
-  paint_view();                        // full view repaint: residue is impossible
-  for (int i = 0; i < MAX_GEM; i++) if (gems[i].act) ent_center(VS_GEM, &gems[i]);
+  int b = g_buf;
+  int menu = (state != 1);
+  int full = menu ? (warm > 0) : (bcx[b] != cam_x || bcy[b] != cam_y || force_full);
+  if (menu && full) warm--;
+  if (full) {
+    paint_view();
+    for (int i = 0; i < MAX_ENEMY; i++) enemies[i].drawn[b] = 0;
+    for (int i = 0; i < MAX_SHOT; i++) shots[i].drawn[b] = 0;
+    for (int i = 0; i < MAX_GEM; i++) gems[i].drawn[b] = 0;
+    for (int i = 0; i < MAX_FX; i++) fx[i].drawn[b] = 0;
+    for (int i = 0; i < MAX_PICK; i++) picks[i].drawn[b] = 0;
+    pl.drawn[b] = 0; mark.drawn[b] = 0; arw.drawn[b] = 0;
+    bcx[b] = cam_x; bcy[b] = cam_y;
+    force_full = 0;
+  }
+  int ents = (!menu) || (state == 2 && full) || (state == 0 && full);
+  if (ents && !full) {
+    for (int i = 0; i < MAX_ENEMY; i++) if (!enemies[i].act) ent_erase(&enemies[i]);
+    for (int i = 0; i < MAX_SHOT; i++) if (!shots[i].act) ent_erase(&shots[i]);
+    for (int i = 0; i < MAX_GEM; i++) if (!gems[i].act) ent_erase(&gems[i]);
+    for (int i = 0; i < MAX_FX; i++) if (!fx[i].act) ent_erase(&fx[i]);
+    for (int i = 0; i < MAX_PICK; i++) if (!picks[i].act) ent_erase(&picks[i]);
+  }
+  for (int i = 0; i < MAX_GEM; i++) if (gems[i].act && ents) ent_center(VS_GEM, &gems[i]);
   for (int i = 0; i < MAX_PICK; i++) if (picks[i].act) ent_center(picks[i].type, &picks[i]);
   for (int i = 0; i < MAX_FX; i++) if (fx[i].act) ent_center(fx[i].type, &fx[i]);
   for (int i = 0; i < MAX_ENEMY; i++) if (enemies[i].act) ent_center(enemies[i].type, &enemies[i]);
@@ -699,19 +766,18 @@ static void draw(void) {
 
   // Which figure is the player's? Mark it: a bright ring at the feet plus a
   // chevron over the head, drawn before the sprite so it reads as "standing on it".
-  if (state != 3 && state != 4) {
+  if (ents && state != 3 && state != 4) {
     mark.x = playerX; mark.y = playerY + 6;
     ent_center(VS_MARK, &mark);
     arw.x = playerX; arw.y = playerY - 28;
     ent_center(VS_ARROW, &arw);
   }
-  if (state != 3 && state != 4 && (iframes == 0 || (frame & 4))) ent_center(VS_PLAYER, &pl);
+  if (ents && state != 3 && state != 4 && (iframes == 0 || (frame & 4))) ent_center(VS_PLAYER, &pl);
 
   if (state == 1 || state == 2) draw_hud();
 
   if (state == 0) {
-    int bob = (int)((title_t >> 3) & 7); if (bob > 3) bob = 7 - bob;
-    zh_text((W - ZH_TITLE.n * ZH_W) / 2, 132 + bob * 3, &ZH_TITLE);
+    zh_center(132, &ZH_TITLE);
     hud_text(W / 2 - 132, 204, "KEY1-4: UP LEFT DOWN RIGHT");
     hud_text(W / 2 - 156, 228, "SERIAL: A/D/W/S MOVE, SPACE OK");
     zh_center(262, &ZH_START);
@@ -828,7 +894,7 @@ void main(void) {
     if (!bench_live_done && frame >= 300u) {
       bench_live_done = 1;
       run_bench(1);
-      paint_view();                     // wipe whatever the benchmark scribbled
+      force_full = 1;                   // wipe whatever the benchmark scribbled
       puts_("BENCH2 live: blit_us="); hex_(bench_wall_blit_live);
       puts_(" blit_engc="); hex_(bench_eng_blit_live);
       puts_(" band_us="); hex_(bench_wall_band_live);
