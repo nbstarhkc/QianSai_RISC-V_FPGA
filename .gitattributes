@@ -1,0 +1,7 @@
+# 生成的二进制载荷：按二进制比对，避免 RAM 初始化文件（一位一行）把 diff 撑成几万行
+*.bin binary
+*.hex binary
+*.elf binary
+*.o binary
+*.png binary
+*.pickle binary

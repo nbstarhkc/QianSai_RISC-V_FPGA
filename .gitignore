@@ -5,6 +5,7 @@
 
 # --- Efinity 构建输出 ---
 /outflow/
+/work/
 /work_syn/
 /work_pnr/
 /work_dbg/
@@ -18,6 +19,8 @@
 
 # --- ModelSim 仿真工作目录与产物 ---
 /tests/work/
+/tests/work_blit/
+/tests/work_video/
 *.ppm
 *.vcd
 *.wlf
@@ -30,6 +33,9 @@ vsim.wlf
 
 # --- 固件编译产物（由 build_firmware.ps1 生成）---
 /firmware/build/
+
+# --- IP 生成时附带的 BSP 副本（与工程根的 embedded_sw/ 重复）---
+/ip/soc/embedded_sw/
 
 # --- 板上运行日志（由 run_on_board.py 生成）---
 /logs/

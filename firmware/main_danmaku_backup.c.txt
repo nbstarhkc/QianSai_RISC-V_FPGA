@@ -1,0 +1,181 @@
+// Danmaku demo driven entirely by hardware commands.
+//
+// The RISC-V core only runs game logic (positions, spawn, collision) and
+// submits APB commands. It never touches a pixel: the play field is cleared
+// with one Fill command, every bullet is one color-key sprite blit and the
+// player is one alpha sprite blit. Bullet logic and shot-spread tables follow
+// pmprog/TigermothGBA (MIT), re-expressed as fixed-point integer math.
+#include <stdint.h>
+#include "soc.h"
+
+#define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define B(o) REG(IO_APB_SLAVE_0_INPUT+(o))
+#define V(o) REG(IO_APB_SLAVE_0_INPUT+0x100u+(o))
+#define M(o) REG(0xf9000e00u+(o))
+#define GPIO_IN REG(SYSTEM_GPIO_0_IO_CTRL)
+
+#define FB0 0x00100000u
+#define FB1 0x00230000u
+#define PLAYER 0x00360000u
+#define BULLET 0x00364000u
+#define POOL   0x00370000u
+#define STRIDE 2560u
+
+// Play coordinates follow the reference game: x in [48,192), y in [0,160).
+// Screen mapping is 2x with the field band centred.
+#define FX 176
+#define FY 80
+#define FIELD 0xff101820u      // colour under bullets/player (what erasing restores)
+#define BG    0xff05070a
+#define EDGE  0xff53616du
+#define CAP   0xfff5ca45u
+#define PLY   0xff40a4efu
+#define PLY2  0xff68d8ffu
+#define NB    64
+
+typedef struct { int32_t x, y; uint8_t dir, spd, ci, act; } bul_t;
+#define POOLP ((volatile bul_t *)POOL)
+
+static const int16_t sin32[32] = {
+    0, 50, 98, 142, 181, 213, 237, 251, 256, 251, 237, 213,
+    181, 142, 98, 50, 0, -50, -98, -142, -181, -213, -237, -251,
+    -256, -251, -237, -213, -181, -142, -98, -50};
+
+// start angle, end angle, angular step, speed  (from Tigermoth shot spreads)
+static const int16_t pats[5][4] = {
+    {180, 180, 1, 5}, {170, 190, 10, 3}, {100, 260, 10, 3},
+    {0, 315, 45, 2}, {180, 180, 1, 7}};
+static const uint8_t pcol[5] = {0, 1, 2, 3, 1};
+
+static uint32_t tick(void) { return REG(SYSTEM_CLINT_CTRL + 0xbff8u); }
+static void barrier(void) { __asm__ volatile("fence iorw,iorw" ::: "memory"); }
+static void sync_cache(void) {
+  __asm__ volatile("fence iorw,iorw\n.word 0x500f\nfence iorw,iorw" ::: "memory");
+  (void)REG(PLAYER); barrier();
+}
+static void putc_(char c) { while(((REG(SYSTEM_UART_0_IO_CTRL+4)>>16)&255)==0){} REG(SYSTEM_UART_0_IO_CTRL)=(uint32_t)c; }
+static void puts_(const char *s) { while(*s) putc_(*s++); }
+static void hex(uint32_t v) { for(int n=28;n>=0;n-=4) putc_("0123456789abcdef"[(v>>n)&15]); }
+static void report(const char *s, uint32_t v) { puts_(s); hex(v); puts_("\r\n"); }
+static void fail(uint32_t c) { M(0)=0xdead0000u|c; report("FAIL=",c); for(;;) {} }
+
+static void cmd(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
+                uint32_t ss,uint32_t color,uint32_t key,uint32_t alpha) {
+  B(8)=2; B(12)=op; B(16)=src; B(20)=dst; B(24)=w; B(28)=h;
+  B(32)=ss; B(36)=STRIDE; B(40)=color; B(64)=key; B(68)=alpha; barrier(); B(8)=1;
+  uint32_t t=tick();
+  while(!(B(4)&2)) if((uint32_t)(tick()-t)>200000000u) fail(3);
+  if(B(4)&4) fail(0x100|B(0x34));
+}
+static void fill(uint32_t fb,int x,int y,int w,int h,uint32_t c) {
+  cmd(1,PLAYER,fb+(uint32_t)y*STRIDE+(uint32_t)x*4,(uint32_t)w,(uint32_t)h,4,c,0,255);
+}
+static void present(uint32_t fb) {
+  V(8)=fb; barrier(); V(12)=1;
+  uint32_t t=tick();
+  while(V(4)&2) if((uint32_t)(tick()-t)>100000000u) fail(4);
+  if(V(16)!=fb) fail(5);
+}
+static uint32_t keys(void) { return (~GPIO_IN)&7u; }
+
+static void init_art(void) {
+  volatile uint32_t *p=(volatile uint32_t *)(uintptr_t)PLAYER;
+  for(uint32_t y=0;y<32;y++) for(uint32_t x=0;x<32;x++) {
+    uint32_t edge=(x<2||x>29||y<2||y>29);
+    p[y*32+x]=edge?0x00000000u:(((x+y)&3u)==0?PLY2:PLY);
+  }
+  // four bullet sprites (transparent corners = color key)
+  for(uint32_t c=0;c<4;c++) {
+    uint32_t col = c==0?0xffffffffu : c==1?0xffb8c76fu : c==2?0xff9ad284u : 0xff6c5eb5u;
+    volatile uint32_t *q=(volatile uint32_t *)(uintptr_t)(BULLET+c*256u);
+    for(int y=0;y<8;y++) for(int x=0;x<8;x++) {
+      int dx=x-3, dy=y-3;
+      q[y*8+x]=(dx*dx+dy*dy<=10)?col:0x00000000u;
+    }
+  }
+  sync_cache();
+}
+
+static int sx_of(int32_t fx) { return FX + (((fx>>8)-48)<<1) - 4; }
+static int sy_of(int32_t fy) { return FY + ((fy>>8)<<1) - 4; }
+
+static void spawn(int x,int y,int a,int spd,int ci) {
+  for(int i=0;i<NB;i++) if(!POOLP[i].act) {
+    POOLP[i].x=(int32_t)x<<8; POOLP[i].y=(int32_t)y<<8;
+    POOLP[i].dir=(uint8_t)(((a*4+22)/45)&31);
+    POOLP[i].spd=(uint8_t)spd; POOLP[i].ci=(uint8_t)ci; POOLP[i].act=1;
+    return;
+  }
+}
+static void spread(int x,int y,const int16_t *p,int ci) {
+  for(int a=p[0]; a<=p[1]; a+=p[2]) spawn(x,y,a,p[3],ci);
+}
+
+void main(void) {
+  M(0)=0x12340003;
+  REG(SYSTEM_UART_0_IO_CTRL+8)=107; REG(SYSTEM_UART_0_IO_CTRL+12)=7;
+  puts_("\r\nRISC-V danmaku: command-driven rendering\r\n");
+  if(B(0)!=0x424c5431 || V(0)!=0x56494431) fail(1);
+  uint32_t t=tick();
+  while(!(B(4)&8) || !(V(4)&4)) if((uint32_t)(tick()-t)>200000000u) fail(2);
+
+  init_art();
+
+  uint32_t fb=FB0, frame=0, hits=0, pat=0;
+  int px=120, delay=4;
+  for(uint32_t i=0;i<NB;i++) POOLP[i].act=0;
+
+  for(uint32_t fb_i=FB0; fb_i<=FB1; fb_i+=FB1-FB0) {
+    fill(fb_i,0,0,640,480,BG);
+    fill(fb_i,156,60,424,360,FIELD);
+    fill(fb_i,156,56,424,4,CAP);
+    fill(fb_i,156,420,424,4,CAP);
+  }
+  present(fb);
+
+  for(;;) {
+    uint32_t k=keys();
+    if(k&1u) px-=3;
+    if(k&2u) px+=3;
+    if(px<52) px=52;
+    if(px>176) px=176;
+
+    if(--delay==0) {
+      int ex = 120 + ((sin32[(frame>>1)&31]*48)>>8);
+      spread(ex,24,pats[pat],pcol[pat]);
+      pat = pat==4 ? 0 : pat+1;
+      delay = 8;
+    }
+
+    for(uint32_t i=0;i<NB;i++) {
+      volatile bul_t *q=&POOLP[i];
+      if(!q->act) continue;
+      q->x += (int32_t)sin32[q->dir]*q->spd;
+      q->y -= (int32_t)sin32[(q->dir+8)&31]*q->spd;
+      int bx=(int)q->x>>8, by=(int)q->y>>8;
+      if(bx<48||bx>=192||by<0||by>=160) { q->act=0; continue; }
+      if(bx>=px-8&&bx<=px+8&&by>=132&&by<=148) { q->act=0; hits++; }
+    }
+
+    uint32_t back = (fb==FB0)?FB1:FB0;
+    fill(back,156,60,424,360,FIELD);
+    for(uint32_t i=0;i<NB;i++) {
+      volatile bul_t *q=&POOLP[i];
+      if(!q->act) continue;
+      int sx=sx_of(q->x), sy=sy_of(q->y);
+      if(sx<160||sx>560||sy<64||sy>400) { q->act=0; continue; }
+      cmd(3, BULLET+(uint32_t)q->ci*256u, (uint32_t)((int)back+sy*(int)STRIDE+sx*4), 8,8, 32, 0,0,255);
+    }
+    cmd(4, PLAYER, (uint32_t)((int)back+(FY+140*2-16)*STRIDE+(FX+(px-48)*2-16)*4), 32,32, 128, 0,0,255);
+
+    barrier(); present(back);
+    fb=back; frame++;
+    M(0)=0x600dc0de; M(4)=frame; M(8)=V(0x14); M(12)=V(0x18);
+    M(16)=V(0x1c); M(20)=hits;
+    if(frame==1 || (frame%120)==0) {
+      report("GAME frame=",frame); report("SCAN frames=",V(0x14));
+      report("UNDERFLOW lines=",V(0x18)); report("AXI errors=",V(0x1c));
+      report("HITS=",hits);
+    }
+  }
+}

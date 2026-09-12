@@ -1,0 +1,164 @@
+#include <stdint.h>
+#include "soc.h"
+
+#define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define B(o) REG(IO_APB_SLAVE_0_INPUT+(o))
+#define V(o) REG(IO_APB_SLAVE_0_INPUT+0x100u+(o))
+#define M(o) REG(0xf9000e00u+(o))
+#define GPIO_IN REG(SYSTEM_GPIO_0_IO_CTRL)
+#define FB0 0x00100000u
+#define FB1 0x00230000u
+#define SPRITE 0x00360000u
+#define STRIDE 2560u
+#define BG 0xff101820u
+#define FIELD_X 24u
+#define FIELD_Y 32u
+#define FIELD_W 592u
+#define FIELD_H 416u
+
+static uint32_t tick(void) { return REG(SYSTEM_CLINT_CTRL+0xbff8u); }
+static void barrier(void) { __asm__ volatile("fence iorw,iorw":::"memory"); }
+static void sync_cache(void) {
+  __asm__ volatile("fence iorw,iorw\n.word 0x500f\nfence iorw,iorw":::"memory");
+  (void)REG(SPRITE); barrier();
+}
+static void putc_(char c) {
+  while(((REG(SYSTEM_UART_0_IO_CTRL+4)>>16)&255)==0) {}
+  REG(SYSTEM_UART_0_IO_CTRL)=(uint32_t)c;
+}
+static void puts_(const char *s) { while(*s) putc_(*s++); }
+static void hex(uint32_t v) { for(int n=28;n>=0;n-=4) putc_("0123456789abcdef"[(v>>n)&15]); }
+static void report(const char *s,uint32_t v) { puts_(s); hex(v); puts_("\r\n"); }
+static void fail(uint32_t code) { M(0)=0xdead0000|code; report("FAIL=",code); for(;;) {} }
+
+static void blit_ex(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
+                    uint32_t color,uint32_t key,uint32_t alpha) {
+  B(8)=2; B(12)=op; B(16)=src; B(20)=dst; B(24)=w; B(28)=h;
+  B(32)=256; B(36)=STRIDE; B(40)=color; B(64)=key; B(68)=alpha; barrier(); B(8)=1;
+  uint32_t t=tick();
+  while(!(B(4)&2)) if((uint32_t)(tick()-t)>200000000) fail(3);
+  if(B(4)&4) fail(0x100|B(0x34));
+}
+static void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,uint32_t color) {
+  blit_ex(op,src,dst,w,h,color,0,255);
+}
+static void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t c) {
+  if(!w || !h) return;
+  if(x+w>640) w=640-x;
+  if(y+h>480) h=480-y;
+  blit(1,SPRITE,fb+y*STRIDE+x*4,w,h,c);
+}
+static void present(uint32_t fb) {
+  V(8)=fb; barrier(); V(12)=1;
+  uint32_t t=tick();
+  while(V(4)&2) if((uint32_t)(tick()-t)>100000000) fail(4);
+  if(V(16)!=fb) fail(5);
+}
+static void init_sprite(void) {
+  volatile uint32_t *p=(volatile uint32_t *)(uintptr_t)SPRITE;
+  for(uint32_t y=0;y<32;y++) for(uint32_t x=0;x<32;x++) {
+    uint32_t edge=(x<2 || x>29 || y<2 || y>29);
+    uint32_t half=((x+y)&3u)==0;
+    p[y*32+x]=edge ? 0x00000000u : (half ? 0x8068d8ffu : 0xff40a4efu);
+  }
+  barrier();
+}
+static void sprite_alpha(uint32_t fb,uint32_t x,uint32_t y) {
+  // op=4 is a read-modify-write: the engine now reads the real destination
+  // pixels from DDR, so the color argument is unused (pass 0).
+  blit_ex(4,SPRITE,fb+y*STRIDE+x*4,32,32,0,0,255);
+}
+static void sprite_key(uint32_t fb,uint32_t x,uint32_t y) {
+  blit_ex(3,SPRITE,fb+y*STRIDE+x*4,32,32,0,0,255);
+}
+static uint32_t next_rand(uint32_t *s) { *s=*s*1664525u+1013904223u; return *s; }
+static uint32_t keys(void) { return (~GPIO_IN)&7u; }
+
+typedef struct { int x,y,ox,oy,dx,dy; uint32_t color; } obj_t;
+
+void main(void) {
+  M(0)=0x12340002;
+  REG(SYSTEM_UART_0_IO_CTRL+8)=107; REG(SYSTEM_UART_0_IO_CTRL+12)=7;
+  puts_("\r\nRISC-V BitBlt arena demo; KEY1=L KEY2=R KEY3=FIRE\r\n");
+  if(B(0)!=0x424c5431 || V(0)!=0x56494431) fail(1);
+  uint32_t t=tick();
+  while(!(B(4)&8) || !(V(4)&4)) if((uint32_t)(tick()-t)>200000000) fail(2);
+
+  uint32_t front=FB1, back=FB0, frame=0, rng=0x20260912u;
+  init_sprite();
+  obj_t enemy[6];
+  int old_enemy_x[2][6], old_enemy_y[2][6];
+  int old_player_x_fb[2], old_player_y_fb[2];
+  int old_bullet_x_fb[2], old_bullet_y_fb[2];
+  for(uint32_t i=0;i<6;i++) {
+    enemy[i].x=FIELD_X+40+(int)(next_rand(&rng)%500); enemy[i].y=FIELD_Y+32+(int)(next_rand(&rng)%130);
+    enemy[i].ox=enemy[i].x; enemy[i].oy=enemy[i].y; enemy[i].dx=(i&1)?2:-2; enemy[i].dy=(i%3)?1:-1;
+    enemy[i].color=0xffe05a47u+(i*0x000b1300u);
+  }
+  int player_x=300, player_y=382;
+  int bullet_x=-1, bullet_y=-1;
+
+  for(uint32_t fb=FB0;fb<=FB1;fb+=FB1-FB0) {
+    fill_rect(fb,0,0,640,480,BG);
+    fill_rect(fb,0,0,640,8,0xff40c8a0u); fill_rect(fb,0,472,640,8,0xff40a4efu);
+    fill_rect(fb,FIELD_X,FIELD_Y,2,FIELD_H,0xff53616du);
+    fill_rect(fb,FIELD_X+FIELD_W,FIELD_Y,2,FIELD_H,0xff53616du);
+    fill_rect(fb,0,FIELD_Y-4,640,2,0xfff5ca45u);
+    fill_rect(fb,0,FIELD_Y+FIELD_H+2,640,2,0xfff5ca45u);
+    sprite_alpha(fb,player_x,player_y);
+    old_player_x_fb[fb==FB0?0:1]=player_x;
+    old_player_y_fb[fb==FB0?0:1]=player_y;
+    old_bullet_x_fb[fb==FB0?0:1]=-1;
+    old_bullet_y_fb[fb==FB0?0:1]=-1;
+    for(uint32_t i=0;i<6;i++) {
+      fill_rect(fb,(uint32_t)enemy[i].x,(uint32_t)enemy[i].y,24,24,enemy[i].color);
+      old_enemy_x[fb==FB0?0:1][i]=enemy[i].x;
+      old_enemy_y[fb==FB0?0:1][i]=enemy[i].y;
+    }
+    sprite_key(fb,80,FIELD_Y+200);
+  }
+  present(front); sync_cache();
+
+  for(;;) {
+    uint32_t k=keys();
+    uint32_t slot=(back==FB0)?0u:1u;
+    if(k&1u) player_x-=6;
+    if(k&2u) player_x+=6;
+    if(player_x<28) player_x=28;
+    if(player_x>(int)(FIELD_X+FIELD_W-34)) player_x=(int)(FIELD_X+FIELD_W-34);
+    if((k&4u) && bullet_y<0) { bullet_x=player_x+14; bullet_y=player_y-8; }
+    if(bullet_y>=0) {
+      bullet_y-=10;
+      if(bullet_y<(int)FIELD_Y) bullet_y=-1;
+    }
+    for(uint32_t i=0;i<6;i++) {
+      enemy[i].ox=enemy[i].x; enemy[i].oy=enemy[i].y; enemy[i].x+=enemy[i].dx; enemy[i].y+=enemy[i].dy;
+      if(enemy[i].x<28 || enemy[i].x>(int)(FIELD_X+FIELD_W-28)) enemy[i].dx=-enemy[i].dx;
+      if(enemy[i].y<(int)(FIELD_Y+20) || enemy[i].y>250) enemy[i].dy=-enemy[i].dy;
+    }
+
+    fill_rect(back,(uint32_t)old_player_x_fb[slot],(uint32_t)old_player_y_fb[slot],32,32,BG);
+    if(old_bullet_x_fb[slot]>=0 && old_bullet_y_fb[slot]>=0)
+      fill_rect(back,(uint32_t)old_bullet_x_fb[slot],(uint32_t)old_bullet_y_fb[slot],4,10,BG);
+    for(uint32_t i=0;i<6;i++) fill_rect(back,(uint32_t)old_enemy_x[slot][i],(uint32_t)old_enemy_y[slot][i],24,24,BG);
+    // Draw opaque objects first; op=4 blends over whatever is already in the
+    // framebuffer, so the player sprite goes on top to composite correctly.
+    for(uint32_t i=0;i<6;i++) fill_rect(back,(uint32_t)enemy[i].x,(uint32_t)enemy[i].y,24,24,enemy[i].color);
+    if(bullet_y>=0) fill_rect(back,(uint32_t)bullet_x,(uint32_t)bullet_y,4,10,0xfff5ca45u);
+    sprite_key(back,80,FIELD_Y+200);
+    sprite_alpha(back,(uint32_t)player_x,(uint32_t)player_y);
+    old_player_x_fb[slot]=player_x; old_player_y_fb[slot]=player_y;
+    old_bullet_x_fb[slot]=bullet_x; old_bullet_y_fb[slot]=bullet_y;
+    for(uint32_t i=0;i<6;i++) {
+      old_enemy_x[slot][i]=enemy[i].x;
+      old_enemy_y[slot][i]=enemy[i].y;
+    }
+    barrier(); present(back);
+    front=back; back=(front==FB0)?FB1:FB0; frame++;
+    M(0)=0x600dc0de; M(4)=frame; M(8)=V(0x14); M(12)=V(0x18); M(16)=V(0x1c); M(20)=front; M(24)=k;
+    if(frame==1 || (frame%120)==0) {
+      report("GAME frame=",frame); report("SCAN frames=",V(0x14));
+      report("UNDERFLOW lines=",V(0x18)); report("AXI errors=",V(0x1c));
+    }
+  }
+}

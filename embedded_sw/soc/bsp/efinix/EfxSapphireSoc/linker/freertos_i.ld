@@ -4,7 +4,7 @@ ENTRY( _start )
 
 MEMORY
 {
-  ram  (wxai!r) : ORIGIN = 0xF9000000, LENGTH = 128K
+  ram  (wxai!r) : ORIGIN = 0xF9000000, LENGTH = 4K
 }
 
 PHDRS
@@ -14,7 +14,7 @@ PHDRS
 
 SECTIONS
 {
-  __stack_size = DEFINED(__stack_size) ? __stack_size : 16384;
+  __stack_size = DEFINED(__stack_size) ? __stack_size : 512;
 
   .init           :
   {

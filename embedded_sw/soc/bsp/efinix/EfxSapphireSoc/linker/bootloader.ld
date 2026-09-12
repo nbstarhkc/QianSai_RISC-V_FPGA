@@ -4,7 +4,7 @@ ENTRY( _start )
 
 MEMORY
 {
-  ram  (wxai!r) : ORIGIN = 0xF9000000, LENGTH = 128K
+  ram  (wxai!r) : ORIGIN = 0xF9000000, LENGTH = 4K
 }
 
 PHDRS

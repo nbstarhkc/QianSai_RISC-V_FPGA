@@ -1,6 +1,6 @@
-# vsim -c -onfinish exit work.tb_video -do "run -all; quit -f" -l simulation.log 
-# Start time: 20:05:03 on Sep 11,2026
-# ** Note: (vsim-3813) Design is being optimized due to module recompilation...
+# vsim -c -onfinish exit work_video.tb_video -do "run -all; quit -f" -l simulation.log 
+# Start time: 17:55:08 on Sep 12,2026
+# ** Note: (vsim-8009) Loading existing optimized design _opt
 # //  ModelSim SE-64 2020.4 Oct 13 2020
 # //
 # //  Copyright 1991-2020 Mentor Graphics Corporation
@@ -16,9 +16,11 @@
 # //
 # Loading sv_std.std
 # Loading work.tb_video(fast)
+# Loading work.video_scanout(fast)
+# Loading work.axi_read_mux(fast)
 # run -all
 # PASS: 614400 DDR-derived pixels; VBlank swap; random AXI stalls; concurrent DMA routing; no underflows
 # ** Note: $finish    : tb_video.sv(102)
-#    Time: 50393981 ns  Iteration: 1  Instance: /tb_video
-# End time: 20:05:08 on Sep 11,2026, Elapsed time: 0:00:05
+#    Time: 50393941 ns  Iteration: 1  Instance: /tb_video
+# End time: 17:55:11 on Sep 12,2026, Elapsed time: 0:00:03
 # Errors: 0, Warnings: 0

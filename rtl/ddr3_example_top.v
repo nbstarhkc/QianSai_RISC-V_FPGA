@@ -64,6 +64,7 @@ parameter                       AXI_DATA_WIDTH     = `AXI_DATA_WIDTH
    input  [3:0]                       soc_gpio_IN,
    output [3:0]                       soc_gpio_OUT,
    output [3:0]                       soc_gpio_OE,
+   input  [2:0]                       key_i,
     // debug core ports
 `ifdef  Efinity_Debug  //&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&& 
 `ifdef SOFT_JTAG
@@ -401,6 +402,7 @@ wire [1:0] dma_rresp;
 wire dma_rlast;
 wire dma_rvalid;
 wire dma_rready;
+wire [3:0] gpio_inputs = {1'b1, key_i};
 wire [31:0] shared_araddr, shared_rdata, video_araddr, video_rdata;
 wire [7:0] shared_arlen, video_arlen;
 wire shared_arvalid, shared_arready, shared_rvalid, shared_rready, shared_rlast;
@@ -532,7 +534,7 @@ soc u_sapphire_soc(
     .io_apbSlave_0_PSLVERROR            (apb_pslverror                      ),
 
     .system_gpio_0_io_write             ( soc_gpio_OUT                      ),//,
-    .system_gpio_0_io_read              ( soc_gpio_IN                       ),//
+    .system_gpio_0_io_read              ( gpio_inputs                       ),//
     .system_gpio_0_io_writeEnable       ( soc_gpio_OE                       ),//, 
 
 
