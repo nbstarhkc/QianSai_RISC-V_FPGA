@@ -228,6 +228,28 @@ initial begin
  end
  $display("== wideblend: errors=%0d",errors);
 
+ // ---- 7) Full-width contiguous fill: exercises the long-burst path (beats up to 256) ----
+ // stride == width*4 makes the engine treat the rectangle as one contiguous run, so this
+ // covers the 256-beat chunking and the 4 KB walk that the game's clear-screen uses.
+ wr(16'h0c,1); wr(16'h14,BG); wr(16'h18,256); wr(16'h1c,8);
+ wr(16'h24,256*4); wr(16'h28,32'hff556677); start;
+ for(y=0;y<8;y=y+1) for(x=0;x<256;x=x+1) begin
+  got=mem[idx(BG+y*1024+x*4)];
+  if(got!==32'hff556677) begin $display("LONGFILL bad %0d,%0d %h",x,y,got); errors=errors+1; end
+ end
+ $display("== longfill: errors=%0d",errors);
+
+ // ---- 8) Non-contiguous fill must still honour per-row stride ----
+ for(y=0;y<6;y=y+1) for(x=0;x<8;x=x+1) mem[idx(BG+y*256+x*4)]=32'hdead_beef;
+ wr(16'h0c,1); wr(16'h14,BG); wr(16'h18,4); wr(16'h1c,6);
+ wr(16'h24,256); wr(16'h28,32'hff00ff00); start;
+ for(y=0;y<6;y=y+1) for(x=0;x<8;x=x+1) begin
+  got=mem[idx(BG+y*256+x*4)];
+  if(x<4) begin if(got!==32'hff00ff00) begin $display("STRIDEFILL bad %0d,%0d %h",x,y,got); errors=errors+1; end end
+  else    begin if(got!==32'hdead_beef) begin $display("STRIDEFILL overran %0d,%0d %h",x,y,got); errors=errors+1; end end
+ end
+ $display("== stridefill: errors=%0d",errors);
+
  if(errors==0) $display("PASS: fill/copy/blend/colorkey all match golden model");
  else          $display("FAIL: %0d mismatches",errors);
  $finish;

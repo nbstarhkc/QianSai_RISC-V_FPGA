@@ -35,10 +35,11 @@ reg [31:0] error_code, cycles, pixels, sequence_id, scratch;
 reg [31:0] cfg_op, cfg_src, cfg_dst, cfg_width, cfg_height;
 reg [31:0] cfg_ss, cfg_ds, cfg_color, cfg_key, cfg_flags;
 reg [31:0] src, dst, src_row, dst_row, ss, ds, color, key;
-reg [15:0] width, remaining, rows;
+reg [15:0] width, rows;
+reg [31:0] remaining;
 reg copy_op, blend_op, read_failed;
-reg [5:0] beats;
-reg [4:0] index;
+reg [8:0] beats;
+reg [8:0] index;
 reg [31:0] fifo[0:31];
 reg [31:0] bg_buf[0:31];
 wire busy = state != IDLE;
@@ -51,9 +52,12 @@ wire dest_ok = cfg_dst>=32'h100000 && dest_end<=64'h400000 && cfg_dst[1:0]==0 &&
 wire source_ok = cfg_src>=32'h100000 && source_end<=64'h400000 && cfg_src[1:0]==0 && cfg_ss[1:0]==0 && cfg_ss>=cfg_width*4 && cfg_ss<=65532;
 wire overlap = ({32'b0,cfg_src}<dest_end) && ({32'b0,cfg_dst}<source_end);
 wire reads_source = copy_op || blend_op;
+// Bursts are capped at 32 beats for every operation. Longer contiguous fills were tried
+// and reverted: they raise DDR write pressure enough to starve the scanout reads shared
+// through the SoC master port, which showed up as display underflow.
 reg [12:0] chunk;
 always @* begin
- chunk = remaining<32 ? remaining : 13'd32;
+ chunk = remaining<32 ? remaining[12:0] : 13'd32;
  if(chunk > ((13'd4096-{1'b0,dst[11:0]})>>2)) chunk=(13'd4096-{1'b0,dst[11:0]})>>2;
  if(reads_source && chunk > ((13'd4096-{1'b0,src[11:0]})>>2)) chunk=(13'd4096-{1'b0,src[11:0]})>>2;
 end
@@ -66,8 +70,8 @@ assign m_awaddr=dst;
 // the whole burst, so the single read port can serve a blend as two sequential bursts.
 wire read_bg = (state==RBA) || (state==RBD);
 assign m_araddr = read_bg ? dst : src;
-assign m_awlen={2'b0,beats}-8'd1;
-assign m_arlen={2'b0,beats}-8'd1;
+assign m_awlen=beats[7:0]-8'd1;   // beats is 1..32 here, so beats-1 is 0..31
+assign m_arlen=beats[7:0]-8'd1;
 assign m_awvalid=state==WA;
 assign m_arvalid=state==RA || state==RBA;
 assign m_wvalid=state==WD;
@@ -94,11 +98,13 @@ endfunction
 wire [31:0] fg_word = fifo[index[4:0]];
 wire [31:0] bg_word = bg_buf[index[4:0]];
 // Colour keying: a matching foreground pixel is not written at all, so the background stays.
+// Only operations that actually stream a foreground through the FIFO may key: a Solid Fill
+// never loads fifo, so consulting it there would suppress writes based on stale data.
 wire key_en = cfg_flags[0];
-wire key_hit = key_en && ((fg_word[23:0]) == key[23:0]);
+wire key_hit = key_en && (copy_op || blend_op) && ((fg_word[23:0]) == key[23:0]);
 assign m_wdata = blend_op ? blend_px(fg_word,bg_word) : (copy_op ? fg_word : color);
 assign m_wstrb = key_hit ? 4'h0 : 4'hf;
-assign m_wlast=(index==beats-6'd1);
+assign m_wlast=(index==beats-9'd1);
 assign m_bready=state==WB;
 assign m_rready=state==RD || state==RBD;
 always @* begin
@@ -157,8 +163,11 @@ always @(posedge clk) begin
   end
   case(state)
    CHECK_MUL: begin
-    source_rows<=(cfg_height[15:0]-16'd1)*cfg_ss[15:0];
-    dest_rows<=(cfg_height[15:0]-16'd1)*cfg_ds[15:0];
+    // (height-1)*stride overflows 16 bits for tall rectangles (479*2560), which would
+    // truncate dest_end and let an out-of-range rectangle slip past the bounds check.
+    // Widen both operands so the products stay exact in the 32-bit accumulators.
+    source_rows<=(cfg_height-32'd1)*cfg_ss;
+    dest_rows<=(cfg_height-32'd1)*cfg_ds;
     state<=CHECK_ADD;
    end
    CHECK_ADD: begin
@@ -177,15 +186,15 @@ always @(posedge clk) begin
      copy_op<=cfg_op==2; blend_op<=cfg_op==3; state<=PREP;
     end
    end
-   PREP: begin beats<=chunk[5:0]; index<=0; read_failed<=0; state<=(copy_op||blend_op) ? (blend_op ? RBA : RA) : WA; end
+   PREP: begin beats<=chunk[8:0]; index<=0; read_failed<=0; state<=(copy_op||blend_op) ? (blend_op ? RBA : RA) : WA; end
    // Background pass (blend only): stream dst into bg_buf before touching the sprite.
    RBA: if(m_arready) state<=RBD;
    RBD: if(m_rvalid) begin
     if(index<beats) bg_buf[index[4:0]]<=m_rdata;
-    if(m_rresp!=0 || (m_rlast != (index==beats-6'd1))) read_failed<=1;
+    if(m_rresp!=0 || (m_rlast != (index==beats-9'd1))) read_failed<=1;
     if(m_rlast) begin
      index<=0;
-     if(read_failed || m_rresp!=0 || index!=beats-6'd1) begin
+     if(read_failed || m_rresp!=0 || index!=beats-9'd1) begin
       state<=IDLE; done<=1; error<=1; error_code<=4;
      end else state<=RA;
     end else if(index<31) index<=index+1;
@@ -193,17 +202,17 @@ always @(posedge clk) begin
    RA: if(m_arready) state<=RD;
    RD: if(m_rvalid) begin
     if(index<beats) fifo[index[4:0]]<=m_rdata;
-    if(m_rresp!=0 || (m_rlast != (index==beats-6'd1))) read_failed<=1;
+    if(m_rresp!=0 || (m_rlast != (index==beats-9'd1))) read_failed<=1;
     if(m_rlast) begin
      index<=0;
-     if(read_failed || m_rresp!=0 || index!=beats-6'd1) begin
+     if(read_failed || m_rresp!=0 || index!=beats-9'd1) begin
       state<=IDLE; done<=1; error<=1; error_code<=2;
      end else state<=WA;
     end else if(index<31) index<=index+1;
    end
    WA: if(m_awready) begin index<=0; state<=WD; end
    WD: if(m_wready) begin
-    if(index==beats-6'd1) state<=WB;
+    if(index==beats-9'd1) state<=WB;
     else index<=index+1;
    end
    WB: if(m_bvalid) begin
@@ -211,7 +220,7 @@ always @(posedge clk) begin
     else begin pixels<=pixels+beats; state<=NEXT; end
    end
    NEXT: begin
-    if(remaining==beats) begin
+    if(remaining=={23'b0,beats}) begin
      if(rows==1) begin state<=IDLE; done<=1; end
      else begin
       rows<=rows-1; remaining<=width;

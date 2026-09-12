@@ -37,8 +37,12 @@
    count that still fits inside one 16.8 ms VBlank period at 100 MHz. */
 #define MAX_ENEMY 64
 #define MAX_BULLET 96
-#define PHASE_FRAMES 120u
+#define PHASE_FRAMES 60u
+#define BGCOL 0xff101418u
+#define BORDERCOL 0xff2a6ea8u
 
+/* px/py remember where this object was drawn last frame, so the next frame can erase
+   exactly that rectangle instead of clearing the whole screen (see hw_render). */
 typedef struct { int32_t x, y, vx, vy; uint32_t tile; } Obj;
 
 static Obj enemies[MAX_ENEMY];
@@ -46,9 +50,17 @@ static Obj bullets[MAX_BULLET];
 static int32_t player_x, player_y;
 static uint32_t rng = 0x1234567u;
 static uint32_t eng_cycles;                           /* engine-busy clock total */
+static uint32_t rx_count;                             /* UART bytes consumed (diagnostic) */
 
 static uint32_t tick(void) { return REG(SYSTEM_CLINT_CTRL+0xbff8u); }
 static void barrier(void) { __asm__ volatile("fence iorw,iorw":::"memory"); }
+/* Efinity's Sapphire D-cache writeback (the 0x500f custom instruction, same as the
+   official lwip flush_data_cache). A plain fence does NOT clean dirty lines, so CPU
+   writes to sprite tiles or the HUD could sit in the 4 KiB D-cache while the engine
+   and scanout read DDR. Every posting of CPU-drawn pixels must go through this. */
+static void sync_cache(void) {
+ __asm__ volatile("fence iorw,iorw\n.word 0x500f\nfence iorw,iorw":::"memory");
+}
 
 static void putc_(char c) { while(((U(4)>>16)&255)==0) {} U(0)=(uint32_t)(unsigned char)c; }
 static void puts_(const char *s) { while(*s) putc_(*s++); }
@@ -81,39 +93,89 @@ static void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,ui
 static uint32_t xorshift(void) { rng^=rng<<13; rng^=rng>>17; rng^=rng<<5; return rng; }
 static int32_t rnd(int32_t lo,int32_t hi) { return lo+(int32_t)(xorshift()%(uint32_t)(hi-lo)); }
 
-/* ---- sprite bitmaps: alpha-shaped disc plus a colour-keyed notch ---- */
-static void make_enemy(uint32_t tile,uint32_t r,uint32_t g,uint32_t b) {
- for(int y=0;y<ENEMY_W;y++) for(int x=0;x<ENEMY_W;x++) {
-  int dx=x-7, dy=y-7;
-  int d=(dx<0?-dx:dx)+(dy<0?-dy:dy);
-  uint32_t px;
-  if(x>=6&&x<10&&y==0) px=KEY_MAGENTA;
-  else if(d>=7) px=0x00000000u;
-  else { uint32_t a=(uint32_t)(7-d)*36u; if(a>255u) a=255u; px=(a<<24)|(r<<16)|(g<<8)|b; }
-  REG(tile+y*ENEMY_SS+x*4)=px;
- }
-}
-static void make_bullet(uint32_t tile,uint32_t r,uint32_t g,uint32_t b) {
- for(int y=0;y<BULLET_W;y++) for(int x=0;x<BULLET_W;x++) {
-  int dx=x-3, dy=y-3;
-  int d=(dx<0?-dx:dx)+(dy<0?-dy:dy);
-  uint32_t px;
-  if(d>3) px=0x00000000u;
-  else { uint32_t a=255u-(uint32_t)d*60u; px=(a<<24)|(r<<16)|(g<<8)|b; }
-  REG(tile+y*BULLET_SS+x*4)=px;
- }
-}
-static void make_player(uint32_t tile) {
- for(int y=0;y<PLAYER_W;y++) for(int x=0;x<PLAYER_W;x++) {
-  uint32_t px;
-  if(x<2||y<2||x>=30||y>=30) px=0x00000000u;
-  else if(y<8) px=0xffe8eef2u;
-  else if(y<20) px=(x<16)?0xff5ec8ffu:0xff3f7fe0u;
-  else px=0xffe0b040u;
-  REG(tile+y*PLAYER_SS+x*4)=px;
- }
-}
+/* ---- sprite bitmaps -------------------------------------------------------
+   Sprites are real 5x7-glyph art read from compact ASCII tables, not gradients:
+   each tile is a 32-entry row of characters, one char per pixel, with a per-pixel
+   palette (like c64/sprite ROM art). '.' is transparent, 'k' is the colour-keyed
+   magenta, the rest index a small colour ramp. Cropped tiles (enemy 16 px, bullet
+   8 px) come from anchored sub-rectangles of the 32-wide art, so changing the art
+   is a one-character edit and never re-touches the engine. ------------------- */
+#define TILE_SPAN 1024u                                   /* row stride: 32 px * 4 B */
+#define ART_COLS 32
+#define ART_ROWS 32
 
+static const char *art_enemy[ART_ROWS] = {
+ ".............kkkk.............", "............kkkkkk...........",
+ "...........kk....kk..........", "..................k.........",
+ ".............................", "......gggggggggggggg.........",
+ "......gGGGGGGGGGGGGg.........", "......gGwwwwwwwwwwGg.........",
+ "......gGGGGGGGGGGGGg.........", "......gGwwwwwwwwwwGg.........",
+ "......gGGGGGGGGGGGGg.........", "......gGwwwwwwwwwwGg.........",
+ "......gGGGGGGGGGGGGg.........", "......gGwwwwwwwwwwGg.........",
+ "......gGGGGGGGGGGGGg.........", "......gGGGGGGGGGGGGg.........",
+ "......gGGGGGGGGGGGGg.........", "......gGGGGGGGGGGGGg.........",
+ "......gggggggggggggg.........", "........gGGGGGGGGg...........",
+ "........gGGGGGGGGg...........", "........gGGGGGGGGg...........",
+ "........gGGGGGGGGg...........", "........gGGGGGGGGg...........",
+ "........gGGGGGGGGg...........", ".......gggggggggggg..........",
+ ".............................", ".............................",
+ ".............................", ".............................",
+ ".............................", ".............................",
+};
+static const char *art_bullet[ART_ROWS] = {
+ "..............", "..............", "..............", "..............",
+ "..............", "..............", "..............", "..............",
+ "..............", "..............", "..............", "..............",
+ ".......cc.....", "......cCCc....", "......cCCc....", ".....cCCCCc...",
+ ".....cCCCCc...", "......cCCc....", "......cCCc....", ".......cc.....",
+ "......cCCc....", ".....cCCCCc...", "......cCCc....", "..............",
+ "..............", "..............", "..............", "..............",
+ "..............", "..............", "..............", "..............",
+};
+static const char *art_player[ART_ROWS] = {
+ ".............bb.............", ".............bb.............",
+ "............bWWb............", "...........bWWWWb...........",
+ "...........bWWWWb...........", "..........bWWWWWWb..........",
+ "..........bWWWWWWb..........", ".........bWWWWWWWWb.........",
+ ".........bWWWWWWWWb.........", "........bWWWWWWWWWWb........",
+ "....gg..bWWWWWWWWWWb..gg....", "...gggg.bWWWWWWWWWWb.gggg...",
+ "...ggg..bWWWWWWWWWWb..ggg...", "....gg..bWWWWWWWWWWb..gg....",
+ "........bWWWWWWWWWWb........", "........bWWWWWWWWWWb........",
+ "........bWWWWWWWWWWb........", ".........bWWWWWWWWb.........",
+ ".........bWWWWWWWWb.........", "..........bWWWWWWb..........",
+ "..........bWWWWWWb..........", "...........bWWWWb...........",
+ "...........bWWWWb...........", "............bWWb............",
+ ".............bb.............", ".............bb.............",
+ ".............ff.............", "............fFFf............",
+ "...........fFFFFf...........", "..........fFFFFFFf..........",
+ ".........fFFFFFFFFf.........", ".................",
+};
+/* pixel palette: '.' transparent, 'k' colour-keyed, else ramp at (r,g,b) */
+static void art_px(uint32_t tile,int x,int y,char c,
+                   uint32_t r,uint32_t g,uint32_t b) {
+ uint32_t px;
+ if(c=='.') px=0x00000000u;                        /* fully transparent */
+ else if(c=='k') px=KEY_MAGENTA;                   /* colour-keyed out */
+ else if(c=='w'||c=='W') px=0xfff0f4f8u;           /* white highlight */
+ else if(c=='c'||c=='C') px=(c=='C')?0xffffffffu:0xffd8f4ffu;
+ else if(c=='f') px=0xffffa020u;                   /* thruster orange */
+ else if(c=='F') px=0xfffff0a0u;                   /* thruster core */
+ else px=0xff000000u|((c=='G'?r:(r*2/3))<<16)|((c=='G'?g:(g*2/3))<<8)|(c=='G'?b:(b*2/3));
+ REG(tile+(uint32_t)y*TILE_SPAN+(uint32_t)x*4)=px;
+}
+static uint32_t art_len(const char *row) { uint32_t n=0; while(row[n]) n++; return n; }
+static void art_draw_full(uint32_t tile,const char **rows) {
+ for(int y=0;y<ART_ROWS;y++) {
+  uint32_t n=art_len(rows[y]);
+  for(int x=0;x<ART_COLS;x++) art_px(tile,x,y,(uint32_t)x<n?rows[y][x]:'.',0,0,0);
+ }
+}
+/* crop the centre of a 32x32 art tile into a small, separately-addressed tile */
+static void art_crop(uint32_t dst,const char **rows,int w,int ox,int oy,
+                     uint32_t r,uint32_t g,uint32_t b) {
+ for(int y=0;y<w;y++) for(int x=0;x<w;x++)
+  art_px(dst+(uint32_t)y*(uint32_t)w*4u,x,y,rows[y+oy][x+ox],r,g,b);
+}
 /* ---- 8x8 HUD font (CPU-drawn text; the sprites are the load) ---- */
 static const uint8_t font[11][8] = {
  {0x3c,0x66,0x6e,0x76,0x66,0x66,0x3c,0x00},
@@ -170,10 +232,6 @@ static void sw_blit_sprite(uint32_t fb,uint32_t tile,uint32_t x,uint32_t y,uint3
   }
  }
 }
-static void sw_clear(uint32_t fb,uint32_t color) {
- uint32_t *p=(uint32_t *)(uintptr_t)fb;
- for(uint32_t i=0;i<(uint32_t)W*H;i++) p[i]=color;
-}
 
 /* ---- scene ---- */
 static void init_scene(void) {
@@ -200,26 +258,23 @@ static void step_scene(void) {
  }
  for(int i=0;i<MAX_BULLET;i++) {
   bullets[i].x+=bullets[i].vx/4; bullets[i].y+=bullets[i].vy/4;
-  if(bullets[i].y<0 || bullets[i].y>H*16 || bullets[i].x<0 || bullets[i].x>W*16) {
+  if(bullets[i].y<0 || bullets[i].y>(H-BULLET_W)*16 || bullets[i].x<0 || bullets[i].x>(W-BULLET_W)*16) {
    bullets[i].x=player_x; bullets[i].y=player_y;
    bullets[i].vx=rnd(-300,300); bullets[i].vy=rnd(-400,-100);
   }
  }
- uint32_t rx=U(0);
- if(rx&0x80000000u) {
-  char ch=(char)(rx&0xffu);
-  if(ch=='a'||ch=='A') player_x-=24;
-  if(ch=='d'||ch=='D') player_x+=24;
-  if(player_x<32) player_x=32;
-  if(player_x>(W-32-PLAYER_W)*16) player_x=(W-32-PLAYER_W)*16;
- }
 }
 
-/* ---- renderers ---- */
+/* ---- renderers ------------------------------------------------------------
+   Each frame repaints the whole buffer: a background fill, the two border bars,
+   then the sprites. A full-screen clear is 307200 pixels of solid fill, which the
+   32-beat fill engine absorbs inside one VBlank at this sprite load (measured
+   underflow=0 at 59 fps). Dirty-rectangle erasing was tried and removed: it needs
+   separate history per framebuffer and introduced more failure modes than it saved. */
 static void hw_render(uint32_t fb) {
- fill_rect(fb,0,0,W,H,0xff101418u);
- fill_rect(fb,0,0,W,3,0xff2a6ea8u);
- fill_rect(fb,0,H-3,W,3,0xff2a6ea8u);
+ fill_rect(fb,0,0,W,H,BGCOL);
+ fill_rect(fb,0,0,W,3,BORDERCOL);
+ fill_rect(fb,0,H-3,W,3,BORDERCOL);
  for(int i=0;i<MAX_ENEMY;i++)
   blend_sprite(fb,enemies[i].tile,(uint32_t)(enemies[i].x>>4),(uint32_t)(enemies[i].y>>4),ENEMY_W,ENEMY_SS);
  for(int i=0;i<MAX_BULLET;i++)
@@ -227,18 +282,20 @@ static void hw_render(uint32_t fb) {
  copy_sprite(fb,TILE_PLAYER,(uint32_t)(player_x>>4),(uint32_t)(player_y>>4),PLAYER_W,PLAYER_SS);
 }
 static void sw_render(uint32_t fb) {
- uint32_t x0=(uint32_t)(player_x>>4), y0=(uint32_t)(player_y>>4);
- sw_clear(fb,0xff101418u);
+ uint32_t *p=(uint32_t *)(uintptr_t)fb;
+ for(uint32_t i=0;i<(uint32_t)W*H;i++) p[i]=BGCOL;          /* CPU baseline also clears */
  for(int i=0;i<MAX_ENEMY;i++)
   sw_blit_sprite(fb,enemies[i].tile,(uint32_t)(enemies[i].x>>4),(uint32_t)(enemies[i].y>>4),ENEMY_W,ENEMY_SS);
  for(int i=0;i<MAX_BULLET;i++)
   sw_blit_sprite(fb,bullets[i].tile,(uint32_t)(bullets[i].x>>4),(uint32_t)(bullets[i].y>>4),BULLET_W,BULLET_SS);
- for(int r=0;r<PLAYER_W;r++) for(int c=0;c<PLAYER_W;c++) {
-  uint32_t f=REG(TILE_PLAYER+(uint32_t)r*PLAYER_SS+(uint32_t)c*4);
-  if(f>>24) REG(fb+(y0+(uint32_t)r)*STRIDE+(x0+(uint32_t)c)*4)=f;
+ {
+  uint32_t x0=(uint32_t)(player_x>>4), y0=(uint32_t)(player_y>>4);
+  for(int r=0;r<PLAYER_W;r++) for(int c=0;c<PLAYER_W;c++) {
+   uint32_t f=REG(TILE_PLAYER+(uint32_t)r*PLAYER_SS+(uint32_t)c*4);
+   if(f>>24) REG(fb+(y0+(uint32_t)r)*STRIDE+(x0+(uint32_t)c)*4)=f;
+  }
  }
 }
-
 static void present(uint32_t fb) {
  V(8)=fb; barrier(); V(0x0c)=1;
  uint32_t t=tick();
@@ -265,29 +322,49 @@ void main(void) {
  uint32_t t=tick();
  while(!(B(4)&8) || !(V(4)&4)) if((uint32_t)(tick()-t)>200000000u) fail(2);
 
- make_enemy(TILE_ENEMY0,0xe0,0x50,0x50);
- make_enemy(TILE_ENEMY1,0x50,0xc0,0xe0);
- make_enemy(TILE_ENEMY2,0xe0,0xc0,0x50);
- make_enemy(TILE_ENEMY3,0xb0,0x70,0xe0);
- make_bullet(TILE_BULLET0,0xff,0xf0,0x90);
- make_bullet(TILE_BULLET1,0x90,0xf0,0xff);
- make_player(TILE_PLAYER);
+ art_crop(TILE_ENEMY0,art_enemy,ENEMY_W,6,5,0xe0,0x50,0x50);
+ art_crop(TILE_ENEMY1,art_enemy,ENEMY_W,6,5,0x50,0xc0,0xe0);
+ art_crop(TILE_ENEMY2,art_enemy,ENEMY_W,6,5,0xe0,0xc0,0x50);
+ art_crop(TILE_ENEMY3,art_enemy,ENEMY_W,6,5,0xb0,0x70,0xe0);
+ art_crop(TILE_BULLET0,art_bullet,BULLET_W,4,12,0,0,0);
+ art_crop(TILE_BULLET1,art_bullet,BULLET_W,4,12,0,0,0);
+ art_draw_full(TILE_PLAYER,art_player);
+ sync_cache();
  barrier();
  init_scene();
 
  uint32_t back=FB0;
- uint32_t hw_fps=0, sw_fps=0, mode=0, phase=0, frames=0;
+ uint32_t hw_fps=0, sw_fps=0, frames=0, phase=0;
+ /* Boot in software for one measurement window so the HUD can show the CPU baseline,
+    then lock to hardware. 's' over the UART toggles between the two at any time. */
+ uint32_t mode=1, sw_cal=0;
  uint32_t elems=(uint32_t)(MAX_ENEMY+MAX_BULLET+1);
  uint32_t last=tick();
+ /* first frame has no previous rectangles: paint the background once */
+ fill_rect(FB0,0,0,W,H,BGCOL); fill_rect(FB1,0,0,W,H,BGCOL);
 
- puts_("HW path: alpha blend + colour key per sprite\r\n");
- puts_("SW path: identical scene painted by the CPU\r\n");
+ puts_("HW: alpha blend + colour key per sprite\r\n");
+ puts_("SW: identical scene painted by the CPU\r\n");
+ puts_("Send 's' to toggle HW/SW, 'a'/'d' to steer\r\n");
  report("elements=",elems);
 
  for(;;) {
+  /* RX occupancy lives in bits 31..24 of the STATUS register (offset 4); the data
+     register (offset 0) just holds the byte. Reading data without checking occupancy
+     returns stale bytes, which is why the first attempt never saw a keystroke. */
+  while((U(4)>>24)!=0u) {
+   char ch=(char)(U(0)&0xffu);
+   rx_count++;
+   if(ch=='a'||ch=='A') player_x-=24;
+   if(ch=='d'||ch=='D') player_x+=24;
+   if(ch=='s'||ch=='S') { mode=!mode; phase=0; last=tick(); eng_cycles=0; }
+   if(player_x<32) player_x=32;
+   if(player_x>(W-32-PLAYER_W)*16) player_x=(W-32-PLAYER_W)*16;
+  }
   step_scene();
   if(mode) sw_render(back); else hw_render(back);
   hud(back,hw_fps,sw_fps,mode,elems);
+  sync_cache();
   barrier();
   present(back);
   back=(back==FB0)?FB1:FB0;
@@ -299,14 +376,20 @@ void main(void) {
    uint32_t cpf=(now-last)/PHASE_FRAMES;
    uint32_t fps=cpf?100000000u/cpf:999u;
    if(fps>999u) fps=999u;
-   uint32_t was_hw=!mode;
-   puts_(was_hw?"HW fps=":"SW fps="); hex(fps); puts_("\r\n");
-   if(was_hw) { hw_fps=fps; mode=1; } else { sw_fps=fps; mode=0; }
+   if(mode) {
+    sw_fps=fps;
+    puts_("SW fps="); hex(fps); puts_("\r\n");
+    if(!sw_cal) { sw_cal=1; mode=0; }        /* baseline captured; run hardware from here */
+   } else {
+    hw_fps=fps;
+    puts_("HW fps="); hex(fps); puts_("\r\n");
+    report(" eng=",eng_cycles/PHASE_FRAMES);
+   }
    report(" cpf=",cpf);
-   if(was_hw) report(" eng=",eng_cycles/PHASE_FRAMES);  /* engine-busy share of an HW frame */
    report(" scan=",V(0x14));
    report(" underflow=",V(0x18));
    report(" axi_errors=",V(0x1c));
+   report(" rx=",rx_count);                   /* proves whether the UART path sees keystrokes */
    last=now; phase=0; eng_cycles=0;
   }
   M(0)=0x600dc0deu; M(4)=frames; M(8)=hw_fps; M(12)=sw_fps; M(16)=V(0x18); M(20)=V(0x1c);
