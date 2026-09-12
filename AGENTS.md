@@ -34,15 +34,15 @@ DDR3 --AXI--> SoC/DDRC；video_scanout --> 双行缓冲 --> dvi_encoder/encode -
 
 | 文件 | 作用 |
 | --- | --- |
-| `firmware/start.S`、`firmware/main.c` | 裸机程序：启动、搬图案、双缓冲呈现、逐帧校验、串口上报 |
+| `firmware/start.S`、`firmware/main.c` | 裸机程序：启动、**弹幕游戏逻辑 + 硬件/软件双渲染路径 + 屏上帧率对比 + 串口上报** |
 | `firmware/link.ld` | RAM 起始 `0xF9000000`，**128 KiB**（2026-09-12 OCR 扩容后）；顶端 512 B（`0xF901FE00`）留给调试邮箱，栈向下生长 |
-| `rtl/blit_dma.v` | Fill/Copy 引擎，APB3 + AXI4 INCR，16 字 FIFO，burst ≤16，4 KB 边界拆分，COPY 禁止重叠 |
+| `rtl/blit_dma.v` | **Fill/Copy/Blend 引擎**，APB3 + AXI4 INCR，**32 字 FIFO + 32 字 bg_buf**，burst ≤32，4 KB 边界拆分，COPY/BLEND 禁止重叠；`op=3` 逐像素 Alpha 混合 + 颜色键控（用 DSP 乘法器） |
 | `rtl/video_scanout.v` | 640×480 扫描、VBlank 换帧、DDR 行预取、双行缓存、显示状态计数 |
 | `rtl/axi_read_mux.v` | 显示读与搬运读仲裁，锁定整个 burst 归属，优先扫描输出 |
 | `rtl/hdmi/dvi_encoder.v`、`encode.v` | TMDS 8b/10b 编码（复用官方例程） |
 | `riscv_hdmi.xml` | Efinity 工程（顶层 `ddr3_example_top`，IP `soc`） |
 | `riscv_hdmi.peri.xml` | 引脚 / PLL / LVDS 配置；`riscv_hdmi.sdc` 时序约束 |
-| `tests/tb_video.sv`、`tests/simulation.log` | 扫描输出像素级仿真与结果 |
+| `tests/tb_video.sv`、`tests/tb_blit.sv` | 扫描输出像素级仿真、**blit Fill/Copy/Blend/ColorKey 黄金模型比对（xvlog/xsim）** |
 | `scripts/` | 所有可执行脚本（见下） |
 
 ## 目录结构
@@ -88,14 +88,14 @@ riscv_hdmi/
 
 DDR（DMA 仅限 `0x00100000..0x003FFFFF`）：
 - `0x00100000..0x0022BFFF` 帧缓冲 0；`0x00230000..0x0035BFFF` 帧缓冲 1（各 640×480×4，STRIDE=2560）
-- `0x00360000..0x00363FFF` 64×64 ARGB8888 精灵原图
+- `0x00360000..0x00363FFF` 精灵图集（2026-09-12 起为 7 张 tile：4×16×16 敌人、2×8×8 子弹、1×32×32 玩家；各 tile 行 stride = 宽度×4）
 
 APB 基址 `0xF8100000`；`apb_paddr[15:8]==0x01` 选中视频寄存器（即 `0xF8100100`），否则选搬运寄存器。
 
-- Blit：`00` ID=`0x424c5431`；`04` 状态{ddr_ready,error,done,busy}；`08` 控制(bit0 start, bit1 clear)；`0c` op(1=Fill,2=Copy)；`10` src；`14` dst；`18` width；`1c` height；`20` src stride；`24` dst stride；`28` color；`2c` cycles；`30` pixels；`34` error_code；`38` sequence_id；`3c` scratch。
+- Blit：`00` ID=`0x424c5431`；`04` 状态{ddr_ready,error,done,busy}；`08` 控制(bit0 start, bit1 clear)；`0c` op(1=Fill,2=Copy,**3=Blend**)；`10` src；`14` dst；`18` width；`1c` height；`20` src stride；`24` dst stride；`28` color；`2c` cycles；`30` pixels；`34` error_code；`38` sequence_id；`3c` scratch；**`40` key（颜色键，比对 RGB 低 24 位）；`44` flags（bit0=启用颜色键控）**。
 - Video：`00` ID=`0x56494431`；`04` 状态{locked,pending,enabled}；`08` NEXT_BASE（只允许 FB0/FB1）；`0c` PRESENT(写 1)；`10` FRONT_BASE；`14` SCAN_FRAMES；`18` UNDERFLOW_LINES；`1c` AXI_ERRORS；`20` FETCHED_LINES。
-- 调试邮箱 `0xF901FE00`（2026-09-12 随 128 KiB RAM 扩容从 `0xF9000E00` 搬到 RAM 顶端）：`0x12340001` 启动、`0x600dc0de` 运行中、`0xdead....`/`FAIL=` 失败；后续字放 frame/scan/underflow/axi/front。`scripts/inspect_boot.cfg` 的 dump 地址同步。
-- 串口：`SYSTEM_UART_0_IO_CTRL`，波特率分频 107，COM11 / 115200 8N1。
+- 调试邮箱 `0xF901FE00`（2026-09-12 随 128 KiB RAM 扩容从 `0xF9000E00` 搬到 RAM 顶端）：`0x12340001` 启动、`0x600dc0de` 运行中、`0xdead....`/`FAIL=` 失败；后续字放 frame/hw_fps/sw_fps/underflow/axi。`scripts/inspect_boot.cfg` 的 dump 地址同步。
+- 串口：`SYSTEM_UART_0_IO_CTRL`，波特率分频 107，115200 8N1（**本机现有板为 COM22，`run_on_board.py` 需 `--port COM22`**）。固件读 UART 接收字节做左右移动输入。
 
 ## 时钟
 
@@ -127,28 +127,44 @@ cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\
 - 烧录：`outflow/riscv_hdmi.bit` 走 JTAG 临时运行（易失，断电即丢）。**固化 Flash 不能选直连 "SPI Active"**——2026-09-12 实测报 `No serial flash detected`：本板 Flash 为 GD25LQ64，挂在 FPGA 配置脚上，板载 FT4232H 只有 JTAG（+UART）接到 FPGA，通用板级配置里 FTDI 的 SPI 通道（interface 1）上根本没接 Flash（官方手册《TI60F225I3-V4 DEMO板软硬件设计说明》2.8 节还注明 AS 直连模式厂方也未验证）。**正确固化方式：Programming Mode 选 `SPI Active using JTAG Bridge`** 烧 `riscv_hdmi.hex`，经 JTAG 由 FPGA 内部桥写 Flash，成功提示 `JTAG2SPI programming done`（手册 p.86-87 的 SoC demo 流程）。本工程固件经 RAM 初始化打进比特流，烧单个 hex 即可，无需官方 bootloader 方案的 logic+firmware 合并流程。**JTAG Bridge 固化已于 2026-09-12 实测跑通**（SPI Active using JTAG Bridge，776 KiB 写入 0x00000000 + 校验通过）。注意烧完后 FPGA 里驻留的是桥接比特流，**必须断电重上电（或按 CRESET 重新配置）才会从 Flash 加载设计**，这是正常现象不是故障。。`scripts/run_on_board.py` 用 `EFINITY_HOME` 定位 `pgm\bin\ftdi_pgm.bat`，缺变量时在 `import serial` 之前就报错。
 - 改引脚/PLL 后：Efinity 生成 Interface → 跑 `scripts/update_constraints.py` 更新生成约束 → 复核时钟域分组 → 完整编译。
 - **2026-09-11 实测**：`scripts/build_fpga.ps1` 在环境变量下跑通全流程（map/interface/pnr/pgm 全 PASS），生成 `outflow/riscv_hdmi.bit`/`.hex`，时序无负 slack（最小 +0.026 ns）。这也验证了删除死代码不影响综合。
+
+**仿真（Vivado 免费 xsim）**：仓库用 `xvlog`/`xelab`/`xsim` 验证，本机在 `E:\xilinx\Vivado\2019.2\bin`。RTL 里必须带 `` `timescale ``（xelab 要求全设计一致）。跑法：
+```bash
+cd tests/xsim_work
+xvlog -sv ../../rtl/blit_dma.v ../tb_blit.sv
+xelab -debug typical tb_blit -s tb_sim
+xsim tb_sim -runall
+```
+`tests/xsim_work/` 属仿真产物，已被 `.gitignore` 忽略。注意 V2019.2 不接受 `reg[...]` 函数返回值做位选，也不接受 `` bit stall; `` 无括号调用，写 TB 时按 32 位显式拼接、函数带 `()` 调用。
 - **2026-09-12 实测（128 KiB OCR 首次构建）**：Sapphire IP 以 `OCRSize=131072` 重新生成后，全流程再次全 PASS（18:06 产物），EFX_RAM10 占用 **208/256**（OCR 128 + 设计固定 80，余 48），时序无负 slack（最小 +0.333 ns）。同日事故与修复：Generate 后未重跑固件脚本导致综合读到 ip/soc 的默认引导桩（112 B NOP 桩），烧录后上电无 UART 无 HDMI；已重写 `build_firmware.ps1`（模板几何自适应 + 三处写后校验）并重建固件（2094 B，邮箱迁至 0xF901FE00）。
 
 ## 已验证 / 现状
 
 - ModelSim `tb_video.sv`：614400 个来自 DDR 的像素逐点比对、VBlank 换帧、随机背压、与 DMA 并发读路由，0 丢行（`tests/simulation.log`）。
-- 综合/布局布线/配置生成通过；`outflow/riscv_hdmi.timing.rpt` core setup slack +3.556 ns、像素域 setup +35.776 ns，均正。
-- 板上 JTAG 下载成功，连续 ≥600 帧，串口 `UNDERFLOW=0`、`AXI errors=0`（`logs/latest_run.txt` 指向的记录）。
+- **xvlog/xsim `tb_blit.sv`（2026-09-12）**：Fill / Copy / Blend / 颜色键控 / 32-beat 宽突发 6 组用例全部与位精确黄金模型逐像素一致（写法与固件相同的 `x/255` 近似）。键控用例故意让键色像素带非零 Alpha，因此"关掉键控后必须混合"能证伪键控是否真生效。
+- 综合/布局布线/配置生成通过；`outflow/riscv_hdmi.timing.rpt` **0 条负 slack，最小 +0.026 ns**（混合加入后仍成立）。资源：`EFX_RAM10` 210/256，`EFX_DSP48` 8 + `EFX_DSP24` 6（混合器用 3 个 DSP24 做 8×8 乘）。
+- 板上 JTAG 下载成功运行**弹幕游戏 Demo**：161 个同屏元素（64×16×16 敌人 + 96×8×8 子弹 + 1 玩家），全部走硬件 Alpha 混合 + 颜色键控。
+- **实测帧率（2026-09-12，COM22，串口计数）**：硬件模式 **59 fps**（受 59.52 Hz 像素时钟 vsync 上限），软件纯 CPU 渲染同场景 **19 fps**，约 3 倍差距；`underflow=0`、`axi_errors=0` 长期稳定。硬件模式每帧引擎忙 ~1.46 M 周期，正好压在 1.68 M 的 VBlank 预算之下，**同屏元素数已达 vsync 上限**。
 - **物理 HDMI 出图尚未实拍确认**（当时未接显示器）；编译/仿真/板上计数不能替代显示器证据。
 
 ## 对照赛题二的缺口（当前工作重点）
 
-基础已基本达标：指令解析、Copy/Fill、DDR 突发+内部 FIFO、C 驱动、VBlank 双缓冲都在。
+基础要求已全部达标：指令解析、Copy/Fill、DDR 突发+内部 FIFO、C 驱动、VBlank 双缓冲、640×480 时序。
+**高阶三项已于 2026-09-12 实现**：任务 4 硬件 Alpha 混合、任务 5 颜色键控去背、任务 6 高负载游戏 Demo（161 元素 @ 59 fps），见 `blit_dma.v` 的 `op=3` 与 `main.c`。屏上帧率对比（任务 3.3）也已具备：HUD 同时显示 `HW=` / `SW=` 帧率并在两种模式间自动切换。
 
-未完成/需加强：
-1. **严格 60 Hz**：现为 25.000 MHz → 59.52 Hz；标准 640×480@60 用 25.175 MHz，改 `pll_hdmi` 分频即可。
-2. **屏上"软/硬件帧率对比"Demo 缺失**（题目明确要求）。
-3. **高阶三项全未开始**：硬件 Alpha 混合、颜色键控去背、高负载游戏 + 同屏元素极限 + 稳定 60 FPS。
-4. Demo 偏弱：现只有单个 64×64 精灵往返，无大批方块/大图切换场景。
-5. `main.c` 每帧逐像素读回校验右图，是 CPU 密集操作，与"把 CPU 从搬运中解放出来"的叙事相悖；且 `dma_irq` 已接 `userInterruptA`，但固件清 `mie`/`mstatus` 纯轮询。
-6. 物理 HDMI 出图仍需接显示器确认。
+仍待完善：
+1. **严格 60 Hz**：现为 25.000 MHz → 59.52 Hz。demo 的 59 fps 正是被这个 vsync 上限卡住；标准 640×480@60 需 25.175 MHz，改 `pll_hdmi` 输出分频即可，属**需要改 IP/引脚配置的一项**（见"待用户修改"）。
+2. **物理按键输入**：当前游戏左右移动走 UART（`a`/`d`），板载 4 个按键未接入（引脚不是我们的 `soc_gpio`）。要变成完全脱离 PC 的**互动**游戏需改引脚，见"待用户修改"。
+3. `dma_irq` 已接 `userInterruptA`，但固件仍清 `mie`/`mstatus` 纯轮询；高负载下可改中断驱动以省 CPU。
+4. 物理 HDMI 出图仍需接显示器实拍确认。
 
-做 Alpha 混合的关键约束：`blit_dma` 目前只有"一读一写"通道，Fill 不产生读；混合需要背景读端口，`axi_read_mux` 也需同步扩展，否则显示会被饿死。Color Keying 可先用"命中键色时按字准备 wstrb 屏蔽"的简化实现起步。
+**引擎结构遗留说明**：`blit_dma` 仍是"一读一写"通道。混合通过**两次顺序读突发**（先 dst 背景进 `bg_buf`，再 src 前景进 `fifo`）在同一读端口完成，因此 `axi_read_mux` 与 SoC AXI 主口**无需增加通道**。代价是每元素两次读带宽；若将来要冲更高元素数，可考虑给引擎加第二读端口并同步扩 `axi_read_mux`（改仲裁时必须保证扫描输出不被饿死、且不中途改已接受 burst 的归属）。
+
+## 待用户修改（工程/IP/引脚，需 GUI 操作）
+
+1. **像素时钟改 25.175 MHz 以获得严格 60 Hz**：Efinity → Interface Designer → `pll_hdmi`。当前 `hdmi_tx_slow_clk` 由 25 MHz 输入经 `multiplier=1, post_divider=1`（总 `/1`）得到 25.000 MHz。要得 25.175 MHz，把 `pll_hdmi` 改为 `multiplier=1007, pre_divider=1, post_divider=1000`（25×1007/1000 = 25.175），改完生成 Interface → 跑 `scripts/update_constraints.py` → 复核时钟域 → 完整编译。（备选：若 PLL 分频阶梯不够细，用最接近的 25.2 MHz。）
+2. **接入板载 4 个按键做游戏输入（可选，若需脱离 UART 的互动）**：当前 `soc_gpio[3:0]` 在 `GPIOR_27 / GPIOR_24 / GPIOL_P_12 / GPIOL_P_02`，与板载按键无关。板载按键引脚（据 `01_Ti60F225_Key_led_osc_demo/LED_8bit_Test.peri.xml`）是 **`GPIOL_07 / GPIOR_22 / GPIOR_21 / GPIOL_03`**。若要接入：在 Interface Designer 里把这 4 个 `soc_gpio` 改到该引脚组（或新增 4 个 input 端口），固件再读 `SYSTEM_GPIO_0_IO_CTRL` 数据寄存器判键（通常按下为低）。这一步只动 `riscv_hdmi.peri.xml`/引脚，**不改 SoC IP 功能**（GPIO0 已在 IP 中启用、宽度 4）。
+3. 物理 HDMI 实拍：接显示器确认出图与色彩。
 
 ## 版本控制 / 远端
 

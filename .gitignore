@@ -11,6 +11,11 @@
 /work_pt/
 /ooc/
 
+# --- xsim (Vivado) 仿真工作目录与产物 ---
+/tests/xsim_work/
+*.jou
+*.pbw
+
 # --- ModelSim 仿真工作目录与产物 ---
 /tests/work/
 *.ppm
