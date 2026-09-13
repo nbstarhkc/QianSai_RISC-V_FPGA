@@ -124,10 +124,21 @@ static int warm, force_full;             // menu warm-up frames / full repaint r
 static void restore(int x, int y, int w, int h) {
   if (x < 0 || y < 0 || x + w > W || y + h > H) return;
   int b = g_buf;
-  uint32_t sx = (uint32_t)pmod(bcx[b] + x, 640), sy = (uint32_t)pmod(bcy[b] + y, 512);
-  cmd_ds(2, TILE_BASE + sy * 2560u + sx * 4u,
-         g_back + (uint32_t)y * STRIDE + (uint32_t)x * 4u,
-         (uint32_t)w, (uint32_t)h, 2560u, STRIDE, 0, 0, 255);
+  int ty = 0;                          // split at the pattern wrap: reading past
+  while (ty < h) {                     // the 512/640 border pulls in garbage
+    int sy = pmod(bcy[b] + y + ty, 512);
+    int sh = 512 - sy; if (sh > h - ty) sh = h - ty;
+    int tx = 0;
+    while (tx < w) {
+      int sx = pmod(bcx[b] + x + tx, 640);
+      int sw = 640 - sx; if (sw > w - tx) sw = w - tx;
+      cmd_ds(2, TILE_BASE + (uint32_t)sy * 2560u + (uint32_t)sx * 4u,
+             g_back + (uint32_t)(y + ty) * STRIDE + (uint32_t)(x + tx) * 4u,
+             (uint32_t)sw, (uint32_t)sh, 2560u, STRIDE, 0, 0, 255);
+      tx += sw;
+    }
+    ty += sh;
+  }
 }
 static void fill_rect(int x, int y, int w, int h, uint32_t c) {
   if (x < 0 || y < 0 || x + w > W || y + h > H) return;
