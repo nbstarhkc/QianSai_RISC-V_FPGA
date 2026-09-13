@@ -763,11 +763,15 @@ static void draw(void) {
   }
   int ents = (!menu) || (state == 2 && full) || (state == 0 && full);
   if (ents && !full) {
-    for (int i = 0; i < MAX_ENEMY; i++) if (!enemies[i].act) ent_erase(&enemies[i]);
-    for (int i = 0; i < MAX_SHOT; i++) if (!shots[i].act) ent_erase(&shots[i]);
-    for (int i = 0; i < MAX_GEM; i++) if (!gems[i].act) ent_erase(&gems[i]);
-    for (int i = 0; i < MAX_FX; i++) if (!fx[i].act) ent_erase(&fx[i]);
-    for (int i = 0; i < MAX_PICK; i++) if (!picks[i].act) ent_erase(&picks[i]);
+    // two passes: erase EVERY old rectangle first (dead + alive), then redraw
+    // everything. Erasing per entity while drawing the next one cuts holes in
+    // overlapping sprites - visible as colored fragments and trails in a horde.
+    for (int i = 0; i < MAX_ENEMY; i++) ent_erase(&enemies[i]);
+    for (int i = 0; i < MAX_SHOT; i++) ent_erase(&shots[i]);
+    for (int i = 0; i < MAX_GEM; i++) ent_erase(&gems[i]);
+    for (int i = 0; i < MAX_FX; i++) ent_erase(&fx[i]);
+    for (int i = 0; i < MAX_PICK; i++) ent_erase(&picks[i]);
+    ent_erase(&pl); ent_erase(&mark); ent_erase(&arw);
   }
   for (int i = 0; i < MAX_GEM; i++) if (gems[i].act && ents) ent_center(VS_GEM, &gems[i]);
   for (int i = 0; i < MAX_PICK; i++) if (picks[i].act) ent_center(picks[i].type, &picks[i]);
