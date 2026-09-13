@@ -48,3 +48,19 @@
 - 上游弹幕量远大于 120 怪规模：op=5 未完成前，先把弹幕池压小（观感降级保帧率）
 - Chain（连锁）的目标选择是 O(N²)，固件里要限最大连锁数
 - GPL-3.0：素材与移植代码需在 README"素材与许可"节注明来源（比赛可用，需开源对应部分）
+
+## 上游数值表（apps/ecs-survivors/game_scene.h 实测提取，2026-09-13）
+
+| 项 | 值 | 备注 |
+| --- | --- | --- |
+| 玩家 Speed | 300 px/s（归一化后） | AccelerationSpeed 15.0，圆碰撞 r=24 |
+| 玩家 Health | 150/150 | **RegenHealth 1.0/s** |
+| 经验 | threshold 10 起，**升级后 ×1.2**，血回满 | level++ |
+| 武器冷却 | 1.0 s（Cooldown{1.0f,1}） | 目标 tag=enemy，锁最近 |
+| 弹（飞刀） | Speed 150，**Damage 2**，DestroyAfterTime 15 s，圆碰撞 r=18 | MultiProj spread_angle 展开 |
+| 幽灵 | 贴图渲染尺寸 8×8（源图 16×16） | Health/Speed 在 game_scene.h 幽灵段（下一步提取） |
+| 刷怪 | 每帧 1 只，视口外 +200 边距，落点碰撞检测重投 | Spawner.difficulty 递增（下一步提取） |
+| 五行为 | Bounce{1} 起，每级 +1；MultiProj{count,spread_angle}；Pierce/Split/Chain 同构 | add_*/increment_*/decrement_* 系统 |
+
+移植映射（RV32 定点）：速度单位换算 60fps 帧步长 = 值/60（300→5 px/帧 ✓ 与现 speed=5 一致）；
+冷却 1.0s = 60 帧；回血 1.0/s = 每 60 帧 +1；阈值 10 起乘 1.2 用 16.16 定点乘。
