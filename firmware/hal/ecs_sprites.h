@@ -9,7 +9,7 @@ static const ecs_sprite_t ECS_SPRITES[] = {
   {"dagger_knife", 56, 6, 6},
 };
 #define ECS_ATLAS_W 16
-#define ECS_ATLAS_H 456
+#define ECS_ATLAS_H 540
 #define ECS_PLAYER 0
 #define ECS_GHOST 1
 #define ECS_DAGGER 2
