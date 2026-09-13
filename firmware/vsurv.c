@@ -728,7 +728,7 @@ static void draw_hud(void) {
 
   // health bar floats over the player, as in the reference game; skipped when it
   // would land in the top HUD band (the bar would keep clipping the bars/labels)
-  int hw = 34, hx = playerX - hw / 2, hy = playerY - 24;
+  int hw = 34, hx = playerX - cam_x - hw / 2, hy = playerY - cam_y - 24;   // screen coords
   if (hy > 26) hud_bar(hx, hy, hw, 4, hp * 100 / maxhp, 0xff501818u, 0xff54e070u);
   zh_text(6, H - 16, &ZH_ENEM); hud_num(6 + 2 * ZH_W + 4, H - 14, (uint32_t)alive_enemies(), 4);
   zh_text(120, H - 16, &ZH_SPR); hud_num(120 + 2 * ZH_W + 4, H - 14, (uint32_t)g_drawn, 4);
