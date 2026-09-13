@@ -156,13 +156,31 @@ static void blit(int id, int x, int y) {
 // bookkeeping is reset; while the camera stands still each entity only erases
 // its own previous rectangle (sampled from the tile pattern at that buffer's
 // camera offset), which is far cheaper than repainting 2.4 MB every frame.
+// Copy the world-pattern window at world (wx,wy) to the framebuffer at screen
+// (sx,sy), splitting at the 640/512 pattern borders: reading linearly past a
+// border pulls the next row (wrong pixels) or unmapped DDR (colored garbage) -
+// this was the source of the colored-residue trails in dense hordes.
+static void pat_blit(int wx, int wy, int sx, int sy, int w, int h) {
+  int ty = 0;
+  while (ty < h) {
+    int sy0 = pmod(wy + ty, 512);
+    int sh = 512 - sy0; if (sh > h - ty) sh = h - ty;
+    int tx = 0;
+    while (tx < w) {
+      int sx0 = pmod(wx + tx, 640);
+      int sw = 640 - sx0; if (sw > w - tx) sw = w - tx;
+      cmd_ds(2, TILE_BASE + (uint32_t)sy0 * 2560u + (uint32_t)sx0 * 4u,
+             g_back + (uint32_t)(sy + ty) * STRIDE + (uint32_t)(sx + tx) * 4u,
+             (uint32_t)sw, (uint32_t)sh, 2560u, STRIDE, 0, 0, 255);
+      tx += sw;
+    }
+    ty += sh;
+  }
+}
 static void ent_erase(ent_t* e) {
   int b = g_buf;
   if (!e->drawn[b]) return;
-  uint32_t sx = (uint32_t)pmod(bcx[b] + e->ox, 640), sy = (uint32_t)pmod(bcy[b] + e->oy, 512);
-  cmd_ds(2, TILE_BASE + sy * 2560u + sx * 4u,
-         g_back + (uint32_t)e->oy * STRIDE + (uint32_t)e->ox * 4u,
-         e->dw, e->dh, 2560u, STRIDE, 0, 0, 255);
+  pat_blit(bcx[b] + e->ox, bcy[b] + e->oy, e->ox, e->oy, e->dw, e->dh);
   e->drawn[b] = 0;
 }
 static void ent_center(int id, ent_t* e) {
