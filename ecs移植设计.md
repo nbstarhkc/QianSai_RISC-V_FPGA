@@ -1,0 +1,50 @@
+# ecs-survivors 完整移植 · 设计（grillme 锁定稿）
+
+> 2026-09-13 与作者确认的全部决策 + 从上游源码提取的机制。
+> 上游：ptidejteam/ecs-survivors（C++/Flecs/Raylib，GPL-3.0）。本文件是实施依据。
+
+## 已锁定的决策
+
+| 项 | 决定 |
+| --- | --- |
+| 移植范围 | 玩法逻辑全部照抄（数值读上游 src）+ 渲染映射为我们的硬件命令；Raylib/Flecs 本体不上板 |
+| 玩法归属 | 照抄它的玩法：主角 + 纯幽灵大军 + 飞刀 + 升级强化 |
+| 升级强化池 | **五行为全搬**：MultiProj 多发 / Bounce 弹跳 / Pierce 穿透 / Split 分裂 / Chain 连锁——升级三选一给武器"加行为组件" |
+| 敌人 | **纯幽灵大军**（16×16 ghost），靠 Spawner 的 difficulty 递增压玩家 |
+| 生命回复 | **照搬**：每秒回血组件（RegenHealth.rate） |
+| 胜负 | **无限模式**，无终局，看生存时长 |
+| 渲染管线 | **边移植边换**：新增 op=5 批量精灵命令（CPU 发一条、硬件连贴 N 个精灵） |
+| 客制化指令 | **BLT_PUSH**：一条指令从 DDR 命令队列取整条 blit 描述符（替代 11 次 APB 写） |
+| 同屏目标 | 120 怪 + 全套弹幕锁 60 fps |
+| 操作 | 四键十字上下左右；标题 5 秒无操作 AI 接管（保留） |
+| 界面 | 中文纯字符（restore 分段修复已做，无底色块） |
+
+## 从上游源码提取的机制（照抄依据）
+
+- `fire_projectile_system`：飞弄재入时锁定**最近敌人**（shortest_distance_sqr）；
+  MultiProj 时按 `spread_angle/proj_count` 扇形展开（奇偶有半角偏移补偿）——照搬这个展开公式
+- `follow_target_system`：`velocity = normalize(target - pos) * speed`（逐帧直线追击）
+- 组件：Health{max,value} / Damage / TakeDamage / Cooldown{value,elapsed} / Attack /
+  Experience{level,value,threshold} / RegenHealth{rate} / Projectile / Bounce / Chain /
+  MultiProj{projectile_count,spread_angle} / Pierce / Split / Spawner{difficulty}
+- 升级系统 `add_*_system`：升级事件给武器**添加行为组件**（不是数值放大），
+  MultiProj/Bounce/Pierce/Chain 有 increment/decrement 系统（层数可加减）
+- `Spawner.difficulty` 随时间递增控制刷怪压力；`give_experience_system` + threshold 触发 LevelUpEvent
+- `check_if_dead_system` / `create_health_bar_system` / `deal_damage_on_collision_system`
+
+## 实施顺序
+
+1. **读上游数值**：从 systems/*.h 提取所有浮点常量（速度/伤害/冷却/阈值/回复率），做成
+   `firmware/ecs_stats.h`（带注释标明来源文件）
+2. **固件玩法重写**（在现 vsurv.c 骨架上）：幽灵池 + 飞刀 + 五行为组件（每种子弹一个
+   行为位域）+ 回血 + Spawner.difficulty 曲线；渲染沿用混合模型（pat_blit / 两遍擦除）
+3. **RTL op=5**：批量精灵命令（DDR 描述符列表：src,dst,w,h × N，引擎连续贴）+
+   `tb_blit_dma` 同款仿真
+4. **RTL BLT_PUSH**：VexRiscv 定制指令——一条指令提交 DDR 中的下一条 blit 描述符
+5. **验收**：串口 P 截图 + 视觉模型检查；120 怪 + 满级五行为弹幕锁 60 fps（UF=0）
+
+## 已知风险
+
+- 上游弹幕量远大于 120 怪规模：op=5 未完成前，先把弹幕池压小（观感降级保帧率）
+- Chain（连锁）的目标选择是 O(N²)，固件里要限最大连锁数
+- GPL-3.0：素材与移植代码需在 README"素材与许可"节注明来源（比赛可用，需开源对应部分）
