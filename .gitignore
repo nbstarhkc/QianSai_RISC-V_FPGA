@@ -43,6 +43,12 @@ vsim.wlf
 # --- 第三方开源游戏参考源码（仅学习用，不入库）---
 /reference/
 
+# --- 运行时截图槽（每次 deploy/cold_boot_check 都会重写；要入库的证据截图另存名）---
+/shot_now.raw
+
+# --- Python 字节码缓存 ---
+__pycache__/
+
 # --- 编辑器 / 操作系统杂项 ---
 Thumbs.db
 desktop.ini

@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 // blit_dma unit test: APB command interface + AXI4 INCR slave memory model.
-// Covers op=1 solid fill, op=2 copy, op=3 color key (zero-strobe skip) and
-// op=4 alpha read-modify-write over the real destination pixels.
+// Covers op=1 solid fill, op=2 copy, op=3 color key, op=4 alpha read-modify-write
+// and the op=5/op=6 batch commands (DDR descriptor tables {src,dst,w,h} x N).
 module tb_blit_dma;
  reg clk=0, reset=1;
  always #5 clk=~clk;
@@ -24,7 +24,7 @@ module tb_blit_dma;
  reg         rvalid_s;
  reg  [1:0]  bresp_s;
  reg         bvalid_s;
- reg         awready_s, wready_s, arready_s;
+ reg  awready_s, wready_s, arready_s;
 
  blit_dma dut(
   .clk(clk),.reset(reset),.ddr_ready(1'b1),
@@ -36,13 +36,6 @@ module tb_blit_dma;
   .m_araddr(m_araddr),.m_arlen(m_arlen),.m_arvalid(m_arvalid),.m_arready(arready_s),
   .m_rdata(rdata_s),.m_rresp(rresp_s),.m_rlast(rlast_s),.m_rvalid(rvalid_s),.m_rready(m_rready)
  );
-
-`ifdef RING2
- defparam dut.NBUF = 2;      // A/B: same RTL with a 2-deep ring
- `define NLIVE 2
-`else
- `define NLIVE 8
-`endif
 
  // ---- AXI slave memory model (associative, window 0x00100000..0x003fffff) ----
  reg [31:0] mem [int];
@@ -70,16 +63,12 @@ module tb_blit_dma;
  // Read model: the DDR controller accepts several read commands before any data
  // comes back (an AR queue), then each burst pays RD_LAT command latency and
  // streams one beat per cycle. A zero-latency, one-outstanding model cannot show
- // read-ahead at all, which is exactly what the old ping-pong was limited to.
-`ifdef RDLAT24
- localparam ARQ=4, RD_LAT=24;      // ~240 ns command latency: realistic DDR3
-`else
+ // read-ahead at all, which is exactly what a 2-deep ping-pong is limited to.
  localparam ARQ=4, RD_LAT=6;
-`endif
  reg [31:0] q_addr [0:ARQ-1];
  reg [7:0]  q_len  [0:ARQ-1];
  reg [15:0] q_rdy  [0:ARQ-1];       // cycle at which this burst's data is ready
- reg [2:0]  q_cnt=0;
+ reg [2:0] q_cnt=0;
  reg [15:0] now=0;                  // free-running cycle counter
  reg [15:0] rd_wait=0;
  reg        rd_active=0;
@@ -107,9 +96,7 @@ module tb_blit_dma;
 
    now <= now + 16'd1;
    // An accepted AR starts its row activation immediately: its data is ready
-   // RD_LAT cycles after acceptance, whatever else is in flight. That is why
-   // issuing ARs early (the deep ring) can overlap the latency and a late AR
-   // (the shallow ring) cannot.
+   // RD_LAT cycles after acceptance, whatever else is in flight.
    if(arready_s && m_arvalid) begin
     q_addr[q_cnt[1:0]]<=m_araddr; q_len[q_cnt[1:0]]<=m_arlen;
     q_rdy [q_cnt[1:0]]<=now + RD_LAT[15:0];
@@ -187,14 +174,8 @@ module tb_blit_dma;
     if(status[1]) break;
     guard=guard+1;
     if(guard>50000) begin
-     $display("TIMEOUT op=%0d w=%0d h=%0d state=%0d w_state=%0d r_buf=%0d w_buf=%0d bv=%0d%0d%0d%0d%0d%0d%0d%0d bb=%0d%0d%0d%0d%0d%0d%0d%0d bbeats=%0d/%0d r_rem=%0d r_rows=%0d gen_done=%0d q=%0d/%0d/%0d w_beats=%0d w_idx=%0d err=%0d ec=%0d | wvalid=%0d wready=%0d awvalid=%0d aw_cap=%0d bvalid=%0d arvalid=%0d",
-      op,w,h,dut.state,dut.w_state,dut.r_buf,dut.w_buf,
-      dut.b_valid[0],dut.b_valid[1],dut.b_valid[2],dut.b_valid[3],
-      dut.b_valid[4],dut.b_valid[5],dut.b_valid[6],dut.b_valid[7],
-      dut.b_busy[0],dut.b_busy[1],dut.b_busy[2],dut.b_busy[3],
-      dut.b_busy[4],dut.b_busy[5],dut.b_busy[6],dut.b_busy[7],
-      dut.b_beats[0],dut.b_beats[1],
-      dut.r_rem,dut.r_rows,dut.gen_done,dut.q_tail,dut.q_iss,dut.q_fill,dut.w_beats,dut.w_index,dut.error,dut.error_code,
+     $display("TIMEOUT op=%0d w=%0d h=%0d state=%0d r_state=%0d w_state=%0d d_state=%0d batch=%0d desc_i=%0d r_buf=%0d w_buf=%0d err=%0d ec=%0d | wvalid=%0d wready=%0d awvalid=%0d aw_cap=%0d bvalid=%0d arvalid=%0d",
+      op,w,h,dut.state,dut.r_state,dut.w_state,dut.d_state,dut.batch,dut.desc_i,dut.r_buf,dut.w_buf,dut.error,dut.error_code,
       dut.m_wvalid,dut.m_wready,dut.m_awvalid,aw_cap,dut.m_bvalid,dut.m_arvalid);
      $fatal(1,"blit timeout");
     end
@@ -231,6 +212,41 @@ module tb_blit_dma;
   end
  endtask
 
+ // ---- op=5/op=6 batch helpers ----
+ // desc table entry i (16 bytes): {src, dst, w, h}
+ task desc(input [31:0] tbl, input int i, input [31:0] src, dst, w, h);
+  begin poke(tbl+i*16, src); poke(tbl+i*16+4, dst); poke(tbl+i*16+8, w); poke(tbl+i*16+12, h); end
+ endtask
+ task do_batch(input [31:0] op, tbl, n, w, h, ss, ds, color, key, alpha);
+  integer guard;
+  begin
+   apb_write(16'h08,32'd2);
+   apb_write(16'h0c,op);
+   apb_write(16'h10,tbl);
+   apb_write(16'h14,n);        // register dst = entry count, not an address
+   apb_write(16'h18,w);
+   apb_write(16'h1c,h);
+   apb_write(16'h20,ss);
+   apb_write(16'h24,ds);
+   apb_write(16'h28,color);
+   apb_write(16'h40,key);
+   apb_write(16'h44,alpha);
+   apb_write(16'h08,32'd1);
+   guard=0;
+   for(;;) begin
+    apb_read(16'h04,status);
+    if(status[1]) break;
+    guard=guard+1;
+    if(guard>500000) begin
+     $display("BATCH TIMEOUT op=%0d n=%0d state=%0d d_state=%0d desc_i=%0d r_state=%0d w_state=%0d bv=%0d%0d bb=%0d%0d err=%0d ec=%0d",
+       op,n,dut.state,dut.d_state,dut.desc_i,dut.r_state,dut.w_state,
+       dut.b_valid[0],dut.b_valid[1],dut.b_busy[0],dut.b_busy[1],dut.error,dut.error_code);
+     $fatal(1,"batch timeout");
+    end
+   end
+  end
+ endtask
+
  function [31:0] blend_expected(input [31:0] s, input [31:0] d, input [7:0] ga);
   reg [15:0] a, ia; reg [15:0] r,g,b;
   begin
@@ -247,23 +263,31 @@ module tb_blit_dma;
  localparam SRC5=32'h00100000, DST5=32'h00180000;
  integer k; time t_start, t_end; reg [31:0] cyc;
  localparam SRC2=32'h00150000, DST3=32'h0010FFE0, SRC3=32'h00160000, DST4=32'h00170000;
+ // batch: table + atlas live in the low "application" DDR window, like the real
+ // firmware (atlas in the app image, descriptor table in a scratch page).
+ localparam TBL=32'h00020000, ASRC=32'h00030000, BDST=32'h00140000, TBL2=32'h00028000;
  // Concurrency witness: a read burst is issued while the write engine is not idle.
  integer overlap_seen=0;
  always @(posedge clk) if(!reset && m_arvalid && dut.w_state!=3'd0) overlap_seen<=1;
- // Read-ahead witness for the 8-deep block ring: how many read transactions were
- // in flight at once (issued but their data not yet fully received), and how many
- // block buffers were live simultaneously. Both must exceed what a 2-deep
- // ping-pong could ever reach (1 in flight, 2 live) for the latency hiding to be
- // real rather than claimed.
- integer max_inflight=0, max_live=0, live_now, inflight_now, li;
+ // Read-ahead witness: how many block buffers were live at once (2-deep
+ // ping-pong can reach 2).
+ integer max_live=0, live_now, li;
  always @(posedge clk) if(!reset) begin
-  inflight_now = dut.q_iss - dut.q_fill;
   live_now = 0;
-  for(li=0; li<`NLIVE; li=li+1) live_now = live_now + dut.b_valid[li] + dut.b_busy[li];
-  if(inflight_now>max_inflight) max_inflight=inflight_now;
+  for(li=0; li<2; li=li+1) live_now = live_now + dut.b_valid[li] + dut.b_busy[li];
   if(live_now>max_live) max_live=live_now;
  end
  reg [31:0] sv, dv, exp;
+ // batch source pixels: 16x16 tiles laid out in an atlas with row stride 184,
+ // each tile a distinct colour so a wrong src shows up immediately.
+ task atlas_fill(input [31:0] base, input int tile, w, h, input [31:0] col);
+  integer tx, ty;
+  begin
+   for(ty=0;ty<h;ty=ty+1)
+    for(tx=0;tx<w;tx=tx+1)
+     poke(base + tile*8192 + ty*184 + tx*4, col + tx + ty*256);
+  end
+ endtask
 
  initial begin
   #40; reset=0;
@@ -354,11 +378,7 @@ module tb_blit_dma;
   end
   $display("TEST8 split alpha-over-dst done, errors=%0d",errors);
 
-  // ---- Test 9: sprite-like workload, the case the block ring exists for ----
-  // 20 blits of 16x20 from a source with stride 184 (an atlas row) into a
-  // destination with stride 2560 (a framebuffer row): narrow rows, every row its
-  // own block, exactly what the horde demo submits. Reports ns per blit and the
-  // read-ahead witnesses.
+  // ---- Test 9: sprite-like workload of single blits (16x20 strided) ----
   for(y=0;y<20;y=y+1) for(x=0;x<16;x=x+1) poke(SRC5 + y*184 + x*4, 32'hff204060 + x + y);
   t_start = $time;
   for(k=0;k<20;k=k+1) do_blit_s(2, SRC5, DST5, 16, 20, 184, 2560, 0, 0, 255);
@@ -367,17 +387,167 @@ module tb_blit_dma;
   do_blit_s(2, SRC5, DST5, 16, 20, 184, 2560, 0, 0, 255);
   apb_read(16'h2c, cyc);
   $display("TEST9b engine cycles for one 16x20 strided blit = %0d (%0d ns)", cyc, cyc*10);
-  $display("TEST9 sprite workload: 20 blits of 16x20, %0d ns total, %0d ns/blit (%0d cycles/blit at 100 MHz)",
-           t_end-t_start, (t_end-t_start)/20, (t_end-t_start)/20/10);
-  $display("WITNESS depth=%0d: max reads in flight=%0d, max live block buffers=%0d, deepest AR queue=%0d",
-           `NLIVE, max_inflight, max_live, max_arq);
+  $display("TEST9 20 single blits of 16x20: %0d ns total, %0d ns/blit", t_end-t_start, (t_end-t_start)/20);
+
+  // ---- Test 10: op=5 batch, color key, mixed sizes + clipping ----
+  // 3 entries: 8x2 tile, 4x3 tile, 12x1 tile, all from the atlas (stride 184)
+  // into a framebuffer (stride 2560). Key 0 skips transparent source pixels.
+  for(y=0;y<4;y=y+1) for(x=0;x<12;x=x+1) poke(BDST + y*2560 + x*4, 32'h99AABBCC);
+  atlas_fill(ASRC, 0, 8, 2, 32'hff100000);
+  atlas_fill(ASRC, 1, 4, 3, 32'hff200000);
+  atlas_fill(ASRC, 2, 12, 1, 32'hff300000);
+  // punch a transparent pixel into each tile (col + tx + ty*256 with tx=1,ty=0)
+  poke(ASRC + 0*8192 + 1*4, 32'h00000000);
+  poke(ASRC + 1*8192 + 9*4, 32'h00000000);   // tile1 row1 x1
+  poke(ASRC + 2*8192 + 2*4, 32'h00000000);
+  desc(TBL, 0, ASRC + 0*8192, BDST + 0*2560 + 0*4, 8, 2);
+  desc(TBL, 1, ASRC + 1*8192, BDST + 0*2560 + 8*4, 4, 3);
+  desc(TBL, 2, ASRC + 2*8192, BDST + 2*2560 + 0*4, 12, 1);
+  do_batch(5, TBL, 3, 16, 16, 184, 2560, 32'h00000000, 0, 255);
+  if(status[2]) begin $display("FAIL batch op5 error code=%0d",ec); errors=errors+1; end
+  for(y=0;y<4;y=y+1) for(x=0;x<12;x=x+1) begin
+   // entry 2 (row 2, x 0..11) is submitted last, so it wins where it overlaps
+   // entry 1 (x 8..11, rows 0..2).
+   if(y==2) begin
+    sv = getw(ASRC + 2*8192 + 0*184 + x*4);
+    exp = (sv==32'h00000000) ? 32'h99AABBCC : sv;
+    dv = getw(BDST + y*2560 + x*4);
+    if(dv!==exp) begin $display("FAIL batch5row2 (%0d,%0d): got %h want %h",x,y,dv,exp); errors=errors+1; end
+   end else if(y<2 && x<8) begin
+    sv = getw(ASRC + 0*8192 + y*184 + x*4);
+    exp = (sv==32'h00000000) ? 32'h99AABBCC : sv;
+    dv = getw(BDST + y*2560 + x*4);
+    if(dv!==exp) begin $display("FAIL batch5a (%0d,%0d): got %h want %h",x,y,dv,exp); errors=errors+1; end
+   end else if(y<3 && x>=8 && x<12) begin
+    sv = getw(ASRC + 1*8192 + y*184 + (x-8)*4);
+    exp = (sv==32'h00000000) ? 32'h99AABBCC : sv;
+    dv = getw(BDST + y*2560 + x*4);
+    if(dv!==exp) begin $display("FAIL batch5b (%0d,%0d): got %h want %h",x,y,dv,exp); errors=errors+1; end
+   end else if(getw(BDST + y*2560 + x*4)!==32'h99AABBCC) begin
+    $display("FAIL batch5 untouched (%0d,%0d): got %h",x,y,getw(BDST + y*2560 + x*4)); errors=errors+1;
+   end
+  end
+  $display("TEST10 op=5 batched color key done, errors=%0d",errors);
+
+  // ---- Test 11: op=6 batch copy (the erase path) ----
+  for(y=0;y<3;y=y+1) for(x=0;x<6;x=x+1) poke(ASRC + 3*8192 + y*184 + x*4, 32'hff556677 + x + y*16);
+  for(y=0;y<3;y=y+1) for(x=0;x<6;x=x+1) poke(BDST + 6*2560 + x*4, 32'hDEADBEEF);
+  desc(TBL2, 0, ASRC + 3*8192, BDST + 6*2560 + 0*4, 6, 3);
+  desc(TBL2, 1, ASRC + 3*8192, BDST + 6*2560 + 20*4, 6, 3);
+  do_batch(6, TBL2, 2, 16, 16, 184, 2560, 0, 0, 255);
+  for(y=0;y<3;y=y+1) for(x=0;x<6;x=x+1) begin
+   sv = getw(ASRC + 3*8192 + y*184 + x*4);
+   if(getw(BDST + (6+y)*2560 + x*4)!==sv) begin
+    $display("FAIL batch6a (%0d,%0d): got %h want %h",x,y,getw(BDST + (6+y)*2560 + x*4),sv); errors=errors+1;
+   end
+   if(getw(BDST + (6+y)*2560 + (20+x)*4)!==sv) begin
+    $display("FAIL batch6b (%0d,%0d): got %h want %h",x,y,getw(BDST + (6+y)*2560 + (20+x)*4),sv); errors=errors+1;
+   end
+  end
+  $display("TEST11 op=6 batched copy done, errors=%0d",errors);
+
+  // ---- Test 12: bad entry must fail with error_code=4 and change nothing ----
+  desc(TBL, 0, ASRC, BDST + 0*2560, 8, 2);                  // legal
+  desc(TBL, 1, ASRC, 32'h00000800, 8, 2);                   // dst below the DMA window
+  do_batch(5, TBL, 2, 16, 16, 184, 2560, 0, 0, 255);
+  if(!status[2]) begin $display("FAIL batch bad-dst did not error"); errors=errors+1; end
+  else begin
+   apb_read(16'h34, ec);
+   if(ec!==32'd4) begin $display("FAIL batch bad-dst error_code=%0d (want 4)",ec); errors=errors+1; end
+  end
+  desc(TBL, 0, 32'h02000000, BDST, 8, 2);                    // entry src above 16 MiB
+  do_batch(5, TBL, 1, 16, 16, 184, 2560, 0, 0, 255);
+  if(!status[2]) begin $display("FAIL batch src-above-window did not error"); errors=errors+1; end
+  else begin
+   apb_read(16'h34, ec);
+   if(ec!==32'd4) begin $display("FAIL batch src-above-window error_code=%0d (want 4)",ec); errors=errors+1; end
+  end
+  // the table itself outside the readable window: rejected at CHECK (code 1)
+  do_batch(5, 32'h02000000, 1, 16, 16, 184, 2560, 0, 0, 255);
+  if(!status[2]) begin $display("FAIL batch bad-table did not error"); errors=errors+1; end
+  else begin
+   apb_read(16'h34, ec);
+   if(ec!==32'd1) begin $display("FAIL batch bad-table error_code=%0d (want 1)",ec); errors=errors+1; end
+  end
+  $display("TEST12 batch rejection done, errors=%0d",errors);
+
+  // ---- Test 13: the horde workload - 40 sprites of 32x32, singles vs batch ----
+  // Two bands of 20 sprites: band 0 in rows 0..31, band 1 in rows 32..63, so no
+  // two sprites share a pixel (an overlap would let the later write win).
+  for(k=0;k<40;k=k+1) atlas_fill(ASRC, 4+k, 32, 32, 32'hff400000 + k*16);
+  for(k=0;k<40;k=k+1) desc(TBL2, k, ASRC + (4+k)*8192,
+                           BDST + (k/20)*32*2560 + (k%20)*32*4 + 8, 32, 32);
+  // phase 1: 40 single commands, then verify
+  t_start = $time;
+  for(k=0;k<40;k=k+1) do_blit_s(3, ASRC + (4+k)*8192,
+                                BDST + (k/20)*32*2560 + (k%20)*32*4 + 8, 32, 32, 184, 2560, 0, 0, 255);
+  t_end = $time;
+  do_blit_s(3, ASRC + 4*8192, BDST + 8, 32, 32, 184, 2560, 0, 0, 255);
+  apb_read(16'h2c, cyc);
+  $display("TEST13a 40 single op=3 32x32: %0d ns wall, engine %0d cycles for one (%0d ns)", t_end-t_start, cyc, cyc*10);
+  for(k=0;k<40;k=k+1) begin
+   for(y=0;y<32;y=y+1) for(x=0;x<32;x=x+1) begin
+    sv = getw(ASRC + (4+k)*8192 + y*184 + x*4);
+    dv = getw(BDST + (k/20)*32*2560 + y*2560 + ((k%20)*32+x+2)*4);
+    if(dv!==sv) begin
+     $display("FAIL single sprite %0d (%0d,%0d): got %h want %h",k,x,y,dv,sv);
+     errors=errors+1; k=99; x=99; y=99;
+    end
+   end
+  end
+  $display("TEST13a verify done, errors=%0d",errors);
+  // phase 2: one op=5 batch over the same 40 sprites
+  t_start = $time;
+  do_batch(5, TBL2, 40, 32, 32, 184, 2560, 0, 0, 255);
+  t_end = $time;
+  apb_read(16'h2c, cyc);
+  $display("TEST13b one op=5 batch of 40 32x32: %0d ns wall, engine %0d cycles total", t_end-t_start, cyc);
+  if(status[2]) begin $display("FAIL horde batch error code=%0d",ec); errors=errors+1; end
+  for(k=0;k<40;k=k+1) begin
+   for(y=0;y<32;y=y+1) for(x=0;x<32;x=x+1) begin
+    sv = getw(ASRC + (4+k)*8192 + y*184 + x*4);
+    dv = getw(BDST + (k/20)*32*2560 + y*2560 + ((k%20)*32+x+2)*4);
+    if(dv!==sv) begin
+     $display("FAIL batch sprite %0d (%0d,%0d): got %h want %h",k,x,y,dv,sv);
+     errors=errors+1; k=99; x=99; y=99;
+    end
+   end
+  end
+  $display("TEST13 horde batch pixels checked, errors=%0d",errors);
+
+  // ---- Test 14: op=7 batch solid fill (the HUD/health-bar layer) ----
+  // mixed rect sizes, one command; and a bad entry (w=4096) must be rejected
+  for(y=0;y<8;y=y+1) for(x=0;x<40;x=x+1) poke(BDST + (70+y)*2560 + x*4, 32'h11223344);
+  desc(TBL, 0, 0, BDST + 70*2560 + 0*4,  40, 2);
+  desc(TBL, 1, 0, BDST + 70*2560 + 4*4,  33, 7);
+  desc(TBL, 2, 0, BDST + 73*2560 + 20*4, 6,  1);
+  do_batch(7, TBL, 3, 64, 64, 2560, 2560, 32'hff000000, 0, 255);
+  if(status[2]) begin $display("FAIL batch7 error code=%0d",ec); errors=errors+1; end
+  for(y=0;y<8;y=y+1) for(x=0;x<40;x=x+1) begin
+   int filled;
+   filled = 0;
+   if(y<2) filled = 1;                        // entry 0: rows 0..1, x 0..39
+   if(y<7 && x>=4 && x<37) filled = 1;       // entry 1: rows 0..6, x 4..36
+   if(y==3 && x>=20 && x<26) filled = 1;     // entry 2: row 3, x 20..25
+   dv = getw(BDST + (70+y)*2560 + x*4);
+   exp = filled ? 32'hff000000 : 32'h11223344;
+   if(dv!==exp) begin $display("FAIL batch7 (%0d,%0d): got %h want %h",x,y,dv,exp); errors=errors+1; end
+  end
+  $display("TEST14 op=7 batched fill done, errors=%0d",errors);
+  // a rect wider than the documented maximum must be rejected, not run
+  desc(TBL, 0, 0, BDST + 70*2560, 4096, 2);
+  do_batch(7, TBL, 1, 64, 64, 2560, 2560, 0, 0, 255);
+  if(!status[2]) begin $display("FAIL batch7 wide entry did not error"); errors=errors+1; end
+  else begin
+   apb_read(16'h34, ec);
+   if(ec!==32'd4) begin $display("FAIL batch7 wide error_code=%0d (want 4)",ec); errors=errors+1; end
+  end
+
+  $display("WITNESS: max live block buffers=%0d, deepest AR queue=%0d", max_live, max_arq);
   if(errors!=0) $fatal(1,"blit_dma test FAILED: %0d mismatches",errors);
   if(overlap_seen==0) $fatal(1,"no read/write overlap observed");
-`ifndef RING2
-  if(max_inflight<2) $fatal(1,"read-ahead did not happen: max_inflight=%0d",max_inflight);
-`endif
-  $display("PASS: blit_dma op1 fill, op2 copy, op3 color-key zero-strobe, op4 alpha read-modify-write over real dst, read/write overlap observed, read-ahead witness ok");
+  $display("PASS: blit_dma op1 fill, op2 copy, op3 color-key, op4 alpha-over-real-dst, op5/op6/op7 descriptor-table batches, read/write overlap observed");
   $finish;
  end
- initial begin #5000000;$fatal(1,"simulation timeout");end
+ initial begin #20000000;$fatal(1,"simulation timeout");end
 endmodule

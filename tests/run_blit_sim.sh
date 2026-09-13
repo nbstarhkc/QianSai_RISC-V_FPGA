@@ -6,7 +6,7 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MS="/d/modelsim_new/win64"
 LOG="${1:-blit_dma.log}"
-DEFS="${2:-}"   # optional extra vlog defines, e.g. +define+RING2
+DEFS="${2:-}"   # optional extra vlog defines
 
 cd "$ROOT/tests"
 rm -rf work_blit

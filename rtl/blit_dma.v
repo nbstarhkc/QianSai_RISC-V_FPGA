@@ -8,6 +8,14 @@
 //
 // All pixel math lives in pixel_operator (solid / copy / color key / alpha),
 // and op=4 reads the block's real destination pixels for src-over-dst.
+//
+// op=5 (color key), op=6 (copy) and op=7 (solid fill) are batch forms of op=3,
+// op=2 and op=1: one command blits N rectangles listed in a DDR descriptor
+// table. Each entry is four words {src, dst, w, h}; the strides (ss/ds), color,
+// key and alpha come from the registers, so one command covers a whole frame
+// layer - clipped sprites, mixed sizes and all. The batch reuses the block
+// engines entry by entry; a descriptor is fetched on the same AXI read channel
+// while the previous entry's last write drains.
 module blit_dma(
  input wire clk, reset, ddr_ready,
  input wire [15:0] paddr,
@@ -32,6 +40,9 @@ module blit_dma(
 localparam IDLE=0, CHECK_MUL=1, CHECK_ADD=2, CHECK=3, RUN=4;
 localparam R_IDLE=0, R_AR=1, R_RD=2, R_AR2=3, R_RD2=4, R_DONE=5, R_PUBLISH=6;
 localparam W_IDLE=0, W_WA=1, W_WD=2, W_WB=3;
+// batch descriptor fetch: AR for 4 words, stream them, validate, then start the
+// entry on the block engines once they have drained.
+localparam D_IDLE=0, D_AR=1, D_RD=2, D_MUL=3, D_VAL=4;
 
 reg [2:0] state;
 reg [2:0] r_state, w_state;
@@ -53,6 +64,34 @@ wire dimensions_ok = cfg_width>0 && cfg_width<=2048 && cfg_height>0 && cfg_heigh
 wire dest_ok = cfg_dst>=32'h100000 && dest_end<=64'h1000000 && cfg_dst[1:0]==0 && cfg_ds[1:0]==0 && cfg_ds>=cfg_width*4 && cfg_ds<=65532;
 wire source_ok = cfg_src>=32'h1000 && source_end<=64'h1000000 && cfg_src[1:0]==0 && cfg_ss[1:0]==0 && cfg_ss>=cfg_width*4 && cfg_ss<=65532;
 wire overlap = ({32'b0,cfg_src}<dest_end) && ({32'b0,cfg_dst}<source_end);
+
+// ---- op=5/op=6 batch: descriptor table in DDR, one blit per entry ----
+reg batch;
+reg [31:0] desc_n, desc_i;
+wire [31:0] desc_addr = cfg_src + (desc_i << 4);
+reg [2:0] d_state;
+reg [1:0] d_index;
+reg d_rerr;
+reg [31:0] dw [0:3];              // {src,dst,w,h} of the entry being fetched
+reg [31:0] e_src, e_dst, e_w, e_h, e_srow, e_drow;   // validated entry
+wire batch_op = (cfg_op==5) || (cfg_op==6) || (cfg_op==7);
+wire batch_solid = (cfg_op==7);          // batch fill: no source read at all
+wire [31:0] desc_bytes = cfg_dst << 4;
+// The table itself must sit in the readable DDR window. Its entries are
+// validated one by one (same rules as a single command) before they run.
+wire desc_ok = cfg_dst>0 && cfg_dst<=4096 && cfg_src>=32'h1000 && cfg_src[1:0]==0
+            && (cfg_src + desc_bytes)<=32'h1000000 && cfg_ss[1:0]==0 && cfg_ds[1:0]==0
+            && cfg_ss<=65532 && cfg_ds<=65532;
+// An entry is legal only if the clipped rect it describes is inside the same
+// windows a single command would be held to; anything else is a firmware bug
+// and must fail loudly (error_code=4) instead of corrupting DDR.
+wire e_bad = e_w==0 || e_w>2048 || e_h==0 || e_h>2048
+          || e_dst<32'h100000 || e_dst[1:0]!=0
+          || cfg_ds<e_w*4
+          || (e_dst+e_drow+e_w*4)>32'h1000000
+          || (!batch_solid && (e_src<32'h1000 || e_src[1:0]!=0 || cfg_ss<e_w*4
+              || (e_src+e_srow+e_w*4)>32'h1000000
+              || ((e_src < (e_dst+e_drow+e_w*4)) && (e_dst < (e_src+e_srow+e_w*4)))));
 
 // ---- block stream (computed by the read engine, consumed by the write engine) ----
 reg [31:0] r_src, r_dst, r_src_row, r_dst_row, r_color;
@@ -89,14 +128,16 @@ assign irq=done;
 assign m_awaddr=w_dst;
 assign m_awlen=w_beats[7:0]-8'd1;
 assign m_awvalid = (w_state==W_WA);
-assign m_araddr = r_dst_phase ? r_dst : r_src;
-assign m_arlen = r_beats[7:0]-8'd1;
-assign m_arvalid = (r_state==R_AR) || (r_state==R_AR2);
+assign m_araddr = (d_state==D_AR) ? desc_addr : (r_dst_phase ? r_dst : r_src);
+assign m_arlen = (d_state==D_AR) ? 8'd3 : (r_beats[7:0]-8'd1);
+assign m_arvalid = (r_state==R_AR) || (r_state==R_AR2) || (d_state==D_AR);
 assign m_bready = (w_state==W_WB);
-assign m_rready = (r_state==R_RD) || (r_state==R_RD2);
+assign m_rready = (r_state==R_RD) || (r_state==R_RD2) || (d_state==D_RD);
 
 // ---- Pixel operator: the single source of truth for pixel math ----
-wire [1:0] op_sel = (cfg_op==1) ? 2'd0 : (cfg_op==2) ? 2'd1 : (cfg_op==3) ? 2'd2 : 2'd3;
+// op=5 rides op=3 (color key), op=6 rides op=2 (copy) and op=7 rides op=1
+// (solid): a batch differs only in where the per-rect src/dst/w/h come from.
+wire [1:0] op_sel = (cfg_op==1 || cfg_op==7) ? 2'd0 : (cfg_op==2 || cfg_op==6) ? 2'd1 : (cfg_op==4) ? 2'd3 : 2'd2;
 wire [8:0] src_idx = {w_buf, w_index[7:0]};
 wire [31:0] op_src = fifo[src_idx];
 wire [31:0] op_dst = (cfg_op==4) ? dfifo[src_idx] : r_color;
@@ -141,6 +182,7 @@ always @* begin
 end
 
 integer bi;
+integer di;
 always @(posedge clk) begin
  if(reset) begin
   state<=IDLE; r_state<=R_IDLE; w_state<=W_IDLE;
@@ -151,6 +193,9 @@ always @(posedge clk) begin
   w_index<=0; w_beats<=0; w_dst<=0; w_buf<=0; w_last<=0; wr_blocks<=0;
   source_rows<=0; dest_rows<=0; source_end<=0; dest_end<=0;
   copy_op<=0;
+  batch<=0; desc_n<=0; desc_i<=0; d_state<=D_IDLE; d_index<=0; d_rerr<=0;
+  e_src<=0; e_dst<=0; e_w<=0; e_h<=0; e_srow<=0; e_drow<=0;
+  for(di=0;di<4;di=di+1) dw[di]<=0;
   for(bi=0;bi<2;bi=bi+1) begin b_beats[bi]<=0; b_dst[bi]<=0; b_last[bi]<=0; b_valid[bi]<=0; b_busy[bi]<=0; end
  end else begin
   if(busy) cycles<=cycles+1;
@@ -189,9 +234,20 @@ always @(posedge clk) begin
     state<=CHECK;
    end
    CHECK: begin
-    if(!ddr_ready || !dimensions_ok || !dest_ok || (cfg_op<1 || cfg_op>4) || (cfg_op>=2 && (!source_ok || overlap))) begin
+    if(!ddr_ready || !dimensions_ok || (cfg_op<1 || cfg_op>7) ||
+       (batch_op ? !desc_ok
+                 : (!dest_ok || (cfg_op>=2 && (!source_ok || overlap))))) begin
      done<=1; error<=1; error_code<=1; state<=IDLE;
+    end else if(batch_op) begin
+     // op=5/6/7: the table feeds the engines entry by entry, so nothing runs yet;
+     // both engines are parked and the fetch FSM starts on the first entry.
+     batch<=1; desc_n<=cfg_dst; desc_i<=0; copy_op<=(cfg_op==7)?1'b0:1'b1; d_rerr<=1'b0;
+     r_state<=R_DONE; w_state<=W_IDLE; r_fatal<=0; r_dst_phase<=0;
+     for(bi=0;bi<2;bi=bi+1) begin b_valid[bi]<=0; b_busy[bi]<=0; end
+     d_state<=D_AR;
+     state<=RUN;
     end else begin
+     batch<=0;
      copy_op<=cfg_op>=2;
      r_src<=cfg_src; r_dst<=cfg_dst; r_src_row<=cfg_src; r_dst_row<=cfg_dst; r_color<=cfg_color;
      r_width<=cfg_width[15:0]; r_remaining<=cfg_width[15:0]; r_rows<=cfg_height[15:0];
@@ -282,11 +338,55 @@ always @(posedge clk) begin
       if(m_bresp!=0) begin state<=IDLE; done<=1; error<=1; error_code<=3; end
       else begin
        pixels<=pixels+w_beats; wr_blocks<=wr_blocks+1;
-       if(w_last) begin state<=IDLE; done<=1; end
+       if(w_last) begin
+        if(batch && (desc_i+1<desc_n)) begin
+         // more entries: the next descriptor was already fetched (or is being
+         // fetched) while this entry's tail drained; park the write engine.
+         desc_i<=desc_i+1; d_state<=D_AR; w_state<=W_IDLE;
+        end else begin state<=IDLE; done<=1; end
+       end
        else begin w_buf<=~w_buf; w_state<=W_IDLE; end
       end
      end
      default: w_state<=W_IDLE;
+    endcase
+
+    // ---------------- batch descriptor fetch (op=5/op=6) ----------------
+    // Runs alongside the block engines: the AR/read mux above sends this
+    // transaction to the descriptor collector while r_state is parked in R_DONE,
+    // and an entry is only started once both engines have fully drained.
+    if(batch) case(d_state)
+     D_IDLE: ;   // explicit: the W_WB branch arms D_AR in this same cycle
+     D_AR: if(m_arready) begin d_index<=0; d_state<=D_RD; end
+     D_RD: if(m_rvalid) begin
+      dw[d_index]<=m_rdata;
+      if(m_rresp!=0) d_rerr<=1'b1;
+      if(m_rlast) d_state<=D_MUL;
+      else d_index<=d_index+1;
+     end
+     D_MUL: begin
+      e_src<=dw[0]; e_dst<=dw[1]; e_w<=dw[2]; e_h<=dw[3];
+      e_srow<=(dw[3][15:0]-16'd1)*cfg_ss[15:0];
+      e_drow<=(dw[3][15:0]-16'd1)*cfg_ds[15:0];
+      d_state<=D_VAL;
+     end
+     // The previous entry's tail must drain before anything is either started or
+     // abandoned: erroring out mid-burst would freeze the AXI write channel.
+     D_VAL: if(w_state==W_IDLE && !b_valid[0] && !b_valid[1] && !b_busy[0] && !b_busy[1]) begin
+      if(e_bad || d_rerr) begin
+       state<=IDLE; done<=1; error<=1; error_code<=4;
+      end else begin
+       d_rerr<=1'b0;
+       r_src<=e_src; r_dst<=e_dst; r_src_row<=e_src; r_dst_row<=e_dst;
+       r_color<=cfg_color;
+       r_width<=e_w[15:0]; r_remaining<=e_w[15:0]; r_rows<=e_h[15:0];
+       r_beats<=chunk8; r_index<=0; r_buf<=0; r_dst_phase<=0; r_fatal<=0; rd_blocks<=0;
+       r_state<=R_IDLE;
+       w_index<=0; w_beats<=0; w_dst<=0; w_buf<=0; w_last<=0; wr_blocks<=0;
+       d_state<=D_IDLE;
+      end
+     end
+     default: d_state<=D_IDLE;
     endcase
    end
    IDLE: ; // keep the start-write assignment to state when idle

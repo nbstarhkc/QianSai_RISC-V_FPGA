@@ -19,7 +19,11 @@ module video_scanout(
  output wire [23:0] rgb,
  output reg hs, vs, de
 );
-localparam FB0=32'h00100000, FB1=32'h00230000;
+// The firmware triple-buffers (FB2@0x480000 holds the frame the loop never waits
+// on), so all three bases must be accepted. A base outside the set is rejected;
+// the software must also wait for `pending` before ringing the next present, or
+// the write is dropped and the scanout repeats the previous frame.
+localparam FB0=32'h00100000, FB1=32'h00230000, FB2=32'h00480000;
 reg [31:0] next_base;
 reg present_toggle;
 reg ack_pixel;
@@ -33,7 +37,7 @@ always @(posedge pixel_clk or posedge reset or negedge video_locked)
 wire pending=present_toggle!=ack_sync;
 wire access=psel && penable;
 assign pslverror=access && (paddr[1:0]!=0 || (pwrite && pending) ||
- (pwrite && paddr==8'h08 && pwdata!=FB0 && pwdata!=FB1));
+ (pwrite && paddr==8'h08 && pwdata!=FB0 && pwdata!=FB1 && pwdata!=FB2));
 reg [31:0] front_base;
 reg enabled;
 (* async_reg = "true" *) reg enabled_meta, enabled_sync;

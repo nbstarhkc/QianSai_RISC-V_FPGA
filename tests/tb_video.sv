@@ -62,6 +62,14 @@ always @(posedge clk) begin
   end
  end
 end
+task write_reg_err(input [7:0] addr,input [31:0] value);
+ begin
+  @(negedge clk);paddr=addr;pwdata=value;psel=1;pwrite=1;penable=0;
+  @(negedge clk);penable=1;
+  @(posedge clk);if(!pslverror) $fatal(1,"APB write was expected to be refused");
+  @(negedge clk);psel=0;penable=0;pwrite=0;
+ end
+endtask
 task write_reg(input [7:0] addr,input [31:0] value);
  begin
   @(negedge clk);paddr=addr;pwdata=value;psel=1;pwrite=1;penable=0;
@@ -97,6 +105,19 @@ initial begin
  write_reg(8'h08,32'h230000);write_reg(8'h0c,1);
  wait(checked>=640*480*2);
  if(dut.underflows!=0 || dut.errors!=0 || dcompleted<20 || dut.front_base!=32'h230000) $fatal(1,"scanout status failed");
+ // third buffer: the firmware's triple buffering presents FB2, so the base write
+ // must be accepted (a stale base here is the flicker bug: the frame is dropped)
+ wait(!dut.pending);
+ write_reg(8'h08,32'h480000);write_reg(8'h0c,1);
+ wait(dut.front_base==32'h480000);
+ // a base outside the set must still be refused (and the write must report it)
+ wait(!dut.pending);
+ write_reg_err(8'h08,32'h00440000);
+ if(dut.next_base==32'h00440000) $fatal(1,"out-of-set base accepted");
+ // present while the previous one is pending must be refused as well
+ write_reg(8'h0c,1);
+ write_reg_err(8'h0c,1);
+ wait(!dut.pending);
  $fclose(frame_file);
  $display("PASS: 614400 DDR-derived pixels; VBlank swap; random AXI stalls; concurrent DMA routing; no underflows");
  $finish;

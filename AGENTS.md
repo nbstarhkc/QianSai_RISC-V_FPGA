@@ -36,7 +36,7 @@ DDR3 --AXI--> SoC/DDRC；video_scanout --> 双行缓冲 --> dvi_encoder/encode -
 | --- | --- |
 | `firmware/start.S`、`firmware/main.c` | 裸机程序：启动、**弹幕游戏逻辑 + 硬件/软件双渲染路径 + 屏上帧率对比 + 串口上报** |
 | `firmware/link.ld` | RAM 起始 `0xF9000000`，**128 KiB**（2026-09-12 OCR 扩容后）；顶端 512 B（`0xF901FE00`）留给调试邮箱，栈向下生长 |
-| `rtl/blit_dma.v` | **Fill/Copy/Blend 引擎**，APB3 + AXI4 INCR，**32 字 FIFO + 32 字 bg_buf**，burst ≤32，4 KB 边界拆分，COPY/BLEND 禁止重叠；`op=3` 逐像素 Alpha 混合 + 颜色键控（用 DSP 乘法器） |
+| `rtl/blit_dma.v` | **Fill/Copy/Key/Blend 引擎**（op=1/2/3/4）+ **批量命令 op=5/6/7**（DDR 描述符表 {src,dst,w,h}×N，一条命令连贴 N 个矩形），APB3 + AXI4 INCR，双块 buffer ping-pong，4 KB 边界拆分，COPY/KEY 禁止源目重叠 |
 | `rtl/video_scanout.v` | 640×480 扫描、VBlank 换帧、DDR 行预取、双行缓存、显示状态计数 |
 | `rtl/axi_read_mux.v` | 显示读与搬运读仲裁，锁定整个 burst 归属，优先扫描输出 |
 | `rtl/hdmi/dvi_encoder.v`、`encode.v` | TMDS 8b/10b 编码（复用官方例程） |
@@ -92,8 +92,11 @@ DDR（DMA 仅限 `0x00100000..0x003FFFFF`）：
 
 APB 基址 `0xF8100000`；`apb_paddr[15:8]==0x01` 选中视频寄存器（即 `0xF8100100`），否则选搬运寄存器。
 
-- Blit：`00` ID=`0x424c5431`；`04` 状态{ddr_ready,error,done,busy}；`08` 控制(bit0 start, bit1 clear)；`0c` op(1=Fill,2=Copy,**3=Blend**)；`10` src；`14` dst；`18` width；`1c` height；`20` src stride；`24` dst stride；`28` color；`2c` cycles；`30` pixels；`34` error_code；`38` sequence_id；`3c` scratch；**`40` key（颜色键，比对 RGB 低 24 位）；`44` flags（bit0=启用颜色键控）**。
-- Video：`00` ID=`0x56494431`；`04` 状态{locked,pending,enabled}；`08` NEXT_BASE（只允许 FB0/FB1）；`0c` PRESENT(写 1)；`10` FRONT_BASE；`14` SCAN_FRAMES；`18` UNDERFLOW_LINES；`1c` AXI_ERRORS；`20` FETCHED_LINES。
+- Blit：`00` ID=`0x424c5431`；`04` 状态{ddr_ready,error,done,busy}；`08` 控制(bit0 start, bit1 clear)；`0c` op；`10` src；`14` dst；`18` width；`1c` height；`20` src stride；`24` dst stride；`28` color；`2c` cycles；`30` pixels；`34` error_code；`38` sequence_id；`3c` scratch；`40` key（颜色键，比对 RGB 低 24 位）；`44` flags（bit0=启用颜色键控）。
+  - **op 语义**：1=Solid Fill、2=Copy、3=ColorKey、4=Alpha 混合（读回真目标像素）；**5=ColorKey 批量、6=Copy 批量、7=Solid Fill 批量**（2026-09-13 新增）。
+  - **op=5/6/7 寄存器语义与其他 op 不同**：`10` src = **DDR 描述符表地址**（4 字对齐，`[0x1000,16MiB)`），`14` dst = **条目数 N**（1..4096，表 = N×16 字节）；`18/1c` w/h 只作条目上限（引擎按条目校验，超出即 `error_code=4`）；`20/24/28/40/44` 照旧（ss/ds/color/key/alpha 整批共用）。描述符条目 4 字：`{src, dst, w, h}`，逐条按单命令同规格校验（含 16 MiB 窗口与源目重叠）。
+- Video：`00` ID=`0x56494431`；`04` 状态{locked,pending,enabled}；`08` NEXT_BASE（只允许 **FB0/FB1/FB2**）；`0c` PRESENT(写 1)；`10` FRONT_BASE；`14` SCAN_FRAMES；`18` UNDERFLOW_LINES；`1c` AXI_ERRORS；`20` FETCHED_LINES。
+  **两条硬约束（2026-09-14 修 bug 时确立）**：① NEXT_BASE 只接受三个帧缓冲基址，越界写被 `pslverror` 拒绝且不生效；② **present 未 ack（`04`bit1=1）时任何视频寄存器写都被拒绝** —— 固件必须先等 pending 清零再写 NEXT_BASE/PRESENT，写完回读 `08` 校验（丢一次 = 屏幕重复上一帧，表现为移动画面闪烁）。
 - 调试邮箱 `0xF901FE00`（2026-09-12 随 128 KiB RAM 扩容从 `0xF9000E00` 搬到 RAM 顶端）：`0x12340001` 启动、`0x600dc0de` 运行中、`0xdead....`/`FAIL=` 失败；后续字放 frame/hw_fps/sw_fps/underflow/axi。`scripts/inspect_boot.cfg` 的 dump 地址同步。
 - 串口：`SYSTEM_UART_0_IO_CTRL`，波特率分频 107，115200 8N1（**本机现有板为 COM22，`run_on_board.py` 需 `--port COM22`**）。固件读 UART 接收字节做左右移动输入。
 
@@ -160,10 +163,73 @@ xsim tb_sim -runall
   2. **轨迹擦除在双缓冲下不成立**：曾试图用"只擦精灵上一帧矩形"替代整屏清屏。双缓冲下第 N 帧画 FB1、第 N+1 帧画 FB0，单一历史位置会擦错缓冲区，陈旧精灵累积成满屏噪点；即便改成每缓冲区各存一份历史，仍会留下框状残影。**已回退为整屏清屏**——32-beat 填充引擎在本负载下能在 VBlank 内完成，实测 underflow=0。
 - **长突发填充是回归，勿再引入**：把连续填充的突发从 32 提到 255 会让 DDR 写压力大到饿死扫描输出读，现场表现为屏幕顶部品红 underflow 条。已回退，`chunk` 对所有 op 一律 32 拍上限。
 
+## op=5/6/7 批量命令与 60fps 优化（2026-09-14 凌晨，已上板并固化）
+
+- **RTL**：`rtl/blit_dma.v` 新增 **op=5/6/7**（分别是 op=3/2/1 的批量形态）。一条命令按 DDR
+  描述符表（每条目 4 字 `{src,dst,w,h}`，16 字节）连贴 N 个矩形；`10`=表地址、`14`=条目数、
+  `18/1c`=条目尺寸上限（逐条校验，越界 `error_code=4`）、其余寄存器整批共用。描述符抓取
+  与像素块引擎共用读通道，条目在写引擎排空后启动（错误也只在排空后报，避免冻结 AXI 写通道）。
+- **仿真**：`tests/tb_blit_dma.sv` 重写为对齐当前 RTL 并覆盖 op=1..7（旧 tb 引用的是从未提交
+  的 8 深环实验信号，无法编译）。用例含混合尺寸/裁剪/条目互相覆盖、op=6 擦除式拷贝、
+  op=7 填充与"未填充区保持原值"、以及四类非法条目（dst<0x100000、src>16MiB、表越界 code=1、
+  w>2048）的拒绝路径；40 个 32×32 精灵的批量与逐条命令像素一致（引擎周期 97399 ≈ 40×2436）。
+  跑法：`tests/run_blit_sim.sh op5_sim.log`（ModelSim，`D:\modelsim_new\win64`）。
+- **固件**：`firmware/ecs.c` 每帧记录一张显示列表（`dl_add/dl_flush_run/dl_submit`），
+  op/stride/颜色一变就把该 run 写 DDR（`DESCBUF=0x00C00000`）+ `sync_cache()`（`.word 0x500F`）
+  + 一条批量命令；绘制顺序与逐条命令版完全一致（故像素不变）。命令数 **406 → 24~51**。
+- **顺带修复**：升级菜单 5 个按钮写进 `opts[3]` 越界覆盖 `cam_x/cam_y`（-Warray-bounds 报出）；
+  实体池每帧紧凑化（`compact_pools`，含 Pierce/Chain 命中集下标重映射），怪-怪分离从 4.4ms 降到
+  0.17ms；FONT/ATLAS 的 stride 固定值改为按含义书写。
+- **实测**（COM11，`logs/fps_check.py`）：**alive=94 时 55.0 fps、cmds=51、UF=0、SERR=0**
+  （旧版 68 只怪 ~22fps / 406 命令）。遥测加 `upd_us/draw_us/eng_us/e5..e7/n5..n7/p1..p4`。
+  当前瓶颈是 op=6 的整屏合成拷贝 4.8MB/帧（引擎有效带宽 ~276MB/s、32 位 AXI），
+  下一步应做**带偏移的扫描输出**（世界图不动，只画新露出的条带）或加宽 blitter AXI 数据通路。
+- **引擎效率**：开机 `BENCH idle` 实测单条 32×32 blit = 3941 引擎周期（~59 µs），批量每条目
+  64 µs —— 批量无逐条目惩罚，省的是提交开销与 CPU 等待；每行 ~123 周期已接近该结构极限。
+- **收尾清理**：删除永不触发的 state 4（胜利屏）与上一版遗留未用函数/变量，`-Wall` 无告警；
+  串口 `I` 切换的同屏计数仪表保留（默认关闭，演示辅助）。
+- **固化**：位流写 flash `0x000000`（675 KiB，`flash_tool.py write 0x0 outflow/riscv_hdmi_flash.bin`，
+  从 `riscv_hdmi.hex` 解码）、应用 `0x380000`、图集 `0x400000`，三者回读校验一致；
+  `cold_boot_check.py` 复现 `stage map copied len=00040000` + `running application len=0003b714`。
+  注意：官方 `flash_tool.py active`（直连 SPI）在本板不可用（FTDI SPI 通道未接 flash），
+  必须走 `write`（jtag_bridge）路径。**掉电配置路径尚未经过真实断电验证**（无法远程断电）。
+
+## 两个显示 bug 的根因与修复（2026-09-14，已上板验证）
+
+1. **英文/数字文字背后露出地图底色**：
+   `hud_text`/`zh_text` 一律用 `map_restore_screen` 擦底，画在 HUD
+   面板/升级菜单盒子上的文字于是把地图
+   抠了一块当背景（字模透明像素=颜色键 0
+   被跳过，露出背后的地图色）。修复：加
+   `hud_bg`，非 0 时改用 `fill_rect` 以该底色铺文字带；
+   面板文字用面板色、菜单文字用所在盒子色、
+   标题仍用裸地图。
+2. **移动时（尤其怪群经过经验条附近）画面闪烁**：
+   `video_scanout.v` 的 NEXT_BASE 只放行 FB0/FB1，而固件自幸存者
+   分支起就是三缓冲、每 3 帧写一次 `FB2(0x480000)`
+   —— 该写被 `pslverror` 拒绝并丢弃，那一帧
+   永远不上屏，显示端变成 2-1-2-1 的节奏（应用侧
+   计数器看不出来）。修复：RTL 放行 FB2（`tb_video.sv`
+   新增 FB2 接受 + 越界基址拒绝 + pending 期间 present
+   拒绝三组用例，仿真 PASS）；固件 present 前等
+   `pending` 清零（≤5 ms 有界）、写完回读 `V(8)` 确认，
+   新增遥测 `vdrop`（应为 0）、`vst`、`sf`（扫描帧计数）。
+   实测 vdrop=0、`vst=0x5`（locked+enabled）。位流与应用已重新
+   固化（位流写 0x0 时收尾报 `Command timeout`，回读首
+   256 KiB 与尾 64 KiB 均逐字节一致，属已知的无害
+   收尾超时）。
+
+## 引擎合并评估（2026-09-14）
+
+`demo_runs/rrootage_engine` 那边有一套功能超集的引擎 v2（ADD/MOD/affine +描述符队列）。
+评估结论、op 编号冲突、突发策略差异（32 拍 vs 256 拍）与合并工作量估算见
+`引擎合并评估_rrootage_v2.md`。**用户已决定：先不合并，等 rrootage 侧验证完再说。**
+
 ## 对照赛题二的缺口（当前工作重点）
 
 基础要求已全部达标：指令解析、Copy/Fill、DDR 突发+内部 FIFO、C 驱动、VBlank 双缓冲、640×480 时序。
 **高阶三项已于 2026-09-12 实现**：任务 4 硬件 Alpha 混合、任务 5 颜色键控去背、任务 6 高负载游戏 Demo（161 元素 @ 59 fps），见 `blit_dma.v` 的 `op=3` 与 `main.c`。屏上帧率对比（任务 3.3）也已具备：HUD 同时显示 `HW=` / `SW=` 帧率并在两种模式间自动切换。
+2026-09-14 追加：批量命令 op=5/6/7 使命令数从 406 降到 ~50，幸存者移植版在 alive=94 时 55fps（详见上一节）。
 
 仍待完善：
 1. **严格 60 Hz**：现为 25.000 MHz → 59.52 Hz。demo 的 59 fps 正是被这个 vsync 上限卡住；标准 640×480@60 需 25.175 MHz，改 `pll_hdmi` 输出分频即可，属**需要改 IP/引脚配置的一项**（见"待用户修改"）。
