@@ -1,0 +1,66 @@
+"""Write the application, read it back, and verify Flash -> DDR -> OCR startup.
+FPGA configuration is only rewritten when --configuration is explicitly passed.
+This tests boot after JTAG configuration, not a physical power cycle.
+"""
+import argparse
+import re
+import subprocess
+import sys
+import threading
+import time
+import serial
+from build_firmware import ROOT, BUILD
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--configuration', action='store_true')
+    ap.add_argument('--port', default='COM22')
+    ap.add_argument('--baud', type=int, default=230400)
+    args = ap.parse_args()
+    stop, data, failures = threading.Event(), bytearray(), []
+    with serial.Serial(args.port, args.baud, timeout=.2) as port:
+        port.reset_input_buffer()
+        def capture():
+            try:
+                while not stop.is_set():
+                    data.extend(port.read(4096))
+            except serial.SerialException as exc:
+                failures.append(exc)
+        worker = threading.Thread(target=capture)
+        worker.start()
+        try:
+            command = [sys.executable, str(ROOT/'scripts/flash_image.py')]
+            if args.configuration:
+                command.append('--configuration')
+            subprocess.run(command, cwd=ROOT, check=True)
+            deadline = time.monotonic() + max(45, 20 + (BUILD/'blit.bin').stat().st_size / 80000)
+            while time.monotonic() < deadline:
+                boot = bytes(data).split(b'FLASH TO DDR bytes=')[-1]
+                if b'FLASH TO DDR bytes=' in data and boot.count(b'HW fps=') >= 10:
+                    break
+                if failures:
+                    raise failures[0]
+                time.sleep(.2)
+        finally:
+            stop.set()
+            worker.join()
+    text = data.decode('ascii', errors='replace')
+    (ROOT/'logs/flash_boot_uart.log').write_text(text, encoding='utf-8')
+    boot = text[text.rfind('FLASH TO DDR bytes='):]
+    expected = (BUILD/'blit.bin').stat().st_size
+    match = re.search(r'FLASH TO DDR bytes=([0-9a-fA-F]{8})', boot)
+    required = ('copy24 bad', 'copy20u bad', 'fill24 bad', 'edge worst',
+                'edge extra', 'bledge extra', 'blend32 bad', 'blend32 extra')
+    checks = all(re.search(r'ST '+tag+r'=00000000', boot) for tag in required)
+    errors = [int(n,16) for n in re.findall(r'(?:underflow|axi_errors)=([0-9a-fA-F]{8})', boot)]
+    if (not match or int(match[1],16) != expected or not checks or not errors or max(errors)
+            or 'FAIL=' in boot or 'BOOT WAIT=' in text or boot.count('HW fps=') < 10):
+        raise RuntimeError('Flash startup did not pass; inspect logs/flash_boot_uart.log')
+    print(boot[:1300])
+    print(f'PASS: {expected} bytes from Flash, CRC checked by bootloader, all 8 self-tests passed; '
+          '10 game reports, no scanout or AXI errors.')
+
+
+if __name__ == '__main__':
+    main()

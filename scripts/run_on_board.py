@@ -19,13 +19,15 @@ import serial
 root=Path(__file__).resolve().parent.parent
 os.chdir(root)
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--port',default='COM11')
+parser.add_argument('--port',default='COM22')
+parser.add_argument('--baud',type=int,default=230400)
 parser.add_argument('--seconds',type=float,default=10)
 args=parser.parse_args()
 logdir=root/'logs'/time.strftime('board_%Y%m%d_%H%M%S')
 logdir.mkdir(parents=True)
 bit=root/'outflow/riscv_hdmi.bit'
-for source in [root/'firmware/build/blit.bin',*list((root/'rtl').rglob('*.v')),*list((root/'ip/soc').glob('*.bin'))]:
+# The independently downloaded DDR application is not embedded in the bitstream.
+for source in [*list((root/'firmware/boot').glob('*.c')),*list((root/'firmware/boot').glob('*.S')),*list((root/'rtl').rglob('*.v')),*list((root/'ip/soc').glob('*.bin'))]:
     if source.stat().st_mtime>bit.stat().st_mtime:
         raise RuntimeError('FPGA image is older than input: '+str(source))
 def run(command,name):
@@ -41,7 +43,7 @@ urls=re.findall(r'url\[1\]:\s*(ftdi://0x0403:0x6011:[^\s]+/2)',targets)
 if len(urls)!=1: raise RuntimeError('Expected one FT4232H channel B')
 stop=threading.Event()
 chunks=[]
-with serial.Serial(args.port,115200,timeout=0.2) as port:
+with serial.Serial(args.port,args.baud,timeout=0.2) as port:
     def capture():
         while not stop.is_set():
             data=port.read(1024)
@@ -62,12 +64,19 @@ with serial.Serial(args.port,115200,timeout=0.2) as port:
         stop.set();worker.join()
 uart=b''.join(chunks).decode('ascii',errors='replace').replace('\r','')
 (logdir/'uart.log').write_text(uart,encoding='utf-8')
-frames=[int(v,16) for v in re.findall(r'PRESENT frame=([0-9a-f]{8})',uart)]
-underflow=[int(v,16) for v in re.findall(r'UNDERFLOW lines=([0-9a-f]{8})',uart)]
-errors=[int(v,16) for v in re.findall(r'AXI errors=([0-9a-f]{8})',uart)]
-ok=len(frames)>=2 and frames[-1]>frames[0] and underflow and errors and not any(underflow+errors) and 'FAIL=' not in uart
+# The firmware's phase report was renamed during the modularisation; match the
+# lines it actually prints now (see firmware/main.c's report() calls). Require
+# several clean phases so a single good sample cannot mask a later underflow.
+fps=[int(v,16) for v in re.findall(r'HW fps=([0-9a-f]{8})',uart)]
+underflow=[int(v,16) for v in re.findall(r'underflow=([0-9a-f]{8})',uart)]
+errors=[int(v,16) for v in re.findall(r'axi_errors=([0-9a-f]{8})',uart)]
+alive=[int(v,16) for v in re.findall(r'alive=([0-9a-f]{8})',uart)]
+ok=(len(fps)>=2 and underflow and errors and not any(underflow+errors)
+    and not any(f==0 for f in fps) and 'FAIL=' not in uart)
 status='PASS' if ok else 'FAIL'
-summary=f'{status}: CPU copy verification and live scanout counters; physical HDMI display requires observation.\n'
+extra=('HW fps max=%d, elements max=%d, phases=%d; physical HDMI display requires observation.'
+       % (max(fps) if fps else 0, max(alive) if alive else 0, len(fps)))
+summary=f'{status}: live scanout counters (underflow/axi_errors), frame rate and population. {extra}\n'
 (logdir/'result.txt').write_text(summary,encoding='utf-8')
 (root/'logs/latest_run.txt').write_text(str(logdir)+'\n'+summary,encoding='utf-8')
 print(summary+str(logdir),flush=True)

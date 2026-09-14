@@ -64,6 +64,7 @@ parameter                       AXI_DATA_WIDTH     = `AXI_DATA_WIDTH
    input  [3:0]                       soc_gpio_IN,
    output [3:0]                       soc_gpio_OUT,
    output [3:0]                       soc_gpio_OE,
+   input  [2:0]                       key_i,
     // debug core ports
 `ifdef  Efinity_Debug  //&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&& 
 `ifdef SOFT_JTAG
@@ -380,6 +381,7 @@ wire [15:0] apb_paddr;
 wire [31:0] apb_pwdata, apb_prdata;
 wire apb_psel, apb_penable, apb_pready, apb_pwrite, apb_pslverror;
 wire dma_irq;
+// blit engine AXI (32-bit, SIZE=2) - goes to the width bridge, not the port
 wire [31:0] dma_awaddr;
 wire [7:0] dma_awlen;
 wire dma_awvalid;
@@ -401,8 +403,35 @@ wire [1:0] dma_rresp;
 wire dma_rlast;
 wire dma_rvalid;
 wire dma_rready;
-wire [31:0] shared_araddr, shared_rdata, video_araddr, video_rdata;
+// bridge AXI (full-width, SIZE=4 for the 16-byte DDR port)
+wire [31:0] br_awaddr;
+wire [7:0] br_awlen;
+wire [2:0] br_awsize;
+wire br_awvalid;
+wire br_awready;
+wire [127:0] br_wdata;
+wire [15:0] br_wstrb;
+wire br_wlast;
+wire br_wvalid;
+wire br_wready;
+wire [1:0] br_bresp;
+wire br_bvalid;
+wire br_bready;
+wire [31:0] br_araddr;
+wire [7:0] br_arlen;
+wire [2:0] br_arsize;
+wire br_arvalid;
+wire br_arready;
+wire [127:0] br_rdata;
+wire [1:0] br_rresp;
+wire br_rlast;
+wire br_rvalid;
+wire br_rready;
+wire [3:0] gpio_inputs = {1'b1, key_i};   /* KEY1..KEY3 -> SoC GPIO0 read, bit3 tied high */
+wire [31:0] shared_araddr, video_araddr;
+wire [127:0] shared_rdata, video_rdata;
 wire [7:0] shared_arlen, video_arlen;
+wire [2:0] shared_arsize, video_arsize;
 wire shared_arvalid, shared_arready, shared_rvalid, shared_rready, shared_rlast;
 wire video_arvalid, video_arready, video_rvalid, video_rready, video_rlast;
 wire [1:0] shared_rresp, video_rresp;
@@ -424,7 +453,7 @@ soc u_sapphire_soc(
     .io_ddrMasters_0_aw_payload_cache(4'b0),
     .io_ddrMasters_0_aw_payload_lock(1'b0),
     .io_ddrMasters_0_aw_payload_burst(2'b01),
-    .io_ddrMasters_0_aw_payload_size(3'd2),
+    .io_ddrMasters_0_aw_payload_size(br_awsize),
     .io_ddrMasters_0_aw_payload_region(4'b0),
     .io_ddrMasters_0_aw_payload_id(4'b0),
     .io_ddrMasters_0_ar_payload_prot(3'b0),
@@ -432,21 +461,21 @@ soc u_sapphire_soc(
     .io_ddrMasters_0_ar_payload_cache(4'b0),
     .io_ddrMasters_0_ar_payload_lock(1'b0),
     .io_ddrMasters_0_ar_payload_burst(2'b01),
-    .io_ddrMasters_0_ar_payload_size(3'd2),
+    .io_ddrMasters_0_ar_payload_size(shared_arsize),
     .io_ddrMasters_0_ar_payload_region(4'b0),
     .io_ddrMasters_0_ar_payload_id(4'b0),
-    .io_ddrMasters_0_aw_payload_addr(dma_awaddr),
-    .io_ddrMasters_0_aw_payload_len(dma_awlen),
-    .io_ddrMasters_0_aw_valid(dma_awvalid),
-    .io_ddrMasters_0_aw_ready(dma_awready),
-    .io_ddrMasters_0_w_payload_data(dma_wdata),
-    .io_ddrMasters_0_w_payload_strb(dma_wstrb),
-    .io_ddrMasters_0_w_payload_last(dma_wlast),
-    .io_ddrMasters_0_w_valid(dma_wvalid),
-    .io_ddrMasters_0_w_ready(dma_wready),
-    .io_ddrMasters_0_b_payload_resp(dma_bresp),
-    .io_ddrMasters_0_b_valid(dma_bvalid),
-    .io_ddrMasters_0_b_ready(dma_bready),
+    .io_ddrMasters_0_aw_payload_addr(br_awaddr),
+    .io_ddrMasters_0_aw_payload_len(br_awlen),
+    .io_ddrMasters_0_aw_valid(br_awvalid),
+    .io_ddrMasters_0_aw_ready(br_awready),
+    .io_ddrMasters_0_w_payload_data(br_wdata),
+    .io_ddrMasters_0_w_payload_strb(br_wstrb),
+    .io_ddrMasters_0_w_payload_last(br_wlast),
+    .io_ddrMasters_0_w_valid(br_wvalid),
+    .io_ddrMasters_0_w_ready(br_wready),
+    .io_ddrMasters_0_b_payload_resp(br_bresp),
+    .io_ddrMasters_0_b_valid(br_bvalid),
+    .io_ddrMasters_0_b_ready(br_bready),
     .io_ddrMasters_0_ar_payload_addr(shared_araddr),
     .io_ddrMasters_0_ar_payload_len(shared_arlen),
     .io_ddrMasters_0_ar_valid(shared_arvalid),
@@ -532,7 +561,7 @@ soc u_sapphire_soc(
     .io_apbSlave_0_PSLVERROR            (apb_pslverror                      ),
 
     .system_gpio_0_io_write             ( soc_gpio_OUT                      ),//,
-    .system_gpio_0_io_read              ( soc_gpio_IN                       ),//
+    .system_gpio_0_io_read              ( gpio_inputs                       ),//
     .system_gpio_0_io_writeEnable       ( soc_gpio_OE                       ),//, 
 
 
@@ -549,7 +578,7 @@ soc u_sapphire_soc(
 );
 
 
-blit_dma u_blit_dma(
+blit_queue u_blit_dma(
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
     .paddr(apb_paddr), .psel(apb_psel && !video_select), .penable(apb_penable), .pwrite(apb_pwrite),
     .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(), .pslverror(blit_error),
@@ -581,13 +610,27 @@ blit_dma u_blit_dma(
 
 //***************************************************************************
 
+axi_bridge_128 u_axi_bridge(
+ .clk(user_clk), .reset(soc_reset),
+ .e_awaddr(dma_awaddr), .e_awlen(dma_awlen), .e_awvalid(dma_awvalid), .e_awready(dma_awready),
+ .e_wdata(dma_wdata), .e_wstrb(dma_wstrb), .e_wlast(dma_wlast), .e_wvalid(dma_wvalid), .e_wready(dma_wready),
+ .e_bresp(dma_bresp), .e_bvalid(dma_bvalid), .e_bready(dma_bready),
+ .e_araddr(dma_araddr), .e_arlen(dma_arlen), .e_arvalid(dma_arvalid), .e_arready(dma_arready),
+ .e_rdata(dma_rdata), .e_rresp(dma_rresp), .e_rlast(dma_rlast), .e_rvalid(dma_rvalid), .e_rready(dma_rready),
+ .s_awaddr(br_awaddr), .s_awlen(br_awlen), .s_awsize(br_awsize), .s_awvalid(br_awvalid), .s_awready(br_awready),
+ .s_wdata(br_wdata), .s_wstrb(br_wstrb), .s_wlast(br_wlast), .s_wvalid(br_wvalid), .s_wready(br_wready),
+ .s_bresp(br_bresp), .s_bvalid(br_bvalid), .s_bready(br_bready),
+ .s_araddr(br_araddr), .s_arlen(br_arlen), .s_arsize(br_arsize), .s_arvalid(br_arvalid), .s_arready(br_arready),
+ .s_rdata(br_rdata), .s_rresp(br_rresp), .s_rlast(br_rlast), .s_rvalid(br_rvalid), .s_rready(br_rready)
+);
+
 axi_read_mux u_read_mux(
  .clk(user_clk),.reset(soc_reset),
- .a_addr(dma_araddr),.a_len(dma_arlen),.a_valid(dma_arvalid),.a_ready(dma_arready),
- .a_data(dma_rdata),.a_resp(dma_rresp),.a_last(dma_rlast),.a_rvalid(dma_rvalid),.a_rready(dma_rready),
- .b_addr(video_araddr),.b_len(video_arlen),.b_valid(video_arvalid),.b_ready(video_arready),
+ .a_addr(br_araddr),.a_len(br_arlen),.a_size(br_arsize),.a_valid(br_arvalid),.a_ready(br_arready),
+ .a_data(br_rdata),.a_resp(br_rresp),.a_last(br_rlast),.a_rvalid(br_rvalid),.a_rready(br_rready),
+ .b_addr(video_araddr),.b_len(video_arlen),.b_size(video_arsize),.b_valid(video_arvalid),.b_ready(video_arready),
  .b_data(video_rdata),.b_resp(video_rresp),.b_last(video_rlast),.b_rvalid(video_rvalid),.b_rready(video_rready),
- .m_addr(shared_araddr),.m_len(shared_arlen),.m_valid(shared_arvalid),.m_ready(shared_arready),
+ .m_addr(shared_araddr),.m_len(shared_arlen),.m_size(shared_arsize),.m_valid(shared_arvalid),.m_ready(shared_arready),
  .m_data(shared_rdata),.m_resp(shared_rresp),.m_last(shared_rlast),.m_rvalid(shared_rvalid),.m_rready(shared_rready)
 );
 wire [23:0] video_rgb;
@@ -597,7 +640,7 @@ video_scanout u_video(
  .pixel_clk(hdmi_tx_slow_clk),.video_locked(hdmi_tx_locked),
  .paddr(apb_paddr[7:0]),.psel(apb_psel && video_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(video_prdata),.pslverror(video_error),
- .araddr(video_araddr),.arlen(video_arlen),.arvalid(video_arvalid),.arready(video_arready),
+ .araddr(video_araddr),.arlen(video_arlen),.arsize(video_arsize),.arvalid(video_arvalid),.arready(video_arready),
  .rdata(video_rdata),.rresp(video_rresp),.rlast(video_rlast),.rvalid(video_rvalid),.rready(video_rready),
  .rgb(video_rgb),.hs(video_hs),.vs(video_vs),.de(video_de)
 );

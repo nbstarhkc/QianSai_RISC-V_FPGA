@@ -1,136 +1,148 @@
-# QianSai_RISC-V_FPGA
+# RISC-V / FPGA 幸存者游戏
 
-RISC-V 控制图像搬运并输出 HDMI
+Ti60F225 上的 Sapphire RV32IM 软核运行裸机 C 游戏，自定义 FPGA 引擎完成 Fill、Copy、Alpha Blend、颜色键控和缓存式旋转/缩放绘图，HDMI 输出 1280×720@60 Hz。内部画面 640×360，双缓冲，2 倍整数放大。
 
-## 从文件夹打开
+游戏按用户提供的 **Survivors Roguelike Kit 1.7** 移植，现已支持简体中文。当前版本实现了主菜单、角色选择与购买、选关、永久强化、战斗、升级三选一、宝箱与进化、暂停及结算。技能旋转/范围缩放、六层双向飞刃、拖尾、进化染色、敌人摆动、受击闪光、脚底柔边阴影、减速光圈和死亡溶解已接入；部分 Shader 使用定点/低分辨率近似，详见 `docs/kit-port-status.md` 和 `docs/affine-engine.md`。
 
-进入本目录，双击 **`scripts\open_project.cmd`**。它会用已安装的 Efinity 打开 `riscv_hdmi.xml`。
+## 玩游戏
 
-也可以先启动 Efinity，选择 **File → Open Project**，选择本目录的 `riscv_hdmi.xml`。不要直接双击 XML 让 Windows 按默认关联打开，也不要把 `firmware/build/blit.elf` 当作 EDA 工程。
+1. HDMI TX 连接显示器，USB 连接电脑与开发板。
+2. 在本目录双击 **`Play.bat`**，点击出现的中文控制窗口。
+3. 在 HDMI 显示器上观看游戏；电脑窗口负责键盘输入。
 
-本目录绝对路径：`C:\Users\Eren_change\Desktop\some_document\code\2026qs\demo_runs\riscv_hdmi`。
+| 按键 | 功能 |
+| --- | --- |
+| WASD / 方向键 | 移动、切换菜单选项 |
+| F / 空格 | 确认、领取奖励 |
+| Q | 暂停 / 继续；在主菜单子页面返回 |
+| R | 重新开始当前角色的游戏 |
+| T | 切换硬件 / 纯 CPU 渲染 |
+| O | 开关测试用自动移动，默认关闭 |
+| ESC | 关闭电脑控制窗口 |
 
-## 现在能看到什么
+战斗中 **Q 打开暂停菜单**，WASD 选择“继续游戏”或“返回主菜单”，F 确认；结束本局另有确认，并保存已获得金币。升级和宝箱界面须先确认奖励，Q 不会丢弃这一局。板载三键对应左、右、确认；战斗中第三键为暂停。诊断串口另支持 G（无敌，默认关闭）、C（burst 128/32 切换）、P（抓帧并逐像素审计，会暂停运行约 11 秒）。
 
-HDMI TX 接显示器的 HDMI 输入，显示器选择对应输入源。上电后是一段**《吸血鬼幸存者》风格的生存游戏**（"BLOB SURVIVORS"）：
+初始金币 5000、默认解锁战士；刺客和法师各 500 金币，来自原作配置。购买和结算自动保存到 Flash 独立存档区。初始金币只在没有有效存档时使用。
 
-- 角色在场地中自动攻击最近的敌人；敌人（幽灵）从屏幕四边涌入；击杀掉落经验，经验自动被吸引拾取，升级后火力扇面变宽。
-- 左上角实时显示 `SCORE / LV / KILLS / HP / ELEM`（同屏元素数）以及 `HW=`（硬件渲染帧率）`SW=`（纯 CPU 渲染帧率）。
-- 精灵是**真实发布的游戏素材**——取自开源游戏 `ptidejteam/ecs-survivors`（GPL-3.0）的 `player.png` / `ghost.png` / `dagger.png`，原样转成 ARGB8888，不是自绘图形。
-- 默认全硬件渲染，**58 fps 稳定**（受 59.52 Hz 像素时钟 vsync 上限），`underflow=0`、`axi_errors=0`。
-- 内置**自动闪避**与阵亡自动重开，可无人值守长时间演示。
-
-串口输入：`a`/`d` 左右、`w`/`x` 上下、`r` 重开、`s` 在硬件与软件渲染间切换对比。
-
-## 硬件加速引擎
-
-`rtl/blit_dma.v` 支持三种操作，由 APB 寄存器下发：
-
-| op | 操作 | 说明 |
-| --- | --- | --- |
-| 1 | Solid Fill | 纯色填充 |
-| 2 | Block Copy | 图像块拷贝（源/目的不得重叠） |
-| 3 | Alpha Blend | 读背景 + 读前景，输出 `前景×α + 背景×(1−α)`；可开颜色键控跳过透明像素 |
-
-混合用 DSP 硬件乘法器实现（8×8 乘 3 通道，`x/255` 用移位加近似，无除法器）。颜色键控通过按字屏蔽写选通（`wstrb=0`）实现，被键中的像素完全不改背景。
-
-## 下载与 Flash
-
-| 用途 | 文件 | Programmer 模式 |
-| --- | --- | --- |
-| 临时运行 | `outflow/riscv_hdmi.bit` | JTAG |
-| 掉电保存、上电自启 | `outflow/riscv_hdmi.hex` | SPI Active using JTAG Bridge |
-
-目标器件为 Ti60F225，JTAG ID `0x10660A79`。Flash 镜像已经包含软核启动 RAM 内的 C 程序，无需额外烧录 ELF。
-
-烧录后等待校验成功，再断电重新上电测试 Flash 启动。当前已执行的是 JTAG 临时下载，**未替用户写 Flash**。
-
-串口：板载 FT4232H，115200、8N1、无流控；**本机当前为 COM22**（`run_on_board.py --port COM22`）。每 120 帧输出一次 `HW fps=` / `SW fps=`、`eng=`（引擎每帧忙的时钟数）、`scan=`、`underflow=`、`axi_errors=`。正常时后两项均为零。
-
-## 模块连接
+## 64 KiB RAM 如何运行大程序
 
 ```mermaid
 flowchart LR
-    CPU[官方 Sapphire RISC-V + C 程序] -->|APB 命令| BLIT[Fill / Copy 引擎]
-    CPU -->|VBlank 呈现请求| VIDEO[帧缓存扫描]
-    CPU <-->|读写校验| SOC[官方 SoC 总线]
-    BLIT -->|AXI 写| SOC
-    BLIT -->|AXI 读| MUX[读通道仲裁]
-    VIDEO -->|AXI 读| MUX
-    MUX --> SOC
-    SOC <--> DDRC[官方 DDR3 控制器]
-    DDRC <--> DDR[DDR3：图案与双缓冲]
-    VIDEO --> LINES[双行缓冲]
-    LINES --> TMDS[官方例程 TMDS 编码与 LVDS 串行输出]
-    TMDS --> HDMI[板载 HDMI TX]
+    FLASH[Flash：应用包] -->|启动器读取并检查 CRC32| DDR[DDR：程序和素材]
+    PC[电脑编译 C] -->|JTAG 下载并完整读回校验| DDR
+    DDR -->|启动时复制固定热点函数| OCR[64 KiB 片上 RAM]
+    DDR <-->|硬件缓存未命中时取指 / 取数| CACHE[CPU 的 I-cache / D-cache]
+    OCR --> CPU[Sapphire CPU]
+    CACHE --> CPU
+    CPU -->|有序命令队列| BLIT[FPGA 绘图引擎]
+    DDR --> TEX[48 KiB 纹理缓存]
+    TEX -->|旋转/缩放/着色| BLIT
+    BLIT --> FB[DDR 双帧缓冲]
+    FB --> HDMI[720p60 HDMI]
 ```
 
-在原 `riscv_blit` 上增加了 `rtl/video_scanout.v`、`rtl/axi_read_mux.v` 和 HDMI TX 接口；TMDS 编码复用资料包彩条例程。
+应用无需全部塞进片上 RAM。普通代码、只读图集、动画、中文字库和大实体数组留在 DDR；热点函数及少量状态放在 OCR。链接器为热点和 DDR 总容量分别做越界检查。CPU 的 4 KiB 指令缓存自动处理 DDR 取指未命中，OCR 本身是固定地址的快速存储区，不是自动换页缓存。
 
-工程中官方 Sapphire IP 已由 Efinity 2026.1 重新生成到 **v3.4.1**，未自行实现 CPU 内核。原生成配置保留 RV32IM、100 MHz 和片上 4 KiB RAM。重新 Generate IP 会替换 RAM 初始化文件；生成之后必须运行 `scripts\build_firmware.ps1` 再编译 FPGA。
-
-| DDR 地址 | 内容 |
-| --- | --- |
-| `0x00100000..0x0022BFFF` | 帧缓冲 0，640×480×4 字节 |
-| `0x00230000..0x0035BFFF` | 帧缓冲 1，640×480×4 字节 |
-| `0x00360000..0x00363FFF` | 64×64 ARGB8888 原图 |
-
-## 编辑与编译
-
-- `firmware/main.c`：颜色、图案、位置更新、C 命令提交与逐像素校验。
-- `rtl/blit_dma.v`：Fill/Copy 加速器，最多 16 beat burst。
-- `rtl/video_scanout.v`：VBlank 换帧、DDR 行预取、两个跨时钟行缓冲、显示时序和状态。
-- `rtl/axi_read_mux.v`：显示与搬运的读请求仲裁，锁定整个 burst 的所属通道。
-- `rtl/ddr3_example_top.v`：连接 CPU、DDR、加速器与 HDMI。
-- `riscv_hdmi.peri.xml`：引脚和 PLL；`riscv_hdmi.sdc`：时序约束。
-
-### 环境变量（只配一次）
-
-构建脚本不再写死安装路径，请先设置两个环境变量：
-
-```powershell
-setx EFINITY_HOME "E:\Efinity"                       # Efinity 安装根目录（含 bin\efx_run.bat）
-setx EFINITY_RISCV_TOOLCHAIN "E:\RISCV\toolchain\bin" # 含 riscv-none-elf-gcc.exe 的目录
-```
-
-改完需重开终端生效。`scripts\` 下的构建与下载脚本都从这两个变量取路径，缺任何一个都会明确报错。
-
-在本目录 PowerShell 执行：
-
-```powershell
-.\scripts\build_fpga.ps1
-cmd /d /c 'call "%EFINITY_HOME%\bin\setup.bat" && "%EFINITY_HOME%\python311\bin\python.exe" scripts\run_on_board.py'
-```
-
-
-第二步只做 JTAG 临时下载并收集约 10 秒串口，结束后 CPU 保持运行。不要用它验证是否从 Flash 启动。它与旧工程的脚本不同，不会在检查后暂停 CPU。
-
-如果修改了引脚/PLL，先在 Efinity 生成 Interface 输出，再运行 `scripts\update_constraints.py` 更新相应生成约束，复核时钟域分组后重新完整编译。
-
-## 视频寄存器
-
-Fill/Copy 寄存器与原工程相同，基址 `0xF8100000`。新增视频寄存器基址为 **`0xF8100100`**：
-
-| 偏移 | 名称 | 含义 |
+| 存储空间 | 地址 / 大小 | 用途 |
 | --- | --- | --- |
-| 00 | ID | `0x56494431`，VID1 |
-| 04 | STATUS | bit0 enabled、bit1 present pending、bit2 HDMI PLL locked |
-| 08 | NEXT_BASE | 只允许两个预留帧缓冲地址 |
-| 0C | PRESENT | 写 1，下一次 VBlank 切换到 NEXT_BASE |
-| 10 | FRONT_BASE | 当前显示地址，等 pending 清零后读取 |
-| 14 | SCAN_FRAMES | 显示帧计数 |
-| 18 | UNDERFLOW_LINES | 未及时读到完整行的累计次数，异常行显示品红 |
-| 1C | AXI_ERRORS | 显示读通道错误计数 |
-| 20 | FETCHED_LINES | 已完成的行请求数 |
+| Flash | `0x000000` 起，2 MiB 以内 | FPGA 配置，含 1584 B OCR 启动器 |
+| Flash | `0x200000` 起 | 32 B 校验头 + 独立应用镜像 |
+| Flash | `0x7fe000..0x7fffff` | 两个 4 KiB 扇区的存档日志 |
+| DDR | `0x00800000` 起，5 MiB | 应用加载镜像、普通代码、素材、实体状态 |
+| OCR | `0xf9000000..0xf9000bff` | 启动器 |
+| OCR | `0xf9000c00..0xf9000fff` | 启动栈 |
+| OCR | `0xf9001000..0xf9001fff` | JTAG 缓存清理与重载跳板 |
+| OCR | `0xf9002000..0xf900cfff`，44 KiB | 热点代码和小状态 |
+| OCR | `0xf900d000..0xf900fdff` | 应用栈，栈顶 `0xf900fdc0` |
+| OCR | `0xf900fe00..0xf900ffff` | 调试邮箱 |
 
-## 已验证与限制
+DDR 显示区：FB0=`0x100000`，FB1=`0x200000`，每帧 `0xe1000` B，stride=2560；静态图集及必要镜像位于 `0x300000..0x38deff`，角色动画和特效直接从 DDR 应用区采样，不再逐帧复制到片上/流式缓冲。普通 Copy/Blend 访问 `[0x100000,0x400000)`；新增 op4 还可读取 `[0x800000,0xd00000)`，写入仍限于显示区。
 
-2026-09-11：
+## 改 C 后快速上板：不综合布线
 
-- ModelSim 检查 614400 个实际 AXI 返回的显示像素、VBlank 换帧、随机背压、并行 DMA 读路由，零丢行，见 `tests/simulation.log`。
-- Efinity 综合、Interface、布局布线、配置文件生成通过。core setup +3.556 ns、hold +0.026 ns；像素域 setup +35.776 ns、hold +0.043 ns；DDR 域报告的 setup/hold 均为正。
-- 板上 JTAG 下载成功。连续呈现至少 600 帧，CPU 每次校验右图所有像素，串口显示 UNDERFLOW=0、AXI errors=0。见 `logs/latest_run.txt` 指向的记录。
-- **用户当时尚未连接显示器，物理 HDMI 出图需接显示器确认。** 编译、像素仿真和板上计数不是显示器实拍证据。
-- Bank 3A 使用 1.8 V，与原理图电源页及官方 HDMI+DDR 例程一致；DDR 引脚保持 1.5 V SSTL。官方固定布线有 HDMI 时钟与 DDR 时钟相邻的噪声耦合警告，未通过改动引脚掩盖。
-- 时钟域通过持有数据的握手、同步器和双端口 RAM 跨越；时序报告不能替代完整 CDC 签核。
-- 没有屏上 FPS、Alpha/Color Key、通用命令队列，也没有严格公平的 CPU 与硬件性能基准。
+本机环境变量：
+
+```bat
+setx EFINITY_HOME "E:\Efinity"
+setx EFINITY_RISCV_TOOLCHAIN "E:\RISCV\toolchain\bin"
+```
+
+重新打开终端后，在工程目录的 **cmd** 执行一次环境初始化：
+
+```bat
+call "%EFINITY_HOME%\bin\setup.bat"
+```
+
+之后使用该终端执行：
+
+```bat
+rem 编译 C，下载到 DDR，完整读回校验，启动并观察
+"%EFINITY_HOME%\python311\bin\python.exe" scripts\dev.py --boot --observe 25
+
+rem 跳过编译，但仍重新下载现有 bin
+"%EFINITY_HOME%\python311\bin\python.exe" scripts\dev.py --no-build --observe 25
+
+rem 只控制/观察当前程序，不编译、不下载；抓图在发送按键和观察之后进行
+"%EFINITY_HOME%\python311\bin\python.exe" scripts\dev.py --attach --observe 2 --grab --out logs\frames\current.bmp
+```
+
+当前应用 **4,429,212 B**，含完整离线溶解帧、技能层级、角色动画和中文字库。编译约 4～6 秒；4.43 MB 的 DDR 下载与完整读回约两分钟。旧 60 KB 程序约 1.9 秒，下载耗时随镜像大小增长。以上命令均不综合、不布线、不写 Flash。UART 为 **COM22 / 230400 / 8N1**；运行验证脚本前关闭键盘窗口，避免串口被占用。
+
+构建产物：`firmware/build/blit.elf`、`blit.bin`、`app.flash.bin`、`boot.bin`、`reload.bin` 和 `layout.json`。应用最大 5 MiB，超过后需重新规划容量；当前并非无限分页方案。
+
+## 固化 Flash
+
+确认 DDR 运行正常后，在已初始化的 cmd 中执行：
+
+```bat
+rem 只更新应用分区，备份、写入、完整读回，再捕获 Flash 启动日志
+"%EFINITY_HOME%\python311\bin\python.exe" scripts\verify_flash_boot.py
+
+rem 仅在 FPGA 硬件 / OCR 启动器也改变时，连同配置分区一起更新
+"%EFINITY_HOME%\python311\bin\python.exe" scripts\verify_flash_boot.py --configuration
+```
+
+板上 Flash 实测为 Winbond 8 MiB，JEDEC **EF6017**。通过 Efinity 的 JTAG-to-SPI Bridge 写入，不能使用未接线的 FTDI 直连 SPI 模式。脚本按分区备份、写后独立读回，再 JTAG 恢复游戏配置；不会覆盖末尾存档区。
+
+**最终固化（2026-09-14）已完成**：4,429,212 B应用（含头4,429,244 B）在0x200000、806,900 B FPGA配置在0，两者备份后写入并独立读回完全一致。恢复游戏配置后，Flash→DDR→OCR启动通过，8项自检全0、至少10报告无欠载/AXI错误。日志 `logs/flash_20260914_183844/`、`logs/shadow_flash_boot_uart.log`；保留现有存档。物理断电启动仍未验证。
+
+**验证边界**：恢复 FPGA 配置后，由 OCR 启动器读取 Flash 应用并运行可以自动检查；物理断电再上电仍需实测。板上 CRESET 没接 FTDI，软件无法代替按键或断电。
+
+## 只有改硬件才编译 FPGA
+
+双击 `scripts\open_project.cmd` 打开 `riscv_hdmi.xml`。用户已通过官方 IP 生成流程将 OCR 改为 **65536 字节**，无需再次改 IP。
+
+```bat
+scripts\build_fpga.cmd
+```
+
+此命令更新启动器 RAM 初值并执行 map/interface/pnr/pgm。改应用 C、翻译或素材时使用 `dev.py`。若重新 Generate IP 覆盖了 RAM 初始化文件，再运行 `scripts\build_firmware.cmd --init`，然后编译硬件。
+
+现有硬件包含 16 项有序绘图命令队列、48 KiB 纹理缓存、逆矩阵采样和 RGBA 乘色/RGB 加亮流水线、32→128 位 AXI 桥及扫描输出优先仲裁。实测 SoC 的 128 位 DDR 主口不支持 4 字节窄传输，因此宽度桥必须保留。720p 下默认 burst cap=128；1080p 的旧结论不能套用。
+
+## 素材、汉化和验证
+
+- `scripts/export_kit.py`：从原 ZIP 的 GUID / sprite rect / YAML 导出 9 技能、14 属性、28 敌人、31 刷怪组、3 角色和永久强化表。
+- `scripts/bake_kit_player.py`：烘焙三角色 Idle / Run 骨骼动画，各动作 8 帧。需要 Pillow、PyYAML、psd-tools。
+- `firmware/locale/zh_CN.json`：102 条简体中文翻译。修改后运行 `python scripts/build_font.py` 再编译 C；需 Pillow。
+- 字库为文泉驿微米黑 16×16，只打包实际使用的 216 字、6912 B 位图，留在 DDR。许可证在 `art/fonts/`。
+- 原作 MIT 声明与素材追溯：`art/kit/LICENSE`、`art/kit/manifest.json`。旧 Demo 素材不参与本版本渲染。
+- 特效导出：`scripts/export_kit_effects.py`（需要 Pillow、PyYAML、numpy），柔边阴影烘焙在 `scripts/kit_shadows.py`；新增素材/参数清单在 `art/kit/effects/manifest.json`。
+- 主机回归：`python3 scripts/test_kit.py`（ASan/UBSan）及 `tests/test_memory_image.py`。板测工具：`scripts/verify_kit_board.py`（测试无敌/自动移动，运行完整波次）、`scripts/verify_flash_boot.py`。
+
+本轮新增 AFF1 的仿真已覆盖矩阵采样、颜色混合、缓存一致性与长 AXI 读；主机 ASan/UBSan 覆盖视觉生命周期和全部31组刷怪。板上逐技能全帧审计及高人口性能结果见 `HANDOFF.md`。缓存收益以同一个冻结384敌人场景对比，模式切换后第一条混合统计被剔除；普通战斗与抓帧造成的阻塞分开报告，不能将短时60FPS外推为全场景表现。
+
+最终柔边阴影版本在固定384敌人场景中，纹理缓存开启为 **20 FPS**，每命令强制重读纹理为 **15 FPS**；引擎周期减少约 **27.6%**、工作峰值减少约 **16.7%**，两者欠载/AXI均0。这不是全场景60FPS。详见 `logs/shadow_final_benchmark.json`。
+
+最终180秒实战测试max300敌人/max325可见，欠载/AXI均0；低负载60FPS、高负载主要30FPS，有真实掉帧，未通关。
+
+地面阴影预览（实际DDR前帧，RGB888）：`logs/frames/shadow_rgb.png`；九技能总览：`logs/frames/shadow_all_skills.png`。
+
+当前功能差异、长测与 Flash 最终结果见 `docs/kit-port-status.md` 和 `HANDOFF.md`；老地址与老玩法记录归档在 `docs/history/`，不可作为当前操作步骤。
+
+新增 AFF1 配置的 map/interface/pnr/pgm 全部通过：RAM **244/256**，最小 setup slack **+0.300 ns**、hold **+0.026 ns**。CPU 片上 RAM 仍为 64 KiB。完整板测、缓存性能对比和 Flash 状态见 HANDOFF。
+
+
+## 云端与已验证镜像
+
+源码同步到私有仓库 `nbstarhkc/QianSai_RISC-V_FPGA` 的 `main`。本版预编译镜像与验证记录见 [v2026.09.14-affine](https://github.com/nbstarhkc/QianSai_RISC-V_FPGA/releases/tag/v2026.09.14-affine)。下载发布附件，按包内说明将 `outflow/` 与 `firmware/build/` 放回同版本源码目录，即可使用现有下载/Flash工具，无需重新综合。压缩包附 SHA256 清单、完整色深阴影截图、九技能审计、性能与 Flash 启动记录；不包含个人存档或旧Flash备份。

@@ -1,6 +1,6 @@
 // Generator : SpinalHDL dev    git head : a69f4b9a329be784802c37cd8038b7dc9aec3094
 // Component : EfxSapphireSoc
-// Git hash  : 71983f77cf4ad724fb8e195cea36a3eaf5ebe0da
+// Git hash  : 0dd0233c9be31f835d5a102176805232bef74d89
 
 `timescale 1ns/1ps
 
@@ -72,8 +72,8 @@ module EfxSapphireSoc (
   input  wire [2:0]    io_ddrMasters_0_aw_payload_prot,
   input  wire          io_ddrMasters_0_w_valid,
   output wire          io_ddrMasters_0_w_ready,
-  input  wire [31:0]   io_ddrMasters_0_w_payload_data,
-  input  wire [3:0]    io_ddrMasters_0_w_payload_strb,
+  input  wire [127:0]  io_ddrMasters_0_w_payload_data,
+  input  wire [15:0]   io_ddrMasters_0_w_payload_strb,
   input  wire          io_ddrMasters_0_w_payload_last,
   output wire          io_ddrMasters_0_b_valid,
   input  wire          io_ddrMasters_0_b_ready,
@@ -93,7 +93,7 @@ module EfxSapphireSoc (
   input  wire [2:0]    io_ddrMasters_0_ar_payload_prot,
   output wire          io_ddrMasters_0_r_valid,
   input  wire          io_ddrMasters_0_r_ready,
-  output wire [31:0]   io_ddrMasters_0_r_payload_data,
+  output wire [127:0]  io_ddrMasters_0_r_payload_data,
   output wire [3:0]    io_ddrMasters_0_r_payload_id,
   output wire [1:0]    io_ddrMasters_0_r_payload_resp,
   output wire          io_ddrMasters_0_r_payload_last,
@@ -357,7 +357,7 @@ module EfxSapphireSoc (
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_input_aw_ready;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_input_w_ready;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_valid;
-  wire       [31:0]   system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_data;
+  wire       [127:0]  system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_data;
   wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_id;
   wire       [1:0]    system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_resp;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_last;
@@ -387,50 +387,11 @@ module EfxSapphireSoc (
   wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_qos;
   wire       [2:0]    system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_prot;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_valid;
-  wire       [31:0]   system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_data;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_strb;
+  wire       [127:0]  system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_data;
+  wire       [15:0]   system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_strb;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_last;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_output_r_ready;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_io_output_b_ready;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_ar_ready;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_aw_ready;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_w_ready;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_valid;
-  wire       [31:0]   system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_data;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_id;
-  wire       [1:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_resp;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_last;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_valid;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_payload_id;
-  wire       [1:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_payload_resp;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_valid;
-  wire       [31:0]   system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_addr;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_id;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_region;
-  wire       [7:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_len;
-  wire       [2:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_size;
-  wire       [1:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_burst;
-  wire       [0:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_lock;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_cache;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_qos;
-  wire       [2:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_prot;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_valid;
-  wire       [31:0]   system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_addr;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_id;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_region;
-  wire       [7:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_len;
-  wire       [2:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_size;
-  wire       [1:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_burst;
-  wire       [0:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_lock;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_cache;
-  wire       [3:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_qos;
-  wire       [2:0]    system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_prot;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_valid;
-  wire       [127:0]  system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_data;
-  wire       [15:0]   system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_strb;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_last;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_r_ready;
-  wire                system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_b_ready;
   wire                system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_fifo_io_push_ready;
   wire                system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_fifo_io_pop_valid;
   wire       [7:0]    system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_fifo_io_pop_payload_len;
@@ -1273,31 +1234,31 @@ module EfxSapphireSoc (
   reg        [2:0]    io_ddrMasters_0_ar_rData_prot;
   wire                io_ddrMasters_0_w_s2mPipe_valid;
   reg                 io_ddrMasters_0_w_s2mPipe_ready;
-  wire       [31:0]   io_ddrMasters_0_w_s2mPipe_payload_data;
-  wire       [3:0]    io_ddrMasters_0_w_s2mPipe_payload_strb;
+  wire       [127:0]  io_ddrMasters_0_w_s2mPipe_payload_data;
+  wire       [15:0]   io_ddrMasters_0_w_s2mPipe_payload_strb;
   wire                io_ddrMasters_0_w_s2mPipe_payload_last;
   reg                 io_ddrMasters_0_w_rValidN;
-  reg        [31:0]   io_ddrMasters_0_w_rData_data;
-  reg        [3:0]    io_ddrMasters_0_w_rData_strb;
+  reg        [127:0]  io_ddrMasters_0_w_rData_data;
+  reg        [15:0]   io_ddrMasters_0_w_rData_strb;
   reg                 io_ddrMasters_0_w_rData_last;
   wire                io_ddrMasters_0_w_s2mPipe_m2sPipe_valid;
   wire                io_ddrMasters_0_w_s2mPipe_m2sPipe_ready;
-  wire       [31:0]   io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_data;
-  wire       [3:0]    io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_strb;
+  wire       [127:0]  io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_data;
+  wire       [15:0]   io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_strb;
   wire                io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_last;
   reg                 io_ddrMasters_0_w_s2mPipe_rValid;
-  reg        [31:0]   io_ddrMasters_0_w_s2mPipe_rData_data;
-  reg        [3:0]    io_ddrMasters_0_w_s2mPipe_rData_strb;
+  reg        [127:0]  io_ddrMasters_0_w_s2mPipe_rData_data;
+  reg        [15:0]   io_ddrMasters_0_w_s2mPipe_rData_strb;
   reg                 io_ddrMasters_0_w_s2mPipe_rData_last;
   wire                when_Stream_l375_12;
   wire                io_input_r_m2sPipe_valid;
   wire                io_input_r_m2sPipe_ready;
-  wire       [31:0]   io_input_r_m2sPipe_payload_data;
+  wire       [127:0]  io_input_r_m2sPipe_payload_data;
   wire       [3:0]    io_input_r_m2sPipe_payload_id;
   wire       [1:0]    io_input_r_m2sPipe_payload_resp;
   wire                io_input_r_m2sPipe_payload_last;
   reg                 io_input_r_rValid;
-  reg        [31:0]   io_input_r_rData_data;
+  reg        [127:0]  io_input_r_rData_data;
   reg        [3:0]    io_input_r_rData_id;
   reg        [1:0]    io_input_r_rData_resp;
   reg                 io_input_r_rData_last;
@@ -2057,7 +2018,7 @@ module EfxSapphireSoc (
   wire                system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_ready;
   wire                system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_last;
   wire       [0:0]    system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_opcode;
-  wire       [16:0]   system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_address;
+  wire       [15:0]   system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_address;
   wire       [1:0]    system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_length;
   wire       [31:0]   system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_data;
   wire       [3:0]    system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_mask;
@@ -2073,7 +2034,7 @@ module EfxSapphireSoc (
   wire                system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_ready;
   wire                system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_last;
   wire       [0:0]    system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_opcode;
-  wire       [16:0]   system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_address;
+  wire       [15:0]   system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_address;
   wire       [1:0]    system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_length;
   wire       [31:0]   system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_data;
   wire       [3:0]    system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_mask;
@@ -2937,170 +2898,88 @@ module EfxSapphireSoc (
     .io_ddrMasters_0_reset (io_ddrMasters_0_reset_read_buffer          )  //i
   );
   Axi4CC system_ddr_ddrLogic_userAdapters_0_bridge (
-    .io_input_aw_valid           (io_ddrMasters_0_aw_s2mPipe_m2sPipe_valid                                      ), //i
-    .io_input_aw_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_aw_ready                   ), //o
-    .io_input_aw_payload_addr    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_addr[31:0]                         ), //i
-    .io_input_aw_payload_id      (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_id[3:0]                            ), //i
-    .io_input_aw_payload_region  (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_region[3:0]                        ), //i
-    .io_input_aw_payload_len     (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_len[7:0]                           ), //i
-    .io_input_aw_payload_size    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_size[2:0]                          ), //i
-    .io_input_aw_payload_burst   (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_burst[1:0]                         ), //i
-    .io_input_aw_payload_lock    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_lock                               ), //i
-    .io_input_aw_payload_cache   (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_cache[3:0]                         ), //i
-    .io_input_aw_payload_qos     (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_qos[3:0]                           ), //i
-    .io_input_aw_payload_prot    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_prot[2:0]                          ), //i
-    .io_input_w_valid            (io_ddrMasters_0_w_s2mPipe_m2sPipe_valid                                       ), //i
-    .io_input_w_ready            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_w_ready                    ), //o
-    .io_input_w_payload_data     (io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_data[31:0]                          ), //i
-    .io_input_w_payload_strb     (io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_strb[3:0]                           ), //i
-    .io_input_w_payload_last     (io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_last                                ), //i
-    .io_input_b_valid            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_b_valid                    ), //o
-    .io_input_b_ready            (io_input_b_rValidN                                                            ), //i
-    .io_input_b_payload_id       (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_b_payload_id[3:0]          ), //o
-    .io_input_b_payload_resp     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_b_payload_resp[1:0]        ), //o
-    .io_input_ar_valid           (io_ddrMasters_0_ar_halfPipe_valid                                             ), //i
-    .io_input_ar_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_ar_ready                   ), //o
-    .io_input_ar_payload_addr    (io_ddrMasters_0_ar_halfPipe_payload_addr[31:0]                                ), //i
-    .io_input_ar_payload_id      (io_ddrMasters_0_ar_halfPipe_payload_id[3:0]                                   ), //i
-    .io_input_ar_payload_region  (io_ddrMasters_0_ar_halfPipe_payload_region[3:0]                               ), //i
-    .io_input_ar_payload_len     (io_ddrMasters_0_ar_halfPipe_payload_len[7:0]                                  ), //i
-    .io_input_ar_payload_size    (io_ddrMasters_0_ar_halfPipe_payload_size[2:0]                                 ), //i
-    .io_input_ar_payload_burst   (io_ddrMasters_0_ar_halfPipe_payload_burst[1:0]                                ), //i
-    .io_input_ar_payload_lock    (io_ddrMasters_0_ar_halfPipe_payload_lock                                      ), //i
-    .io_input_ar_payload_cache   (io_ddrMasters_0_ar_halfPipe_payload_cache[3:0]                                ), //i
-    .io_input_ar_payload_qos     (io_ddrMasters_0_ar_halfPipe_payload_qos[3:0]                                  ), //i
-    .io_input_ar_payload_prot    (io_ddrMasters_0_ar_halfPipe_payload_prot[2:0]                                 ), //i
-    .io_input_r_valid            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_valid                    ), //o
-    .io_input_r_ready            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_ready                    ), //i
-    .io_input_r_payload_data     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_data[31:0]       ), //o
-    .io_input_r_payload_id       (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_id[3:0]          ), //o
-    .io_input_r_payload_resp     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_resp[1:0]        ), //o
-    .io_input_r_payload_last     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_last             ), //o
-    .io_output_aw_valid          (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_valid                  ), //o
-    .io_output_aw_ready          (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_aw_ready            ), //i
-    .io_output_aw_payload_addr   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_addr[31:0]     ), //o
-    .io_output_aw_payload_id     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_id[3:0]        ), //o
-    .io_output_aw_payload_region (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_region[3:0]    ), //o
-    .io_output_aw_payload_len    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_len[7:0]       ), //o
-    .io_output_aw_payload_size   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_size[2:0]      ), //o
-    .io_output_aw_payload_burst  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_burst[1:0]     ), //o
-    .io_output_aw_payload_lock   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_lock           ), //o
-    .io_output_aw_payload_cache  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_cache[3:0]     ), //o
-    .io_output_aw_payload_qos    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_qos[3:0]       ), //o
-    .io_output_aw_payload_prot   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_prot[2:0]      ), //o
-    .io_output_w_valid           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_valid                   ), //o
-    .io_output_w_ready           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_w_ready             ), //i
-    .io_output_w_payload_data    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_data[31:0]      ), //o
-    .io_output_w_payload_strb    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_strb[3:0]       ), //o
-    .io_output_w_payload_last    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_last            ), //o
-    .io_output_b_valid           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_valid             ), //i
-    .io_output_b_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_b_ready                   ), //o
-    .io_output_b_payload_id      (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_payload_id[3:0]   ), //i
-    .io_output_b_payload_resp    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_payload_resp[1:0] ), //i
-    .io_output_ar_valid          (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_valid                  ), //o
-    .io_output_ar_ready          (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_ar_ready            ), //i
-    .io_output_ar_payload_addr   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_addr[31:0]     ), //o
-    .io_output_ar_payload_id     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_id[3:0]        ), //o
-    .io_output_ar_payload_region (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_region[3:0]    ), //o
-    .io_output_ar_payload_len    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_len[7:0]       ), //o
-    .io_output_ar_payload_size   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_size[2:0]      ), //o
-    .io_output_ar_payload_burst  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_burst[1:0]     ), //o
-    .io_output_ar_payload_lock   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_lock           ), //o
-    .io_output_ar_payload_cache  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_cache[3:0]     ), //o
-    .io_output_ar_payload_qos    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_qos[3:0]       ), //o
-    .io_output_ar_payload_prot   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_prot[2:0]      ), //o
-    .io_output_r_valid           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_valid             ), //i
-    .io_output_r_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_r_ready                   ), //o
-    .io_output_r_payload_data    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_data[31:0]), //i
-    .io_output_r_payload_id      (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_id[3:0]   ), //i
-    .io_output_r_payload_resp    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_resp[1:0] ), //i
-    .io_output_r_payload_last    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_last      ), //i
-    .io_ddrMasters_0_clk         (io_ddrMasters_0_clk                                                           ), //i
-    .io_ddrMasters_0_reset       (io_ddrMasters_0_reset_read_buffer                                             ), //i
-    .io_memoryClk                (io_memoryClk                                                                  ), //i
-    .ddrCd_logic_outputReset     (ddrCd_logic_outputReset                                                       )  //i
-  );
-  Axi4Upsizer system_ddr_ddrLogic_userAdapters_0_upsizer_logic (
-    .io_input_aw_valid           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_valid                     ), //i
-    .io_input_aw_ready           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_aw_ready               ), //o
-    .io_input_aw_payload_addr    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_addr[31:0]        ), //i
-    .io_input_aw_payload_id      (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_id[3:0]           ), //i
-    .io_input_aw_payload_region  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_region[3:0]       ), //i
-    .io_input_aw_payload_len     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_len[7:0]          ), //i
-    .io_input_aw_payload_size    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_size[2:0]         ), //i
-    .io_input_aw_payload_burst   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_burst[1:0]        ), //i
-    .io_input_aw_payload_lock    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_lock              ), //i
-    .io_input_aw_payload_cache   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_cache[3:0]        ), //i
-    .io_input_aw_payload_qos     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_qos[3:0]          ), //i
-    .io_input_aw_payload_prot    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_prot[2:0]         ), //i
-    .io_input_w_valid            (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_valid                      ), //i
-    .io_input_w_ready            (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_w_ready                ), //o
-    .io_input_w_payload_data     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_data[31:0]         ), //i
-    .io_input_w_payload_strb     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_strb[3:0]          ), //i
-    .io_input_w_payload_last     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_last               ), //i
-    .io_input_b_valid            (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_valid                ), //o
-    .io_input_b_ready            (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_b_ready                      ), //i
-    .io_input_b_payload_id       (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_payload_id[3:0]      ), //o
-    .io_input_b_payload_resp     (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_b_payload_resp[1:0]    ), //o
-    .io_input_ar_valid           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_valid                     ), //i
-    .io_input_ar_ready           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_ar_ready               ), //o
-    .io_input_ar_payload_addr    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_addr[31:0]        ), //i
-    .io_input_ar_payload_id      (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_id[3:0]           ), //i
-    .io_input_ar_payload_region  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_region[3:0]       ), //i
-    .io_input_ar_payload_len     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_len[7:0]          ), //i
-    .io_input_ar_payload_size    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_size[2:0]         ), //i
-    .io_input_ar_payload_burst   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_burst[1:0]        ), //i
-    .io_input_ar_payload_lock    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_lock              ), //i
-    .io_input_ar_payload_cache   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_cache[3:0]        ), //i
-    .io_input_ar_payload_qos     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_qos[3:0]          ), //i
-    .io_input_ar_payload_prot    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_prot[2:0]         ), //i
-    .io_input_r_valid            (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_valid                ), //o
-    .io_input_r_ready            (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_r_ready                      ), //i
-    .io_input_r_payload_data     (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_data[31:0]   ), //o
-    .io_input_r_payload_id       (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_id[3:0]      ), //o
-    .io_input_r_payload_resp     (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_resp[1:0]    ), //o
-    .io_input_r_payload_last     (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_input_r_payload_last         ), //o
-    .io_output_aw_valid          (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_valid              ), //o
-    .io_output_aw_ready          (system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_ready                             ), //i
-    .io_output_aw_payload_addr   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_addr[31:0] ), //o
-    .io_output_aw_payload_id     (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_id[3:0]    ), //o
-    .io_output_aw_payload_region (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_region[3:0]), //o
-    .io_output_aw_payload_len    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_len[7:0]   ), //o
-    .io_output_aw_payload_size   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_size[2:0]  ), //o
-    .io_output_aw_payload_burst  (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_burst[1:0] ), //o
-    .io_output_aw_payload_lock   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_lock       ), //o
-    .io_output_aw_payload_cache  (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_cache[3:0] ), //o
-    .io_output_aw_payload_qos    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_qos[3:0]   ), //o
-    .io_output_aw_payload_prot   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_prot[2:0]  ), //o
-    .io_output_w_valid           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_valid               ), //o
-    .io_output_w_ready           (system_ddr_ddrLogic_userAdapters_0_userAxi4_w_ready                              ), //i
-    .io_output_w_payload_data    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_data[127:0] ), //o
-    .io_output_w_payload_strb    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_strb[15:0]  ), //o
-    .io_output_w_payload_last    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_last        ), //o
-    .io_output_b_valid           (system_ddr_ddrLogic_userAdapters_0_userAxi4_b_valid                              ), //i
-    .io_output_b_ready           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_b_ready               ), //o
-    .io_output_b_payload_id      (system_ddr_ddrLogic_userAdapters_0_userAxi4_b_payload_id[3:0]                    ), //i
-    .io_output_b_payload_resp    (system_ddr_ddrLogic_userAdapters_0_userAxi4_b_payload_resp[1:0]                  ), //i
-    .io_output_ar_valid          (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_valid              ), //o
-    .io_output_ar_ready          (system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_ready                             ), //i
-    .io_output_ar_payload_addr   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_addr[31:0] ), //o
-    .io_output_ar_payload_id     (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_id[3:0]    ), //o
-    .io_output_ar_payload_region (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_region[3:0]), //o
-    .io_output_ar_payload_len    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_len[7:0]   ), //o
-    .io_output_ar_payload_size   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_size[2:0]  ), //o
-    .io_output_ar_payload_burst  (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_burst[1:0] ), //o
-    .io_output_ar_payload_lock   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_lock       ), //o
-    .io_output_ar_payload_cache  (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_cache[3:0] ), //o
-    .io_output_ar_payload_qos    (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_qos[3:0]   ), //o
-    .io_output_ar_payload_prot   (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_prot[2:0]  ), //o
-    .io_output_r_valid           (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_valid                              ), //i
-    .io_output_r_ready           (system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_r_ready               ), //o
-    .io_output_r_payload_data    (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_data[127:0]                ), //i
-    .io_output_r_payload_id      (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_id[3:0]                    ), //i
-    .io_output_r_payload_resp    (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_resp[1:0]                  ), //i
-    .io_output_r_payload_last    (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_last                       ), //i
-    .io_memoryClk                (io_memoryClk                                                                     ), //i
-    .ddrCd_logic_outputReset     (ddrCd_logic_outputReset                                                          )  //i
+    .io_input_aw_valid           (io_ddrMasters_0_aw_s2mPipe_m2sPipe_valid                                  ), //i
+    .io_input_aw_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_aw_ready               ), //o
+    .io_input_aw_payload_addr    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_addr[31:0]                     ), //i
+    .io_input_aw_payload_id      (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_id[3:0]                        ), //i
+    .io_input_aw_payload_region  (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_region[3:0]                    ), //i
+    .io_input_aw_payload_len     (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_len[7:0]                       ), //i
+    .io_input_aw_payload_size    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_size[2:0]                      ), //i
+    .io_input_aw_payload_burst   (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_burst[1:0]                     ), //i
+    .io_input_aw_payload_lock    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_lock                           ), //i
+    .io_input_aw_payload_cache   (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_cache[3:0]                     ), //i
+    .io_input_aw_payload_qos     (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_qos[3:0]                       ), //i
+    .io_input_aw_payload_prot    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_prot[2:0]                      ), //i
+    .io_input_w_valid            (io_ddrMasters_0_w_s2mPipe_m2sPipe_valid                                   ), //i
+    .io_input_w_ready            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_w_ready                ), //o
+    .io_input_w_payload_data     (io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_data[127:0]                     ), //i
+    .io_input_w_payload_strb     (io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_strb[15:0]                      ), //i
+    .io_input_w_payload_last     (io_ddrMasters_0_w_s2mPipe_m2sPipe_payload_last                            ), //i
+    .io_input_b_valid            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_b_valid                ), //o
+    .io_input_b_ready            (io_input_b_rValidN                                                        ), //i
+    .io_input_b_payload_id       (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_b_payload_id[3:0]      ), //o
+    .io_input_b_payload_resp     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_b_payload_resp[1:0]    ), //o
+    .io_input_ar_valid           (io_ddrMasters_0_ar_halfPipe_valid                                         ), //i
+    .io_input_ar_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_ar_ready               ), //o
+    .io_input_ar_payload_addr    (io_ddrMasters_0_ar_halfPipe_payload_addr[31:0]                            ), //i
+    .io_input_ar_payload_id      (io_ddrMasters_0_ar_halfPipe_payload_id[3:0]                               ), //i
+    .io_input_ar_payload_region  (io_ddrMasters_0_ar_halfPipe_payload_region[3:0]                           ), //i
+    .io_input_ar_payload_len     (io_ddrMasters_0_ar_halfPipe_payload_len[7:0]                              ), //i
+    .io_input_ar_payload_size    (io_ddrMasters_0_ar_halfPipe_payload_size[2:0]                             ), //i
+    .io_input_ar_payload_burst   (io_ddrMasters_0_ar_halfPipe_payload_burst[1:0]                            ), //i
+    .io_input_ar_payload_lock    (io_ddrMasters_0_ar_halfPipe_payload_lock                                  ), //i
+    .io_input_ar_payload_cache   (io_ddrMasters_0_ar_halfPipe_payload_cache[3:0]                            ), //i
+    .io_input_ar_payload_qos     (io_ddrMasters_0_ar_halfPipe_payload_qos[3:0]                              ), //i
+    .io_input_ar_payload_prot    (io_ddrMasters_0_ar_halfPipe_payload_prot[2:0]                             ), //i
+    .io_input_r_valid            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_valid                ), //o
+    .io_input_r_ready            (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_ready                ), //i
+    .io_input_r_payload_data     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_data[127:0]  ), //o
+    .io_input_r_payload_id       (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_id[3:0]      ), //o
+    .io_input_r_payload_resp     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_resp[1:0]    ), //o
+    .io_input_r_payload_last     (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_r_payload_last         ), //o
+    .io_output_aw_valid          (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_valid              ), //o
+    .io_output_aw_ready          (system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_ready                      ), //i
+    .io_output_aw_payload_addr   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_addr[31:0] ), //o
+    .io_output_aw_payload_id     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_id[3:0]    ), //o
+    .io_output_aw_payload_region (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_region[3:0]), //o
+    .io_output_aw_payload_len    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_len[7:0]   ), //o
+    .io_output_aw_payload_size   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_size[2:0]  ), //o
+    .io_output_aw_payload_burst  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_burst[1:0] ), //o
+    .io_output_aw_payload_lock   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_lock       ), //o
+    .io_output_aw_payload_cache  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_cache[3:0] ), //o
+    .io_output_aw_payload_qos    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_qos[3:0]   ), //o
+    .io_output_aw_payload_prot   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_prot[2:0]  ), //o
+    .io_output_w_valid           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_valid               ), //o
+    .io_output_w_ready           (system_ddr_ddrLogic_userAdapters_0_userAxi4_w_ready                       ), //i
+    .io_output_w_payload_data    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_data[127:0] ), //o
+    .io_output_w_payload_strb    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_strb[15:0]  ), //o
+    .io_output_w_payload_last    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_last        ), //o
+    .io_output_b_valid           (system_ddr_ddrLogic_userAdapters_0_userAxi4_b_valid                       ), //i
+    .io_output_b_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_b_ready               ), //o
+    .io_output_b_payload_id      (system_ddr_ddrLogic_userAdapters_0_userAxi4_b_payload_id[3:0]             ), //i
+    .io_output_b_payload_resp    (system_ddr_ddrLogic_userAdapters_0_userAxi4_b_payload_resp[1:0]           ), //i
+    .io_output_ar_valid          (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_valid              ), //o
+    .io_output_ar_ready          (system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_ready                      ), //i
+    .io_output_ar_payload_addr   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_addr[31:0] ), //o
+    .io_output_ar_payload_id     (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_id[3:0]    ), //o
+    .io_output_ar_payload_region (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_region[3:0]), //o
+    .io_output_ar_payload_len    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_len[7:0]   ), //o
+    .io_output_ar_payload_size   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_size[2:0]  ), //o
+    .io_output_ar_payload_burst  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_burst[1:0] ), //o
+    .io_output_ar_payload_lock   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_lock       ), //o
+    .io_output_ar_payload_cache  (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_cache[3:0] ), //o
+    .io_output_ar_payload_qos    (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_qos[3:0]   ), //o
+    .io_output_ar_payload_prot   (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_prot[2:0]  ), //o
+    .io_output_r_valid           (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_valid                       ), //i
+    .io_output_r_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_output_r_ready               ), //o
+    .io_output_r_payload_data    (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_data[127:0]         ), //i
+    .io_output_r_payload_id      (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_id[3:0]             ), //i
+    .io_output_r_payload_resp    (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_resp[1:0]           ), //i
+    .io_output_r_payload_last    (system_ddr_ddrLogic_userAdapters_0_userAxi4_r_payload_last                ), //i
+    .io_ddrMasters_0_clk         (io_ddrMasters_0_clk                                                       ), //i
+    .io_ddrMasters_0_reset       (io_ddrMasters_0_reset_read_buffer                                         ), //i
+    .io_memoryClk                (io_memoryClk                                                              ), //i
+    .ddrCd_logic_outputReset     (ddrCd_logic_outputReset                                                   )  //i
   );
   StreamFifoLowLatency_1 system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_fifo (
     .io_push_valid                       (system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_valid                       ), //i
@@ -3289,7 +3168,7 @@ module EfxSapphireSoc (
     .io_bus_cmd_ready                    (system_ramA_logic_io_bus_cmd_ready                                                                  ), //o
     .io_bus_cmd_payload_last             (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_last                  ), //i
     .io_bus_cmd_payload_fragment_opcode  (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_opcode       ), //i
-    .io_bus_cmd_payload_fragment_address (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_address[16:0]), //i
+    .io_bus_cmd_payload_fragment_address (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_address[15:0]), //i
     .io_bus_cmd_payload_fragment_length  (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_length[1:0]  ), //i
     .io_bus_cmd_payload_fragment_data    (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_data[31:0]   ), //i
     .io_bus_cmd_payload_fragment_mask    (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_fragment_mask[3:0]    ), //i
@@ -4294,34 +4173,34 @@ module EfxSapphireSoc (
   assign io_input_b_s2mPipe_m2sPipe_ready = io_ddrMasters_0_b_ready;
   assign io_ddrMasters_0_b_payload_id = io_input_b_s2mPipe_m2sPipe_payload_id;
   assign io_ddrMasters_0_b_payload_resp = io_input_b_s2mPipe_m2sPipe_payload_resp;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_valid = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_valid;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_addr = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_addr;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_id = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_id;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_region = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_region;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_len = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_len;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_size = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_size;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_burst = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_burst;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_lock = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_lock;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_cache = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_cache;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_qos = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_qos;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_prot = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_ar_payload_prot;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_valid = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_valid;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_addr = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_addr;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_id = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_id;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_region = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_region;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_len = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_len;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_size = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_size;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_burst = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_burst;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_lock = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_lock;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_cache = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_cache;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_qos = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_qos;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_prot = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_aw_payload_prot;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_valid = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_valid;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_payload_data = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_data;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_payload_strb = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_strb;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_payload_last = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_w_payload_last;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_r_ready = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_r_ready;
-  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_b_ready = system_ddr_ddrLogic_userAdapters_0_upsizer_logic_io_output_b_ready;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_valid = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_valid;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_addr = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_addr;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_id = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_id;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_region = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_region;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_len = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_len;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_size = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_size;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_burst = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_burst;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_lock = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_lock;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_cache = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_cache;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_qos = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_qos;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_payload_prot = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_ar_payload_prot;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_valid = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_valid;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_addr = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_addr;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_id = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_id;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_region = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_region;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_len = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_len;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_size = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_size;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_burst = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_burst;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_lock = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_lock;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_cache = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_cache;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_qos = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_qos;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_aw_payload_prot = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_aw_payload_prot;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_valid = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_valid;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_payload_data = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_data;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_payload_strb = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_strb;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_w_payload_last = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_w_payload_last;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_r_ready = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_r_ready;
+  assign system_ddr_ddrLogic_userAdapters_0_userAxi4_b_ready = system_ddr_ddrLogic_userAdapters_0_bridge_io_output_b_ready;
   assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_halfPipe_fire = (system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_halfPipe_valid && system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_halfPipe_ready);
   assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_ready = (! system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_rValid);
   assign system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_halfPipe_valid = system_ddr_ddrLogic_userAdapters_0_userAxi4_ar_rValid;
@@ -5046,7 +4925,7 @@ module EfxSapphireSoc (
   assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_rsp_ready = system_bridge_bmb_unburstify_1_io_output_rsp_ready;
   assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_last = system_bridge_bmb_unburstify_1_io_output_cmd_payload_last;
   assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_opcode = system_bridge_bmb_unburstify_1_io_output_cmd_payload_fragment_opcode;
-  assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_address = system_bridge_bmb_unburstify_1_io_output_cmd_payload_fragment_address[16:0];
+  assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_address = system_bridge_bmb_unburstify_1_io_output_cmd_payload_fragment_address[15:0];
   assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_length = system_bridge_bmb_unburstify_1_io_output_cmd_payload_fragment_length;
   assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_data = system_bridge_bmb_unburstify_1_io_output_cmd_payload_fragment_data;
   assign system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_fragment_mask = system_bridge_bmb_unburstify_1_io_output_cmd_payload_fragment_mask;
@@ -8926,7 +8805,7 @@ module BmbSpiXdrMasterCtrl (
     .io_systemClk               (io_systemClk                                                                                    ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                                                      )  //i
   );
-  StreamFifo_9 mapping_cmdLogic_streamUnbuffered_queueWithAvailability (
+  StreamFifo_8 mapping_cmdLogic_streamUnbuffered_queueWithAvailability (
     .io_push_valid              (mapping_cmdLogic_streamUnbuffered_valid                                         ), //i
     .io_push_ready              (mapping_cmdLogic_streamUnbuffered_queueWithAvailability_io_push_ready           ), //o
     .io_push_payload_kind       (mapping_cmdLogic_streamUnbuffered_payload_kind                                  ), //i
@@ -8945,7 +8824,7 @@ module BmbSpiXdrMasterCtrl (
     .io_systemClk               (io_systemClk                                                                    ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                                      )  //i
   );
-  StreamFifo_10 ctrl_io_rsp_queueWithOccupancy (
+  StreamFifo_9 ctrl_io_rsp_queueWithOccupancy (
     .io_push_valid              (ctrl_io_rsp_toStream_valid                             ), //i
     .io_push_ready              (ctrl_io_rsp_queueWithOccupancy_io_push_ready           ), //o
     .io_push_payload_data       (ctrl_io_rsp_toStream_payload_data[7:0]                 ), //i
@@ -9378,7 +9257,7 @@ module BmbUartCtrl (
     .io_systemClk               (io_systemClk                                                        ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                          )  //i
   );
-  StreamFifo_7 bridge_write_streamUnbuffered_queueWithOccupancy (
+  StreamFifo_6 bridge_write_streamUnbuffered_queueWithOccupancy (
     .io_push_valid              (bridge_write_streamUnbuffered_valid                                  ), //i
     .io_push_ready              (bridge_write_streamUnbuffered_queueWithOccupancy_io_push_ready       ), //o
     .io_push_payload            (bridge_write_streamUnbuffered_payload[7:0]                           ), //i
@@ -9391,7 +9270,7 @@ module BmbUartCtrl (
     .io_systemClk               (io_systemClk                                                         ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                           )  //i
   );
-  StreamFifo_7 uartCtrl_1_io_read_queueWithOccupancy (
+  StreamFifo_6 uartCtrl_1_io_read_queueWithOccupancy (
     .io_push_valid              (uartCtrl_1_io_read_valid                                  ), //i
     .io_push_ready              (uartCtrl_1_io_read_queueWithOccupancy_io_push_ready       ), //o
     .io_push_payload            (uartCtrl_1_io_read_payload[7:0]                           ), //i
@@ -10637,7 +10516,7 @@ module BmbOnChipRam (
   output wire          io_bus_cmd_ready,
   input  wire          io_bus_cmd_payload_last,
   input  wire [0:0]    io_bus_cmd_payload_fragment_opcode,
-  input  wire [16:0]   io_bus_cmd_payload_fragment_address,
+  input  wire [15:0]   io_bus_cmd_payload_fragment_address,
   input  wire [1:0]    io_bus_cmd_payload_fragment_length,
   input  wire [31:0]   io_bus_cmd_payload_fragment_data,
   input  wire [3:0]    io_bus_cmd_payload_fragment_mask,
@@ -10657,17 +10536,17 @@ module BmbOnChipRam (
   wire                io_bus_rsp_isStall;
   reg                 io_bus_cmd_valid_regNextWhen;
   reg        [3:0]    io_bus_cmd_payload_fragment_context_regNextWhen;
-  wire       [14:0]   address;
+  wire       [13:0]   address;
   wire       [31:0]   data;
   wire                io_bus_cmd_fire;
   wire                enable;
   wire                write;
   wire       [3:0]    mask;
   wire       [31:0]   _zz_io_bus_rsp_payload_fragment_data;
-  reg [7:0] ram_symbol0 [0:32767];
-  reg [7:0] ram_symbol1 [0:32767];
-  reg [7:0] ram_symbol2 [0:32767];
-  reg [7:0] ram_symbol3 [0:32767];
+  reg [7:0] ram_symbol0 [0:16383];
+  reg [7:0] ram_symbol1 [0:16383];
+  reg [7:0] ram_symbol2 [0:16383];
+  reg [7:0] ram_symbol3 [0:16383];
   reg [7:0] _zz_ramsymbol_read;
   reg [7:0] _zz_ramsymbol_read_1;
   reg [7:0] _zz_ramsymbol_read_2;
@@ -11164,7 +11043,7 @@ module BmbDecoder_2 (
   assign logic_input_payload_fragment_mask = io_input_cmd_payload_fragment_mask;
   assign logic_input_payload_fragment_context = io_input_cmd_payload_fragment_context;
   assign logic_noHitS0 = (! (|{logic_hitsS0_3,{logic_hitsS0_2,{logic_hitsS0_1,logic_hitsS0_0}}}));
-  assign logic_hitsS0_0 = ((io_input_cmd_payload_fragment_address & (~ 32'h0001ffff)) == 32'hf9000000);
+  assign logic_hitsS0_0 = ((io_input_cmd_payload_fragment_address & (~ 32'h0000ffff)) == 32'hf9000000);
   always @(*) begin
     io_outputs_0_cmd_valid = (logic_input_valid && logic_hitsS0_0);
     if(logic_cmdWait) begin
@@ -11531,7 +11410,7 @@ module BmbToAxi4SharedBridge_1 (
   wire                when_BmbToAxi4Bridge_l108;
 
   assign _zz_io_output_arw_payload_len = io_input_cmd_payload_fragment_length[5 : 2];
-  StreamFifo_5 writeCmdInfo_fifo (
+  StreamFifo_4 writeCmdInfo_fifo (
     .io_push_valid              (writeCmdInfo_valid                      ), //i
     .io_push_ready              (writeCmdInfo_fifo_io_push_ready         ), //o
     .io_push_payload_source     (writeCmdInfo_payload_source             ), //i
@@ -11546,7 +11425,7 @@ module BmbToAxi4SharedBridge_1 (
     .io_systemClk               (io_systemClk                            ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset              )  //i
   );
-  StreamFifo_5 readCmdInfo_fifo (
+  StreamFifo_4 readCmdInfo_fifo (
     .io_push_valid              (readCmdInfo_valid                      ), //i
     .io_push_ready              (readCmdInfo_fifo_io_push_ready         ), //o
     .io_push_payload_source     (readCmdInfo_payload_source             ), //i
@@ -11920,7 +11799,7 @@ module StreamFifoLowLatency_1 (
   wire       [2:0]    fifo_io_occupancy;
   wire       [2:0]    fifo_io_availability;
 
-  StreamFifo_4 fifo (
+  StreamFifo_3 fifo (
     .io_push_valid                       (io_push_valid                      ), //i
     .io_push_ready                       (fifo_io_push_ready                 ), //o
     .io_push_payload_len                 (io_push_payload_len[7:0]           ), //i
@@ -11941,7 +11820,7 @@ module StreamFifoLowLatency_1 (
 
 endmodule
 
-module Axi4Upsizer (
+module Axi4CC (
   input  wire          io_input_aw_valid,
   output wire          io_input_aw_ready,
   input  wire [31:0]   io_input_aw_payload_addr,
@@ -11956,8 +11835,8 @@ module Axi4Upsizer (
   input  wire [2:0]    io_input_aw_payload_prot,
   input  wire          io_input_w_valid,
   output wire          io_input_w_ready,
-  input  wire [31:0]   io_input_w_payload_data,
-  input  wire [3:0]    io_input_w_payload_strb,
+  input  wire [127:0]  io_input_w_payload_data,
+  input  wire [15:0]   io_input_w_payload_strb,
   input  wire          io_input_w_payload_last,
   output wire          io_input_b_valid,
   input  wire          io_input_b_ready,
@@ -11977,7 +11856,7 @@ module Axi4Upsizer (
   input  wire [2:0]    io_input_ar_payload_prot,
   output wire          io_input_r_valid,
   input  wire          io_input_r_ready,
-  output wire [31:0]   io_input_r_payload_data,
+  output wire [127:0]  io_input_r_payload_data,
   output wire [3:0]    io_input_r_payload_id,
   output wire [1:0]    io_input_r_payload_resp,
   output wire          io_input_r_payload_last,
@@ -12020,257 +11899,6 @@ module Axi4Upsizer (
   input  wire [3:0]    io_output_r_payload_id,
   input  wire [1:0]    io_output_r_payload_resp,
   input  wire          io_output_r_payload_last,
-  input  wire          io_memoryClk,
-  input  wire          ddrCd_logic_outputReset
-);
-
-  wire                readOnly_io_input_ar_ready;
-  wire                readOnly_io_input_r_valid;
-  wire       [31:0]   readOnly_io_input_r_payload_data;
-  wire       [3:0]    readOnly_io_input_r_payload_id;
-  wire       [1:0]    readOnly_io_input_r_payload_resp;
-  wire                readOnly_io_input_r_payload_last;
-  wire                readOnly_io_output_ar_valid;
-  wire       [31:0]   readOnly_io_output_ar_payload_addr;
-  wire       [3:0]    readOnly_io_output_ar_payload_id;
-  wire       [3:0]    readOnly_io_output_ar_payload_region;
-  wire       [7:0]    readOnly_io_output_ar_payload_len;
-  wire       [2:0]    readOnly_io_output_ar_payload_size;
-  wire       [1:0]    readOnly_io_output_ar_payload_burst;
-  wire       [0:0]    readOnly_io_output_ar_payload_lock;
-  wire       [3:0]    readOnly_io_output_ar_payload_cache;
-  wire       [3:0]    readOnly_io_output_ar_payload_qos;
-  wire       [2:0]    readOnly_io_output_ar_payload_prot;
-  wire                readOnly_io_output_r_ready;
-  wire                writeOnly_io_input_aw_ready;
-  wire                writeOnly_io_input_w_ready;
-  wire                writeOnly_io_input_b_valid;
-  wire       [3:0]    writeOnly_io_input_b_payload_id;
-  wire       [1:0]    writeOnly_io_input_b_payload_resp;
-  wire                writeOnly_io_output_aw_valid;
-  wire       [31:0]   writeOnly_io_output_aw_payload_addr;
-  wire       [3:0]    writeOnly_io_output_aw_payload_id;
-  wire       [3:0]    writeOnly_io_output_aw_payload_region;
-  wire       [7:0]    writeOnly_io_output_aw_payload_len;
-  wire       [2:0]    writeOnly_io_output_aw_payload_size;
-  wire       [1:0]    writeOnly_io_output_aw_payload_burst;
-  wire       [0:0]    writeOnly_io_output_aw_payload_lock;
-  wire       [3:0]    writeOnly_io_output_aw_payload_cache;
-  wire       [3:0]    writeOnly_io_output_aw_payload_qos;
-  wire       [2:0]    writeOnly_io_output_aw_payload_prot;
-  wire                writeOnly_io_output_w_valid;
-  wire       [127:0]  writeOnly_io_output_w_payload_data;
-  wire       [15:0]   writeOnly_io_output_w_payload_strb;
-  wire                writeOnly_io_output_w_payload_last;
-  wire                writeOnly_io_output_b_ready;
-
-  Axi4ReadOnlyUpsizer readOnly (
-    .io_input_ar_valid           (io_input_ar_valid                        ), //i
-    .io_input_ar_ready           (readOnly_io_input_ar_ready               ), //o
-    .io_input_ar_payload_addr    (io_input_ar_payload_addr[31:0]           ), //i
-    .io_input_ar_payload_id      (io_input_ar_payload_id[3:0]              ), //i
-    .io_input_ar_payload_region  (io_input_ar_payload_region[3:0]          ), //i
-    .io_input_ar_payload_len     (io_input_ar_payload_len[7:0]             ), //i
-    .io_input_ar_payload_size    (io_input_ar_payload_size[2:0]            ), //i
-    .io_input_ar_payload_burst   (io_input_ar_payload_burst[1:0]           ), //i
-    .io_input_ar_payload_lock    (io_input_ar_payload_lock                 ), //i
-    .io_input_ar_payload_cache   (io_input_ar_payload_cache[3:0]           ), //i
-    .io_input_ar_payload_qos     (io_input_ar_payload_qos[3:0]             ), //i
-    .io_input_ar_payload_prot    (io_input_ar_payload_prot[2:0]            ), //i
-    .io_input_r_valid            (readOnly_io_input_r_valid                ), //o
-    .io_input_r_ready            (io_input_r_ready                         ), //i
-    .io_input_r_payload_data     (readOnly_io_input_r_payload_data[31:0]   ), //o
-    .io_input_r_payload_id       (readOnly_io_input_r_payload_id[3:0]      ), //o
-    .io_input_r_payload_resp     (readOnly_io_input_r_payload_resp[1:0]    ), //o
-    .io_input_r_payload_last     (readOnly_io_input_r_payload_last         ), //o
-    .io_output_ar_valid          (readOnly_io_output_ar_valid              ), //o
-    .io_output_ar_ready          (io_output_ar_ready                       ), //i
-    .io_output_ar_payload_addr   (readOnly_io_output_ar_payload_addr[31:0] ), //o
-    .io_output_ar_payload_id     (readOnly_io_output_ar_payload_id[3:0]    ), //o
-    .io_output_ar_payload_region (readOnly_io_output_ar_payload_region[3:0]), //o
-    .io_output_ar_payload_len    (readOnly_io_output_ar_payload_len[7:0]   ), //o
-    .io_output_ar_payload_size   (readOnly_io_output_ar_payload_size[2:0]  ), //o
-    .io_output_ar_payload_burst  (readOnly_io_output_ar_payload_burst[1:0] ), //o
-    .io_output_ar_payload_lock   (readOnly_io_output_ar_payload_lock       ), //o
-    .io_output_ar_payload_cache  (readOnly_io_output_ar_payload_cache[3:0] ), //o
-    .io_output_ar_payload_qos    (readOnly_io_output_ar_payload_qos[3:0]   ), //o
-    .io_output_ar_payload_prot   (readOnly_io_output_ar_payload_prot[2:0]  ), //o
-    .io_output_r_valid           (io_output_r_valid                        ), //i
-    .io_output_r_ready           (readOnly_io_output_r_ready               ), //o
-    .io_output_r_payload_data    (io_output_r_payload_data[127:0]          ), //i
-    .io_output_r_payload_id      (io_output_r_payload_id[3:0]              ), //i
-    .io_output_r_payload_resp    (io_output_r_payload_resp[1:0]            ), //i
-    .io_output_r_payload_last    (io_output_r_payload_last                 ), //i
-    .io_memoryClk                (io_memoryClk                             ), //i
-    .ddrCd_logic_outputReset     (ddrCd_logic_outputReset                  )  //i
-  );
-  Axi4WriteOnlyUpsizer writeOnly (
-    .io_input_aw_valid           (io_input_aw_valid                         ), //i
-    .io_input_aw_ready           (writeOnly_io_input_aw_ready               ), //o
-    .io_input_aw_payload_addr    (io_input_aw_payload_addr[31:0]            ), //i
-    .io_input_aw_payload_id      (io_input_aw_payload_id[3:0]               ), //i
-    .io_input_aw_payload_region  (io_input_aw_payload_region[3:0]           ), //i
-    .io_input_aw_payload_len     (io_input_aw_payload_len[7:0]              ), //i
-    .io_input_aw_payload_size    (io_input_aw_payload_size[2:0]             ), //i
-    .io_input_aw_payload_burst   (io_input_aw_payload_burst[1:0]            ), //i
-    .io_input_aw_payload_lock    (io_input_aw_payload_lock                  ), //i
-    .io_input_aw_payload_cache   (io_input_aw_payload_cache[3:0]            ), //i
-    .io_input_aw_payload_qos     (io_input_aw_payload_qos[3:0]              ), //i
-    .io_input_aw_payload_prot    (io_input_aw_payload_prot[2:0]             ), //i
-    .io_input_w_valid            (io_input_w_valid                          ), //i
-    .io_input_w_ready            (writeOnly_io_input_w_ready                ), //o
-    .io_input_w_payload_data     (io_input_w_payload_data[31:0]             ), //i
-    .io_input_w_payload_strb     (io_input_w_payload_strb[3:0]              ), //i
-    .io_input_w_payload_last     (io_input_w_payload_last                   ), //i
-    .io_input_b_valid            (writeOnly_io_input_b_valid                ), //o
-    .io_input_b_ready            (io_input_b_ready                          ), //i
-    .io_input_b_payload_id       (writeOnly_io_input_b_payload_id[3:0]      ), //o
-    .io_input_b_payload_resp     (writeOnly_io_input_b_payload_resp[1:0]    ), //o
-    .io_output_aw_valid          (writeOnly_io_output_aw_valid              ), //o
-    .io_output_aw_ready          (io_output_aw_ready                        ), //i
-    .io_output_aw_payload_addr   (writeOnly_io_output_aw_payload_addr[31:0] ), //o
-    .io_output_aw_payload_id     (writeOnly_io_output_aw_payload_id[3:0]    ), //o
-    .io_output_aw_payload_region (writeOnly_io_output_aw_payload_region[3:0]), //o
-    .io_output_aw_payload_len    (writeOnly_io_output_aw_payload_len[7:0]   ), //o
-    .io_output_aw_payload_size   (writeOnly_io_output_aw_payload_size[2:0]  ), //o
-    .io_output_aw_payload_burst  (writeOnly_io_output_aw_payload_burst[1:0] ), //o
-    .io_output_aw_payload_lock   (writeOnly_io_output_aw_payload_lock       ), //o
-    .io_output_aw_payload_cache  (writeOnly_io_output_aw_payload_cache[3:0] ), //o
-    .io_output_aw_payload_qos    (writeOnly_io_output_aw_payload_qos[3:0]   ), //o
-    .io_output_aw_payload_prot   (writeOnly_io_output_aw_payload_prot[2:0]  ), //o
-    .io_output_w_valid           (writeOnly_io_output_w_valid               ), //o
-    .io_output_w_ready           (io_output_w_ready                         ), //i
-    .io_output_w_payload_data    (writeOnly_io_output_w_payload_data[127:0] ), //o
-    .io_output_w_payload_strb    (writeOnly_io_output_w_payload_strb[15:0]  ), //o
-    .io_output_w_payload_last    (writeOnly_io_output_w_payload_last        ), //o
-    .io_output_b_valid           (io_output_b_valid                         ), //i
-    .io_output_b_ready           (writeOnly_io_output_b_ready               ), //o
-    .io_output_b_payload_id      (io_output_b_payload_id[3:0]               ), //i
-    .io_output_b_payload_resp    (io_output_b_payload_resp[1:0]             ), //i
-    .io_memoryClk                (io_memoryClk                              ), //i
-    .ddrCd_logic_outputReset     (ddrCd_logic_outputReset                   )  //i
-  );
-  assign io_input_ar_ready = readOnly_io_input_ar_ready;
-  assign io_input_r_valid = readOnly_io_input_r_valid;
-  assign io_input_r_payload_data = readOnly_io_input_r_payload_data;
-  assign io_input_r_payload_id = readOnly_io_input_r_payload_id;
-  assign io_input_r_payload_resp = readOnly_io_input_r_payload_resp;
-  assign io_input_r_payload_last = readOnly_io_input_r_payload_last;
-  assign io_input_aw_ready = writeOnly_io_input_aw_ready;
-  assign io_input_w_ready = writeOnly_io_input_w_ready;
-  assign io_input_b_valid = writeOnly_io_input_b_valid;
-  assign io_input_b_payload_id = writeOnly_io_input_b_payload_id;
-  assign io_input_b_payload_resp = writeOnly_io_input_b_payload_resp;
-  assign io_output_ar_valid = readOnly_io_output_ar_valid;
-  assign io_output_ar_payload_addr = readOnly_io_output_ar_payload_addr;
-  assign io_output_ar_payload_id = readOnly_io_output_ar_payload_id;
-  assign io_output_ar_payload_region = readOnly_io_output_ar_payload_region;
-  assign io_output_ar_payload_len = readOnly_io_output_ar_payload_len;
-  assign io_output_ar_payload_size = readOnly_io_output_ar_payload_size;
-  assign io_output_ar_payload_burst = readOnly_io_output_ar_payload_burst;
-  assign io_output_ar_payload_lock = readOnly_io_output_ar_payload_lock;
-  assign io_output_ar_payload_cache = readOnly_io_output_ar_payload_cache;
-  assign io_output_ar_payload_qos = readOnly_io_output_ar_payload_qos;
-  assign io_output_ar_payload_prot = readOnly_io_output_ar_payload_prot;
-  assign io_output_r_ready = readOnly_io_output_r_ready;
-  assign io_output_aw_valid = writeOnly_io_output_aw_valid;
-  assign io_output_aw_payload_addr = writeOnly_io_output_aw_payload_addr;
-  assign io_output_aw_payload_id = writeOnly_io_output_aw_payload_id;
-  assign io_output_aw_payload_region = writeOnly_io_output_aw_payload_region;
-  assign io_output_aw_payload_len = writeOnly_io_output_aw_payload_len;
-  assign io_output_aw_payload_size = writeOnly_io_output_aw_payload_size;
-  assign io_output_aw_payload_burst = writeOnly_io_output_aw_payload_burst;
-  assign io_output_aw_payload_lock = writeOnly_io_output_aw_payload_lock;
-  assign io_output_aw_payload_cache = writeOnly_io_output_aw_payload_cache;
-  assign io_output_aw_payload_qos = writeOnly_io_output_aw_payload_qos;
-  assign io_output_aw_payload_prot = writeOnly_io_output_aw_payload_prot;
-  assign io_output_w_valid = writeOnly_io_output_w_valid;
-  assign io_output_w_payload_data = writeOnly_io_output_w_payload_data;
-  assign io_output_w_payload_strb = writeOnly_io_output_w_payload_strb;
-  assign io_output_w_payload_last = writeOnly_io_output_w_payload_last;
-  assign io_output_b_ready = writeOnly_io_output_b_ready;
-
-endmodule
-
-module Axi4CC (
-  input  wire          io_input_aw_valid,
-  output wire          io_input_aw_ready,
-  input  wire [31:0]   io_input_aw_payload_addr,
-  input  wire [3:0]    io_input_aw_payload_id,
-  input  wire [3:0]    io_input_aw_payload_region,
-  input  wire [7:0]    io_input_aw_payload_len,
-  input  wire [2:0]    io_input_aw_payload_size,
-  input  wire [1:0]    io_input_aw_payload_burst,
-  input  wire [0:0]    io_input_aw_payload_lock,
-  input  wire [3:0]    io_input_aw_payload_cache,
-  input  wire [3:0]    io_input_aw_payload_qos,
-  input  wire [2:0]    io_input_aw_payload_prot,
-  input  wire          io_input_w_valid,
-  output wire          io_input_w_ready,
-  input  wire [31:0]   io_input_w_payload_data,
-  input  wire [3:0]    io_input_w_payload_strb,
-  input  wire          io_input_w_payload_last,
-  output wire          io_input_b_valid,
-  input  wire          io_input_b_ready,
-  output wire [3:0]    io_input_b_payload_id,
-  output wire [1:0]    io_input_b_payload_resp,
-  input  wire          io_input_ar_valid,
-  output wire          io_input_ar_ready,
-  input  wire [31:0]   io_input_ar_payload_addr,
-  input  wire [3:0]    io_input_ar_payload_id,
-  input  wire [3:0]    io_input_ar_payload_region,
-  input  wire [7:0]    io_input_ar_payload_len,
-  input  wire [2:0]    io_input_ar_payload_size,
-  input  wire [1:0]    io_input_ar_payload_burst,
-  input  wire [0:0]    io_input_ar_payload_lock,
-  input  wire [3:0]    io_input_ar_payload_cache,
-  input  wire [3:0]    io_input_ar_payload_qos,
-  input  wire [2:0]    io_input_ar_payload_prot,
-  output wire          io_input_r_valid,
-  input  wire          io_input_r_ready,
-  output wire [31:0]   io_input_r_payload_data,
-  output wire [3:0]    io_input_r_payload_id,
-  output wire [1:0]    io_input_r_payload_resp,
-  output wire          io_input_r_payload_last,
-  output wire          io_output_aw_valid,
-  input  wire          io_output_aw_ready,
-  output wire [31:0]   io_output_aw_payload_addr,
-  output wire [3:0]    io_output_aw_payload_id,
-  output wire [3:0]    io_output_aw_payload_region,
-  output wire [7:0]    io_output_aw_payload_len,
-  output wire [2:0]    io_output_aw_payload_size,
-  output wire [1:0]    io_output_aw_payload_burst,
-  output wire [0:0]    io_output_aw_payload_lock,
-  output wire [3:0]    io_output_aw_payload_cache,
-  output wire [3:0]    io_output_aw_payload_qos,
-  output wire [2:0]    io_output_aw_payload_prot,
-  output wire          io_output_w_valid,
-  input  wire          io_output_w_ready,
-  output wire [31:0]   io_output_w_payload_data,
-  output wire [3:0]    io_output_w_payload_strb,
-  output wire          io_output_w_payload_last,
-  input  wire          io_output_b_valid,
-  output wire          io_output_b_ready,
-  input  wire [3:0]    io_output_b_payload_id,
-  input  wire [1:0]    io_output_b_payload_resp,
-  output wire          io_output_ar_valid,
-  input  wire          io_output_ar_ready,
-  output wire [31:0]   io_output_ar_payload_addr,
-  output wire [3:0]    io_output_ar_payload_id,
-  output wire [3:0]    io_output_ar_payload_region,
-  output wire [7:0]    io_output_ar_payload_len,
-  output wire [2:0]    io_output_ar_payload_size,
-  output wire [1:0]    io_output_ar_payload_burst,
-  output wire [0:0]    io_output_ar_payload_lock,
-  output wire [3:0]    io_output_ar_payload_cache,
-  output wire [3:0]    io_output_ar_payload_qos,
-  output wire [2:0]    io_output_ar_payload_prot,
-  input  wire          io_output_r_valid,
-  output wire          io_output_r_ready,
-  input  wire [31:0]   io_output_r_payload_data,
-  input  wire [3:0]    io_output_r_payload_id,
-  input  wire [1:0]    io_output_r_payload_resp,
-  input  wire          io_output_r_payload_last,
   input  wire          io_ddrMasters_0_clk,
   input  wire          io_ddrMasters_0_reset,
   input  wire          io_memoryClk,
@@ -12294,7 +11922,7 @@ module Axi4CC (
   wire                io_input_ar_queue_system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1;
   wire                io_output_r_queue_io_push_ready;
   wire                io_output_r_queue_io_pop_valid;
-  wire       [31:0]   io_output_r_queue_io_pop_payload_data;
+  wire       [127:0]  io_output_r_queue_io_pop_payload_data;
   wire       [3:0]    io_output_r_queue_io_pop_payload_id;
   wire       [1:0]    io_output_r_queue_io_pop_payload_resp;
   wire                io_output_r_queue_io_pop_payload_last;
@@ -12317,8 +11945,8 @@ module Axi4CC (
   wire       [4:0]    io_input_aw_queue_io_popOccupancy;
   wire                io_input_w_queue_io_push_ready;
   wire                io_input_w_queue_io_pop_valid;
-  wire       [31:0]   io_input_w_queue_io_pop_payload_data;
-  wire       [3:0]    io_input_w_queue_io_pop_payload_strb;
+  wire       [127:0]  io_input_w_queue_io_pop_payload_data;
+  wire       [15:0]   io_input_w_queue_io_pop_payload_strb;
   wire                io_input_w_queue_io_pop_payload_last;
   wire       [4:0]    io_input_w_queue_io_pushOccupancy;
   wire       [4:0]    io_input_w_queue_io_popOccupancy;
@@ -12364,13 +11992,13 @@ module Axi4CC (
   StreamFifoCC_3 io_output_r_queue (
     .io_push_valid                                                                             (io_output_r_valid                                                                                          ), //i
     .io_push_ready                                                                             (io_output_r_queue_io_push_ready                                                                            ), //o
-    .io_push_payload_data                                                                      (io_output_r_payload_data[31:0]                                                                             ), //i
+    .io_push_payload_data                                                                      (io_output_r_payload_data[127:0]                                                                            ), //i
     .io_push_payload_id                                                                        (io_output_r_payload_id[3:0]                                                                                ), //i
     .io_push_payload_resp                                                                      (io_output_r_payload_resp[1:0]                                                                              ), //i
     .io_push_payload_last                                                                      (io_output_r_payload_last                                                                                   ), //i
     .io_pop_valid                                                                              (io_output_r_queue_io_pop_valid                                                                             ), //o
     .io_pop_ready                                                                              (io_input_r_ready                                                                                           ), //i
-    .io_pop_payload_data                                                                       (io_output_r_queue_io_pop_payload_data[31:0]                                                                ), //o
+    .io_pop_payload_data                                                                       (io_output_r_queue_io_pop_payload_data[127:0]                                                               ), //o
     .io_pop_payload_id                                                                         (io_output_r_queue_io_pop_payload_id[3:0]                                                                   ), //o
     .io_pop_payload_resp                                                                       (io_output_r_queue_io_pop_payload_resp[1:0]                                                                 ), //o
     .io_pop_payload_last                                                                       (io_output_r_queue_io_pop_payload_last                                                                      ), //o
@@ -12416,13 +12044,13 @@ module Axi4CC (
   StreamFifoCC_5 io_input_w_queue (
     .io_push_valid                                                                           (io_input_w_valid                                                                                         ), //i
     .io_push_ready                                                                           (io_input_w_queue_io_push_ready                                                                           ), //o
-    .io_push_payload_data                                                                    (io_input_w_payload_data[31:0]                                                                            ), //i
-    .io_push_payload_strb                                                                    (io_input_w_payload_strb[3:0]                                                                             ), //i
+    .io_push_payload_data                                                                    (io_input_w_payload_data[127:0]                                                                           ), //i
+    .io_push_payload_strb                                                                    (io_input_w_payload_strb[15:0]                                                                            ), //i
     .io_push_payload_last                                                                    (io_input_w_payload_last                                                                                  ), //i
     .io_pop_valid                                                                            (io_input_w_queue_io_pop_valid                                                                            ), //o
     .io_pop_ready                                                                            (io_output_w_ready                                                                                        ), //i
-    .io_pop_payload_data                                                                     (io_input_w_queue_io_pop_payload_data[31:0]                                                               ), //o
-    .io_pop_payload_strb                                                                     (io_input_w_queue_io_pop_payload_strb[3:0]                                                                ), //o
+    .io_pop_payload_data                                                                     (io_input_w_queue_io_pop_payload_data[127:0]                                                              ), //o
+    .io_pop_payload_strb                                                                     (io_input_w_queue_io_pop_payload_strb[15:0]                                                               ), //o
     .io_pop_payload_last                                                                     (io_input_w_queue_io_pop_payload_last                                                                     ), //o
     .io_pushOccupancy                                                                        (io_input_w_queue_io_pushOccupancy[4:0]                                                                   ), //o
     .io_popOccupancy                                                                         (io_input_w_queue_io_popOccupancy[4:0]                                                                    ), //o
@@ -19911,7 +19539,7 @@ module I2cSlave (
 
 endmodule
 
-module StreamFifo_10 (
+module StreamFifo_9 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [7:0]    io_push_payload_data,
@@ -20065,7 +19693,7 @@ module StreamFifo_10 (
 
 endmodule
 
-module StreamFifo_9 (
+module StreamFifo_8 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire          io_push_payload_kind,
@@ -20897,9 +20525,9 @@ module TopLevel (
 
 endmodule
 
-//StreamFifo_8 replaced by StreamFifo_7
+//StreamFifo_7 replaced by StreamFifo_6
 
-module StreamFifo_7 (
+module StreamFifo_6 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [7:0]    io_push_payload,
@@ -21182,9 +20810,9 @@ module UartCtrl (
 
 endmodule
 
-//StreamFifo_6 replaced by StreamFifo_5
+//StreamFifo_5 replaced by StreamFifo_4
 
-module StreamFifo_5 (
+module StreamFifo_4 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [0:0]    io_push_payload_source,
@@ -21351,7 +20979,7 @@ module StreamFifo_5 (
 
 endmodule
 
-module StreamFifo_4 (
+module StreamFifo_3 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [7:0]    io_push_payload_len,
@@ -21473,673 +21101,6 @@ module StreamFifo_4 (
         logic_ptr_push <= 3'b000;
         logic_ptr_pop <= 3'b000;
       end
-    end
-  end
-
-
-endmodule
-
-module Axi4WriteOnlyUpsizer (
-  input  wire          io_input_aw_valid,
-  output reg           io_input_aw_ready,
-  input  wire [31:0]   io_input_aw_payload_addr,
-  input  wire [3:0]    io_input_aw_payload_id,
-  input  wire [3:0]    io_input_aw_payload_region,
-  input  wire [7:0]    io_input_aw_payload_len,
-  input  wire [2:0]    io_input_aw_payload_size,
-  input  wire [1:0]    io_input_aw_payload_burst,
-  input  wire [0:0]    io_input_aw_payload_lock,
-  input  wire [3:0]    io_input_aw_payload_cache,
-  input  wire [3:0]    io_input_aw_payload_qos,
-  input  wire [2:0]    io_input_aw_payload_prot,
-  input  wire          io_input_w_valid,
-  output wire          io_input_w_ready,
-  input  wire [31:0]   io_input_w_payload_data,
-  input  wire [3:0]    io_input_w_payload_strb,
-  input  wire          io_input_w_payload_last,
-  output wire          io_input_b_valid,
-  input  wire          io_input_b_ready,
-  output wire [3:0]    io_input_b_payload_id,
-  output wire [1:0]    io_input_b_payload_resp,
-  output wire          io_output_aw_valid,
-  input  wire          io_output_aw_ready,
-  output wire [31:0]   io_output_aw_payload_addr,
-  output wire [3:0]    io_output_aw_payload_id,
-  output wire [3:0]    io_output_aw_payload_region,
-  output reg  [7:0]    io_output_aw_payload_len,
-  output reg  [2:0]    io_output_aw_payload_size,
-  output wire [1:0]    io_output_aw_payload_burst,
-  output wire [0:0]    io_output_aw_payload_lock,
-  output wire [3:0]    io_output_aw_payload_cache,
-  output wire [3:0]    io_output_aw_payload_qos,
-  output wire [2:0]    io_output_aw_payload_prot,
-  output wire          io_output_w_valid,
-  input  wire          io_output_w_ready,
-  output wire [127:0]  io_output_w_payload_data,
-  output wire [15:0]   io_output_w_payload_strb,
-  output wire          io_output_w_payload_last,
-  input  wire          io_output_b_valid,
-  output wire          io_output_b_ready,
-  input  wire [3:0]    io_output_b_payload_id,
-  input  wire [1:0]    io_output_b_payload_resp,
-  input  wire          io_memoryClk,
-  input  wire          ddrCd_logic_outputReset
-);
-
-  wire       [14:0]   _zz_cmdLogic_byteCount;
-  wire       [10:0]   _zz_cmdLogic_incrLen;
-  wire       [10:0]   _zz_cmdLogic_incrLen_1;
-  wire       [3:0]    _zz_cmdLogic_incrLen_2;
-  wire       [4:0]    _zz_dataLogic_byteCounterNext;
-  wire       [7:0]    _zz_dataLogic_byteCounterNext_1;
-  reg        [15:0]   _zz_dataLogic_byteActivity;
-  wire       [1:0]    _zz_dataLogic_byteActivity_1;
-  wire                cmdLogic_outputFork_valid;
-  wire                cmdLogic_outputFork_ready;
-  wire       [31:0]   cmdLogic_outputFork_payload_addr;
-  wire       [3:0]    cmdLogic_outputFork_payload_id;
-  wire       [3:0]    cmdLogic_outputFork_payload_region;
-  wire       [7:0]    cmdLogic_outputFork_payload_len;
-  wire       [2:0]    cmdLogic_outputFork_payload_size;
-  wire       [1:0]    cmdLogic_outputFork_payload_burst;
-  wire       [0:0]    cmdLogic_outputFork_payload_lock;
-  wire       [3:0]    cmdLogic_outputFork_payload_cache;
-  wire       [3:0]    cmdLogic_outputFork_payload_qos;
-  wire       [2:0]    cmdLogic_outputFork_payload_prot;
-  wire                cmdLogic_dataFork_valid;
-  wire                cmdLogic_dataFork_ready;
-  wire       [31:0]   cmdLogic_dataFork_payload_addr;
-  wire       [3:0]    cmdLogic_dataFork_payload_id;
-  wire       [3:0]    cmdLogic_dataFork_payload_region;
-  wire       [7:0]    cmdLogic_dataFork_payload_len;
-  wire       [2:0]    cmdLogic_dataFork_payload_size;
-  wire       [1:0]    cmdLogic_dataFork_payload_burst;
-  wire       [0:0]    cmdLogic_dataFork_payload_lock;
-  wire       [3:0]    cmdLogic_dataFork_payload_cache;
-  wire       [3:0]    cmdLogic_dataFork_payload_qos;
-  wire       [2:0]    cmdLogic_dataFork_payload_prot;
-  reg                 io_input_aw_fork2_logic_linkEnable_0;
-  reg                 io_input_aw_fork2_logic_linkEnable_1;
-  wire                when_Stream_l1063;
-  wire                when_Stream_l1063_1;
-  wire                cmdLogic_outputFork_fire;
-  wire                cmdLogic_dataFork_fire;
-  wire       [9:0]    cmdLogic_byteCount;
-  wire       [6:0]    cmdLogic_incrLen;
-  wire                when_Axi4Upsizer_l21;
-  wire                when_Axi4Upsizer_l24;
-  reg        [3:0]    dataLogic_byteCounter;
-  reg        [2:0]    dataLogic_size;
-  reg                 dataLogic_outputValid;
-  reg                 dataLogic_outputLast;
-  reg                 dataLogic_busy;
-  reg                 dataLogic_incrementByteCounter;
-  reg                 dataLogic_alwaysFire;
-  wire       [4:0]    dataLogic_byteCounterNext;
-  reg        [127:0]  dataLogic_dataBuffer;
-  reg        [15:0]   dataLogic_maskBuffer;
-  wire       [15:0]   dataLogic_byteActivity;
-  wire                io_output_w_fire;
-  wire                io_output_w_isStall;
-  wire                io_input_w_fire;
-  wire                when_Axi4Upsizer_l59;
-  wire                when_Axi4Upsizer_l59_1;
-  wire                when_Axi4Upsizer_l59_2;
-  wire                when_Axi4Upsizer_l59_3;
-  wire                when_Axi4Upsizer_l59_4;
-  wire                when_Axi4Upsizer_l59_5;
-  wire                when_Axi4Upsizer_l59_6;
-  wire                when_Axi4Upsizer_l59_7;
-  wire                when_Axi4Upsizer_l59_8;
-  wire                when_Axi4Upsizer_l59_9;
-  wire                when_Axi4Upsizer_l59_10;
-  wire                when_Axi4Upsizer_l59_11;
-  wire                when_Axi4Upsizer_l59_12;
-  wire                when_Axi4Upsizer_l59_13;
-  wire                when_Axi4Upsizer_l59_14;
-  wire                when_Axi4Upsizer_l59_15;
-  wire                when_Axi4Upsizer_l68;
-  wire                when_Axi4Upsizer_l68_1;
-  wire                when_Axi4Upsizer_l68_2;
-  wire                when_Axi4Upsizer_l68_3;
-
-  assign _zz_cmdLogic_byteCount = ({7'd0,io_input_aw_payload_len} <<< io_input_aw_payload_size);
-  assign _zz_cmdLogic_incrLen = ({1'b0,cmdLogic_byteCount} + _zz_cmdLogic_incrLen_1);
-  assign _zz_cmdLogic_incrLen_2 = io_input_aw_payload_addr[3 : 0];
-  assign _zz_cmdLogic_incrLen_1 = {7'd0, _zz_cmdLogic_incrLen_2};
-  assign _zz_dataLogic_byteCounterNext_1 = ({7'd0,1'b1} <<< dataLogic_size);
-  assign _zz_dataLogic_byteCounterNext = _zz_dataLogic_byteCounterNext_1[4:0];
-  assign _zz_dataLogic_byteActivity_1 = dataLogic_size[1:0];
-  always @(*) begin
-    case(_zz_dataLogic_byteActivity_1)
-      2'b00 : _zz_dataLogic_byteActivity = 16'h0001;
-      2'b01 : _zz_dataLogic_byteActivity = 16'h0003;
-      2'b10 : _zz_dataLogic_byteActivity = 16'h000f;
-      default : _zz_dataLogic_byteActivity = 16'h00ff;
-    endcase
-  end
-
-  always @(*) begin
-    io_input_aw_ready = 1'b1;
-    if(when_Stream_l1063) begin
-      io_input_aw_ready = 1'b0;
-    end
-    if(when_Stream_l1063_1) begin
-      io_input_aw_ready = 1'b0;
-    end
-  end
-
-  assign when_Stream_l1063 = ((! cmdLogic_outputFork_ready) && io_input_aw_fork2_logic_linkEnable_0);
-  assign when_Stream_l1063_1 = ((! cmdLogic_dataFork_ready) && io_input_aw_fork2_logic_linkEnable_1);
-  assign cmdLogic_outputFork_valid = (io_input_aw_valid && io_input_aw_fork2_logic_linkEnable_0);
-  assign cmdLogic_outputFork_payload_addr = io_input_aw_payload_addr;
-  assign cmdLogic_outputFork_payload_id = io_input_aw_payload_id;
-  assign cmdLogic_outputFork_payload_region = io_input_aw_payload_region;
-  assign cmdLogic_outputFork_payload_len = io_input_aw_payload_len;
-  assign cmdLogic_outputFork_payload_size = io_input_aw_payload_size;
-  assign cmdLogic_outputFork_payload_burst = io_input_aw_payload_burst;
-  assign cmdLogic_outputFork_payload_lock = io_input_aw_payload_lock;
-  assign cmdLogic_outputFork_payload_cache = io_input_aw_payload_cache;
-  assign cmdLogic_outputFork_payload_qos = io_input_aw_payload_qos;
-  assign cmdLogic_outputFork_payload_prot = io_input_aw_payload_prot;
-  assign cmdLogic_outputFork_fire = (cmdLogic_outputFork_valid && cmdLogic_outputFork_ready);
-  assign cmdLogic_dataFork_valid = (io_input_aw_valid && io_input_aw_fork2_logic_linkEnable_1);
-  assign cmdLogic_dataFork_payload_addr = io_input_aw_payload_addr;
-  assign cmdLogic_dataFork_payload_id = io_input_aw_payload_id;
-  assign cmdLogic_dataFork_payload_region = io_input_aw_payload_region;
-  assign cmdLogic_dataFork_payload_len = io_input_aw_payload_len;
-  assign cmdLogic_dataFork_payload_size = io_input_aw_payload_size;
-  assign cmdLogic_dataFork_payload_burst = io_input_aw_payload_burst;
-  assign cmdLogic_dataFork_payload_lock = io_input_aw_payload_lock;
-  assign cmdLogic_dataFork_payload_cache = io_input_aw_payload_cache;
-  assign cmdLogic_dataFork_payload_qos = io_input_aw_payload_qos;
-  assign cmdLogic_dataFork_payload_prot = io_input_aw_payload_prot;
-  assign cmdLogic_dataFork_fire = (cmdLogic_dataFork_valid && cmdLogic_dataFork_ready);
-  assign io_output_aw_valid = cmdLogic_outputFork_valid;
-  assign cmdLogic_outputFork_ready = io_output_aw_ready;
-  assign io_output_aw_payload_addr = cmdLogic_outputFork_payload_addr;
-  assign io_output_aw_payload_id = cmdLogic_outputFork_payload_id;
-  assign io_output_aw_payload_region = cmdLogic_outputFork_payload_region;
-  always @(*) begin
-    io_output_aw_payload_len = cmdLogic_outputFork_payload_len;
-    if(when_Axi4Upsizer_l21) begin
-      io_output_aw_payload_len = {1'd0, cmdLogic_incrLen};
-    end
-  end
-
-  always @(*) begin
-    io_output_aw_payload_size = cmdLogic_outputFork_payload_size;
-    if(when_Axi4Upsizer_l21) begin
-      io_output_aw_payload_size = 3'b100;
-      if(when_Axi4Upsizer_l24) begin
-        io_output_aw_payload_size = io_input_aw_payload_size;
-      end
-    end
-  end
-
-  assign io_output_aw_payload_burst = cmdLogic_outputFork_payload_burst;
-  assign io_output_aw_payload_lock = cmdLogic_outputFork_payload_lock;
-  assign io_output_aw_payload_cache = cmdLogic_outputFork_payload_cache;
-  assign io_output_aw_payload_qos = cmdLogic_outputFork_payload_qos;
-  assign io_output_aw_payload_prot = cmdLogic_outputFork_payload_prot;
-  assign cmdLogic_byteCount = _zz_cmdLogic_byteCount[9:0];
-  assign cmdLogic_incrLen = _zz_cmdLogic_incrLen[10 : 4];
-  assign when_Axi4Upsizer_l21 = (io_output_aw_payload_burst == 2'b01);
-  assign when_Axi4Upsizer_l24 = (io_input_aw_payload_len == 8'h0);
-  assign dataLogic_byteCounterNext = ({1'b0,dataLogic_byteCounter} + _zz_dataLogic_byteCounterNext);
-  assign dataLogic_byteActivity = (_zz_dataLogic_byteActivity <<< dataLogic_byteCounter);
-  assign io_output_w_fire = (io_output_w_valid && io_output_w_ready);
-  assign io_output_w_valid = dataLogic_outputValid;
-  assign io_output_w_isStall = (io_output_w_valid && (! io_output_w_ready));
-  assign io_input_w_ready = (dataLogic_busy && (! io_output_w_isStall));
-  assign io_output_w_payload_data = dataLogic_dataBuffer;
-  assign io_output_w_payload_strb = dataLogic_maskBuffer;
-  assign io_output_w_payload_last = dataLogic_outputLast;
-  assign io_input_w_fire = (io_input_w_valid && io_input_w_ready);
-  assign when_Axi4Upsizer_l59 = dataLogic_byteActivity[0];
-  assign when_Axi4Upsizer_l59_1 = dataLogic_byteActivity[1];
-  assign when_Axi4Upsizer_l59_2 = dataLogic_byteActivity[2];
-  assign when_Axi4Upsizer_l59_3 = dataLogic_byteActivity[3];
-  assign when_Axi4Upsizer_l59_4 = dataLogic_byteActivity[4];
-  assign when_Axi4Upsizer_l59_5 = dataLogic_byteActivity[5];
-  assign when_Axi4Upsizer_l59_6 = dataLogic_byteActivity[6];
-  assign when_Axi4Upsizer_l59_7 = dataLogic_byteActivity[7];
-  assign when_Axi4Upsizer_l59_8 = dataLogic_byteActivity[8];
-  assign when_Axi4Upsizer_l59_9 = dataLogic_byteActivity[9];
-  assign when_Axi4Upsizer_l59_10 = dataLogic_byteActivity[10];
-  assign when_Axi4Upsizer_l59_11 = dataLogic_byteActivity[11];
-  assign when_Axi4Upsizer_l59_12 = dataLogic_byteActivity[12];
-  assign when_Axi4Upsizer_l59_13 = dataLogic_byteActivity[13];
-  assign when_Axi4Upsizer_l59_14 = dataLogic_byteActivity[14];
-  assign when_Axi4Upsizer_l59_15 = dataLogic_byteActivity[15];
-  assign when_Axi4Upsizer_l68 = (3'b000 < cmdLogic_dataFork_payload_size);
-  assign when_Axi4Upsizer_l68_1 = (3'b001 < cmdLogic_dataFork_payload_size);
-  assign when_Axi4Upsizer_l68_2 = (3'b010 < cmdLogic_dataFork_payload_size);
-  assign when_Axi4Upsizer_l68_3 = (3'b011 < cmdLogic_dataFork_payload_size);
-  assign cmdLogic_dataFork_ready = (! dataLogic_busy);
-  assign io_input_b_valid = io_output_b_valid;
-  assign io_output_b_ready = io_input_b_ready;
-  assign io_input_b_payload_id = io_output_b_payload_id;
-  assign io_input_b_payload_resp = io_output_b_payload_resp;
-  always @(posedge io_memoryClk) begin
-    if(ddrCd_logic_outputReset) begin
-      io_input_aw_fork2_logic_linkEnable_0 <= 1'b1;
-      io_input_aw_fork2_logic_linkEnable_1 <= 1'b1;
-      dataLogic_outputValid <= 1'b0;
-      dataLogic_busy <= 1'b0;
-      dataLogic_maskBuffer <= 16'h0;
-    end else begin
-      if(cmdLogic_outputFork_fire) begin
-        io_input_aw_fork2_logic_linkEnable_0 <= 1'b0;
-      end
-      if(cmdLogic_dataFork_fire) begin
-        io_input_aw_fork2_logic_linkEnable_1 <= 1'b0;
-      end
-      if(io_input_aw_ready) begin
-        io_input_aw_fork2_logic_linkEnable_0 <= 1'b1;
-        io_input_aw_fork2_logic_linkEnable_1 <= 1'b1;
-      end
-      if(io_output_w_ready) begin
-        dataLogic_outputValid <= 1'b0;
-      end
-      if(io_output_w_fire) begin
-        dataLogic_maskBuffer <= 16'h0;
-      end
-      if(io_input_w_fire) begin
-        dataLogic_outputValid <= ((dataLogic_byteCounterNext[4] || io_input_w_payload_last) || dataLogic_alwaysFire);
-        if(io_input_w_payload_last) begin
-          dataLogic_busy <= 1'b0;
-        end
-        if(when_Axi4Upsizer_l59) begin
-          dataLogic_maskBuffer[0] <= io_input_w_payload_strb[0];
-        end
-        if(when_Axi4Upsizer_l59_1) begin
-          dataLogic_maskBuffer[1] <= io_input_w_payload_strb[1];
-        end
-        if(when_Axi4Upsizer_l59_2) begin
-          dataLogic_maskBuffer[2] <= io_input_w_payload_strb[2];
-        end
-        if(when_Axi4Upsizer_l59_3) begin
-          dataLogic_maskBuffer[3] <= io_input_w_payload_strb[3];
-        end
-        if(when_Axi4Upsizer_l59_4) begin
-          dataLogic_maskBuffer[4] <= io_input_w_payload_strb[0];
-        end
-        if(when_Axi4Upsizer_l59_5) begin
-          dataLogic_maskBuffer[5] <= io_input_w_payload_strb[1];
-        end
-        if(when_Axi4Upsizer_l59_6) begin
-          dataLogic_maskBuffer[6] <= io_input_w_payload_strb[2];
-        end
-        if(when_Axi4Upsizer_l59_7) begin
-          dataLogic_maskBuffer[7] <= io_input_w_payload_strb[3];
-        end
-        if(when_Axi4Upsizer_l59_8) begin
-          dataLogic_maskBuffer[8] <= io_input_w_payload_strb[0];
-        end
-        if(when_Axi4Upsizer_l59_9) begin
-          dataLogic_maskBuffer[9] <= io_input_w_payload_strb[1];
-        end
-        if(when_Axi4Upsizer_l59_10) begin
-          dataLogic_maskBuffer[10] <= io_input_w_payload_strb[2];
-        end
-        if(when_Axi4Upsizer_l59_11) begin
-          dataLogic_maskBuffer[11] <= io_input_w_payload_strb[3];
-        end
-        if(when_Axi4Upsizer_l59_12) begin
-          dataLogic_maskBuffer[12] <= io_input_w_payload_strb[0];
-        end
-        if(when_Axi4Upsizer_l59_13) begin
-          dataLogic_maskBuffer[13] <= io_input_w_payload_strb[1];
-        end
-        if(when_Axi4Upsizer_l59_14) begin
-          dataLogic_maskBuffer[14] <= io_input_w_payload_strb[2];
-        end
-        if(when_Axi4Upsizer_l59_15) begin
-          dataLogic_maskBuffer[15] <= io_input_w_payload_strb[3];
-        end
-      end
-      if(cmdLogic_dataFork_fire) begin
-        dataLogic_busy <= 1'b1;
-      end
-    end
-  end
-
-  always @(posedge io_memoryClk) begin
-    if(io_input_w_fire) begin
-      if(dataLogic_incrementByteCounter) begin
-        dataLogic_byteCounter <= dataLogic_byteCounterNext[3:0];
-      end
-      dataLogic_outputLast <= io_input_w_payload_last;
-      if(when_Axi4Upsizer_l59) begin
-        dataLogic_dataBuffer[7 : 0] <= io_input_w_payload_data[7 : 0];
-      end
-      if(when_Axi4Upsizer_l59_1) begin
-        dataLogic_dataBuffer[15 : 8] <= io_input_w_payload_data[15 : 8];
-      end
-      if(when_Axi4Upsizer_l59_2) begin
-        dataLogic_dataBuffer[23 : 16] <= io_input_w_payload_data[23 : 16];
-      end
-      if(when_Axi4Upsizer_l59_3) begin
-        dataLogic_dataBuffer[31 : 24] <= io_input_w_payload_data[31 : 24];
-      end
-      if(when_Axi4Upsizer_l59_4) begin
-        dataLogic_dataBuffer[39 : 32] <= io_input_w_payload_data[7 : 0];
-      end
-      if(when_Axi4Upsizer_l59_5) begin
-        dataLogic_dataBuffer[47 : 40] <= io_input_w_payload_data[15 : 8];
-      end
-      if(when_Axi4Upsizer_l59_6) begin
-        dataLogic_dataBuffer[55 : 48] <= io_input_w_payload_data[23 : 16];
-      end
-      if(when_Axi4Upsizer_l59_7) begin
-        dataLogic_dataBuffer[63 : 56] <= io_input_w_payload_data[31 : 24];
-      end
-      if(when_Axi4Upsizer_l59_8) begin
-        dataLogic_dataBuffer[71 : 64] <= io_input_w_payload_data[7 : 0];
-      end
-      if(when_Axi4Upsizer_l59_9) begin
-        dataLogic_dataBuffer[79 : 72] <= io_input_w_payload_data[15 : 8];
-      end
-      if(when_Axi4Upsizer_l59_10) begin
-        dataLogic_dataBuffer[87 : 80] <= io_input_w_payload_data[23 : 16];
-      end
-      if(when_Axi4Upsizer_l59_11) begin
-        dataLogic_dataBuffer[95 : 88] <= io_input_w_payload_data[31 : 24];
-      end
-      if(when_Axi4Upsizer_l59_12) begin
-        dataLogic_dataBuffer[103 : 96] <= io_input_w_payload_data[7 : 0];
-      end
-      if(when_Axi4Upsizer_l59_13) begin
-        dataLogic_dataBuffer[111 : 104] <= io_input_w_payload_data[15 : 8];
-      end
-      if(when_Axi4Upsizer_l59_14) begin
-        dataLogic_dataBuffer[119 : 112] <= io_input_w_payload_data[23 : 16];
-      end
-      if(when_Axi4Upsizer_l59_15) begin
-        dataLogic_dataBuffer[127 : 120] <= io_input_w_payload_data[31 : 24];
-      end
-    end
-    if(cmdLogic_dataFork_fire) begin
-      dataLogic_byteCounter <= cmdLogic_dataFork_payload_addr[3:0];
-      if(when_Axi4Upsizer_l68) begin
-        dataLogic_byteCounter[0] <= 1'b0;
-      end
-      if(when_Axi4Upsizer_l68_1) begin
-        dataLogic_byteCounter[1] <= 1'b0;
-      end
-      if(when_Axi4Upsizer_l68_2) begin
-        dataLogic_byteCounter[2] <= 1'b0;
-      end
-      if(when_Axi4Upsizer_l68_3) begin
-        dataLogic_byteCounter[3] <= 1'b0;
-      end
-      dataLogic_size <= cmdLogic_dataFork_payload_size;
-      dataLogic_alwaysFire <= (! (cmdLogic_dataFork_payload_burst == 2'b01));
-      dataLogic_incrementByteCounter <= (! (cmdLogic_dataFork_payload_burst == 2'b00));
-    end
-  end
-
-
-endmodule
-
-module Axi4ReadOnlyUpsizer (
-  input  wire          io_input_ar_valid,
-  output reg           io_input_ar_ready,
-  input  wire [31:0]   io_input_ar_payload_addr,
-  input  wire [3:0]    io_input_ar_payload_id,
-  input  wire [3:0]    io_input_ar_payload_region,
-  input  wire [7:0]    io_input_ar_payload_len,
-  input  wire [2:0]    io_input_ar_payload_size,
-  input  wire [1:0]    io_input_ar_payload_burst,
-  input  wire [0:0]    io_input_ar_payload_lock,
-  input  wire [3:0]    io_input_ar_payload_cache,
-  input  wire [3:0]    io_input_ar_payload_qos,
-  input  wire [2:0]    io_input_ar_payload_prot,
-  output wire          io_input_r_valid,
-  input  wire          io_input_r_ready,
-  output wire [31:0]   io_input_r_payload_data,
-  output wire [3:0]    io_input_r_payload_id,
-  output wire [1:0]    io_input_r_payload_resp,
-  output wire          io_input_r_payload_last,
-  output wire          io_output_ar_valid,
-  input  wire          io_output_ar_ready,
-  output wire [31:0]   io_output_ar_payload_addr,
-  output wire [3:0]    io_output_ar_payload_id,
-  output wire [3:0]    io_output_ar_payload_region,
-  output wire [7:0]    io_output_ar_payload_len,
-  output reg  [2:0]    io_output_ar_payload_size,
-  output wire [1:0]    io_output_ar_payload_burst,
-  output wire [0:0]    io_output_ar_payload_lock,
-  output wire [3:0]    io_output_ar_payload_cache,
-  output wire [3:0]    io_output_ar_payload_qos,
-  output wire [2:0]    io_output_ar_payload_prot,
-  input  wire          io_output_r_valid,
-  output wire          io_output_r_ready,
-  input  wire [127:0]  io_output_r_payload_data,
-  input  wire [3:0]    io_output_r_payload_id,
-  input  wire [1:0]    io_output_r_payload_resp,
-  input  wire          io_output_r_payload_last,
-  input  wire          io_memoryClk,
-  input  wire          ddrCd_logic_outputReset
-);
-
-  wire                dataLogic_cmdPush_fifo_io_pop_ready;
-  wire                dataLogic_cmdPush_fifo_io_push_ready;
-  wire                dataLogic_cmdPush_fifo_io_pop_valid;
-  wire       [3:0]    dataLogic_cmdPush_fifo_io_pop_payload_startAt;
-  wire       [3:0]    dataLogic_cmdPush_fifo_io_pop_payload_endAt;
-  wire       [2:0]    dataLogic_cmdPush_fifo_io_pop_payload_size;
-  wire       [3:0]    dataLogic_cmdPush_fifo_io_pop_payload_id;
-  wire       [2:0]    dataLogic_cmdPush_fifo_io_occupancy;
-  wire       [2:0]    dataLogic_cmdPush_fifo_io_availability;
-  wire       [14:0]   _zz_cmdLogic_byteCount;
-  wire       [10:0]   _zz_cmdLogic_incrLen;
-  wire       [10:0]   _zz_cmdLogic_incrLen_1;
-  wire       [3:0]    _zz_cmdLogic_incrLen_2;
-  wire       [31:0]   _zz_dataLogic_cmdPush_payload_endAt;
-  wire       [31:0]   _zz_dataLogic_cmdPush_payload_endAt_1;
-  wire       [14:0]   _zz_dataLogic_cmdPush_payload_endAt_2;
-  wire       [4:0]    _zz_dataLogic_byteCounterNext;
-  wire       [7:0]    _zz_dataLogic_byteCounterNext_1;
-  reg        [31:0]   _zz_io_input_r_payload_data;
-  wire       [1:0]    _zz_io_input_r_payload_data_1;
-  wire                cmdLogic_outputFork_valid;
-  wire                cmdLogic_outputFork_ready;
-  wire       [31:0]   cmdLogic_outputFork_payload_addr;
-  wire       [3:0]    cmdLogic_outputFork_payload_id;
-  wire       [3:0]    cmdLogic_outputFork_payload_region;
-  wire       [7:0]    cmdLogic_outputFork_payload_len;
-  wire       [2:0]    cmdLogic_outputFork_payload_size;
-  wire       [1:0]    cmdLogic_outputFork_payload_burst;
-  wire       [0:0]    cmdLogic_outputFork_payload_lock;
-  wire       [3:0]    cmdLogic_outputFork_payload_cache;
-  wire       [3:0]    cmdLogic_outputFork_payload_qos;
-  wire       [2:0]    cmdLogic_outputFork_payload_prot;
-  wire                cmdLogic_dataFork_valid;
-  wire                cmdLogic_dataFork_ready;
-  wire       [31:0]   cmdLogic_dataFork_payload_addr;
-  wire       [3:0]    cmdLogic_dataFork_payload_id;
-  wire       [3:0]    cmdLogic_dataFork_payload_region;
-  wire       [7:0]    cmdLogic_dataFork_payload_len;
-  wire       [2:0]    cmdLogic_dataFork_payload_size;
-  wire       [1:0]    cmdLogic_dataFork_payload_burst;
-  wire       [0:0]    cmdLogic_dataFork_payload_lock;
-  wire       [3:0]    cmdLogic_dataFork_payload_cache;
-  wire       [3:0]    cmdLogic_dataFork_payload_qos;
-  wire       [2:0]    cmdLogic_dataFork_payload_prot;
-  reg                 io_input_ar_fork2_logic_linkEnable_0;
-  reg                 io_input_ar_fork2_logic_linkEnable_1;
-  wire                when_Stream_l1063;
-  wire                when_Stream_l1063_1;
-  wire                cmdLogic_outputFork_fire;
-  wire                cmdLogic_dataFork_fire;
-  wire       [9:0]    cmdLogic_byteCount;
-  wire       [6:0]    cmdLogic_incrLen;
-  wire                when_Axi4Upsizer_l108;
-  wire                dataLogic_cmdPush_valid;
-  wire                dataLogic_cmdPush_ready;
-  wire       [3:0]    dataLogic_cmdPush_payload_startAt;
-  wire       [3:0]    dataLogic_cmdPush_payload_endAt;
-  wire       [2:0]    dataLogic_cmdPush_payload_size;
-  wire       [3:0]    dataLogic_cmdPush_payload_id;
-  reg        [2:0]    dataLogic_size;
-  reg                 dataLogic_busy;
-  reg        [3:0]    dataLogic_id;
-  reg        [3:0]    dataLogic_byteCounter;
-  reg        [3:0]    dataLogic_byteCounterLast;
-  wire       [4:0]    dataLogic_byteCounterNext;
-  wire                dataLogic_cmdPush_fifo_io_pop_fire;
-  wire                io_input_r_fire;
-
-  assign _zz_cmdLogic_byteCount = ({7'd0,io_input_ar_payload_len} <<< io_input_ar_payload_size);
-  assign _zz_cmdLogic_incrLen = ({1'b0,cmdLogic_byteCount} + _zz_cmdLogic_incrLen_1);
-  assign _zz_cmdLogic_incrLen_2 = io_input_ar_payload_addr[3 : 0];
-  assign _zz_cmdLogic_incrLen_1 = {7'd0, _zz_cmdLogic_incrLen_2};
-  assign _zz_dataLogic_cmdPush_payload_endAt = (cmdLogic_dataFork_payload_addr + _zz_dataLogic_cmdPush_payload_endAt_1);
-  assign _zz_dataLogic_cmdPush_payload_endAt_2 = ({7'd0,cmdLogic_dataFork_payload_len} <<< cmdLogic_dataFork_payload_size);
-  assign _zz_dataLogic_cmdPush_payload_endAt_1 = {17'd0, _zz_dataLogic_cmdPush_payload_endAt_2};
-  assign _zz_dataLogic_byteCounterNext_1 = ({7'd0,1'b1} <<< dataLogic_size);
-  assign _zz_dataLogic_byteCounterNext = _zz_dataLogic_byteCounterNext_1[4:0];
-  assign _zz_io_input_r_payload_data_1 = (dataLogic_byteCounter >>> 2'd2);
-  StreamFifo_3 dataLogic_cmdPush_fifo (
-    .io_push_valid           (dataLogic_cmdPush_valid                           ), //i
-    .io_push_ready           (dataLogic_cmdPush_fifo_io_push_ready              ), //o
-    .io_push_payload_startAt (dataLogic_cmdPush_payload_startAt[3:0]            ), //i
-    .io_push_payload_endAt   (dataLogic_cmdPush_payload_endAt[3:0]              ), //i
-    .io_push_payload_size    (dataLogic_cmdPush_payload_size[2:0]               ), //i
-    .io_push_payload_id      (dataLogic_cmdPush_payload_id[3:0]                 ), //i
-    .io_pop_valid            (dataLogic_cmdPush_fifo_io_pop_valid               ), //o
-    .io_pop_ready            (dataLogic_cmdPush_fifo_io_pop_ready               ), //i
-    .io_pop_payload_startAt  (dataLogic_cmdPush_fifo_io_pop_payload_startAt[3:0]), //o
-    .io_pop_payload_endAt    (dataLogic_cmdPush_fifo_io_pop_payload_endAt[3:0]  ), //o
-    .io_pop_payload_size     (dataLogic_cmdPush_fifo_io_pop_payload_size[2:0]   ), //o
-    .io_pop_payload_id       (dataLogic_cmdPush_fifo_io_pop_payload_id[3:0]     ), //o
-    .io_flush                (1'b0                                              ), //i
-    .io_occupancy            (dataLogic_cmdPush_fifo_io_occupancy[2:0]          ), //o
-    .io_availability         (dataLogic_cmdPush_fifo_io_availability[2:0]       ), //o
-    .io_memoryClk            (io_memoryClk                                      ), //i
-    .ddrCd_logic_outputReset (ddrCd_logic_outputReset                           )  //i
-  );
-  always @(*) begin
-    case(_zz_io_input_r_payload_data_1)
-      2'b00 : _zz_io_input_r_payload_data = io_output_r_payload_data[31 : 0];
-      2'b01 : _zz_io_input_r_payload_data = io_output_r_payload_data[63 : 32];
-      2'b10 : _zz_io_input_r_payload_data = io_output_r_payload_data[95 : 64];
-      default : _zz_io_input_r_payload_data = io_output_r_payload_data[127 : 96];
-    endcase
-  end
-
-  always @(*) begin
-    io_input_ar_ready = 1'b1;
-    if(when_Stream_l1063) begin
-      io_input_ar_ready = 1'b0;
-    end
-    if(when_Stream_l1063_1) begin
-      io_input_ar_ready = 1'b0;
-    end
-  end
-
-  assign when_Stream_l1063 = ((! cmdLogic_outputFork_ready) && io_input_ar_fork2_logic_linkEnable_0);
-  assign when_Stream_l1063_1 = ((! cmdLogic_dataFork_ready) && io_input_ar_fork2_logic_linkEnable_1);
-  assign cmdLogic_outputFork_valid = (io_input_ar_valid && io_input_ar_fork2_logic_linkEnable_0);
-  assign cmdLogic_outputFork_payload_addr = io_input_ar_payload_addr;
-  assign cmdLogic_outputFork_payload_id = io_input_ar_payload_id;
-  assign cmdLogic_outputFork_payload_region = io_input_ar_payload_region;
-  assign cmdLogic_outputFork_payload_len = io_input_ar_payload_len;
-  assign cmdLogic_outputFork_payload_size = io_input_ar_payload_size;
-  assign cmdLogic_outputFork_payload_burst = io_input_ar_payload_burst;
-  assign cmdLogic_outputFork_payload_lock = io_input_ar_payload_lock;
-  assign cmdLogic_outputFork_payload_cache = io_input_ar_payload_cache;
-  assign cmdLogic_outputFork_payload_qos = io_input_ar_payload_qos;
-  assign cmdLogic_outputFork_payload_prot = io_input_ar_payload_prot;
-  assign cmdLogic_outputFork_fire = (cmdLogic_outputFork_valid && cmdLogic_outputFork_ready);
-  assign cmdLogic_dataFork_valid = (io_input_ar_valid && io_input_ar_fork2_logic_linkEnable_1);
-  assign cmdLogic_dataFork_payload_addr = io_input_ar_payload_addr;
-  assign cmdLogic_dataFork_payload_id = io_input_ar_payload_id;
-  assign cmdLogic_dataFork_payload_region = io_input_ar_payload_region;
-  assign cmdLogic_dataFork_payload_len = io_input_ar_payload_len;
-  assign cmdLogic_dataFork_payload_size = io_input_ar_payload_size;
-  assign cmdLogic_dataFork_payload_burst = io_input_ar_payload_burst;
-  assign cmdLogic_dataFork_payload_lock = io_input_ar_payload_lock;
-  assign cmdLogic_dataFork_payload_cache = io_input_ar_payload_cache;
-  assign cmdLogic_dataFork_payload_qos = io_input_ar_payload_qos;
-  assign cmdLogic_dataFork_payload_prot = io_input_ar_payload_prot;
-  assign cmdLogic_dataFork_fire = (cmdLogic_dataFork_valid && cmdLogic_dataFork_ready);
-  assign io_output_ar_valid = cmdLogic_outputFork_valid;
-  assign cmdLogic_outputFork_ready = io_output_ar_ready;
-  assign io_output_ar_payload_addr = cmdLogic_outputFork_payload_addr;
-  assign io_output_ar_payload_region = cmdLogic_outputFork_payload_region;
-  assign io_output_ar_payload_burst = cmdLogic_outputFork_payload_burst;
-  assign io_output_ar_payload_lock = cmdLogic_outputFork_payload_lock;
-  assign io_output_ar_payload_cache = cmdLogic_outputFork_payload_cache;
-  assign io_output_ar_payload_qos = cmdLogic_outputFork_payload_qos;
-  assign io_output_ar_payload_prot = cmdLogic_outputFork_payload_prot;
-  assign cmdLogic_byteCount = _zz_cmdLogic_byteCount[9:0];
-  assign cmdLogic_incrLen = _zz_cmdLogic_incrLen[10 : 4];
-  always @(*) begin
-    io_output_ar_payload_size = 3'b100;
-    if(when_Axi4Upsizer_l108) begin
-      io_output_ar_payload_size = io_input_ar_payload_size;
-    end
-  end
-
-  assign io_output_ar_payload_len = {1'd0, cmdLogic_incrLen};
-  assign io_output_ar_payload_id = 4'b0000;
-  assign when_Axi4Upsizer_l108 = (io_input_ar_payload_len == 8'h0);
-  assign dataLogic_cmdPush_valid = cmdLogic_dataFork_valid;
-  assign cmdLogic_dataFork_ready = dataLogic_cmdPush_ready;
-  assign dataLogic_cmdPush_payload_startAt = cmdLogic_dataFork_payload_addr[3:0];
-  assign dataLogic_cmdPush_payload_endAt = _zz_dataLogic_cmdPush_payload_endAt[3:0];
-  assign dataLogic_cmdPush_payload_size = cmdLogic_dataFork_payload_size;
-  assign dataLogic_cmdPush_payload_id = cmdLogic_dataFork_payload_id;
-  assign dataLogic_cmdPush_ready = dataLogic_cmdPush_fifo_io_push_ready;
-  assign dataLogic_byteCounterNext = ({1'b0,dataLogic_byteCounter} + _zz_dataLogic_byteCounterNext);
-  assign dataLogic_cmdPush_fifo_io_pop_fire = (dataLogic_cmdPush_fifo_io_pop_valid && dataLogic_cmdPush_fifo_io_pop_ready);
-  assign dataLogic_cmdPush_fifo_io_pop_ready = (! dataLogic_busy);
-  assign io_input_r_fire = (io_input_r_valid && io_input_r_ready);
-  assign io_input_r_valid = (io_output_r_valid && dataLogic_busy);
-  assign io_input_r_payload_last = (io_output_r_payload_last && (dataLogic_byteCounter == dataLogic_byteCounterLast));
-  assign io_input_r_payload_resp = io_output_r_payload_resp;
-  assign io_input_r_payload_data = _zz_io_input_r_payload_data;
-  assign io_input_r_payload_id = dataLogic_id;
-  assign io_output_r_ready = ((dataLogic_busy && io_input_r_ready) && (io_input_r_payload_last || dataLogic_byteCounterNext[4]));
-  always @(posedge io_memoryClk) begin
-    if(ddrCd_logic_outputReset) begin
-      io_input_ar_fork2_logic_linkEnable_0 <= 1'b1;
-      io_input_ar_fork2_logic_linkEnable_1 <= 1'b1;
-      dataLogic_busy <= 1'b0;
-    end else begin
-      if(cmdLogic_outputFork_fire) begin
-        io_input_ar_fork2_logic_linkEnable_0 <= 1'b0;
-      end
-      if(cmdLogic_dataFork_fire) begin
-        io_input_ar_fork2_logic_linkEnable_1 <= 1'b0;
-      end
-      if(io_input_ar_ready) begin
-        io_input_ar_fork2_logic_linkEnable_0 <= 1'b1;
-        io_input_ar_fork2_logic_linkEnable_1 <= 1'b1;
-      end
-      if(dataLogic_cmdPush_fifo_io_pop_fire) begin
-        dataLogic_busy <= 1'b1;
-      end
-      if(io_input_r_fire) begin
-        if(io_input_r_payload_last) begin
-          dataLogic_busy <= 1'b0;
-        end
-      end
-    end
-  end
-
-  always @(posedge io_memoryClk) begin
-    if(dataLogic_cmdPush_fifo_io_pop_fire) begin
-      dataLogic_byteCounter <= dataLogic_cmdPush_fifo_io_pop_payload_startAt;
-      dataLogic_byteCounterLast <= dataLogic_cmdPush_fifo_io_pop_payload_endAt;
-      dataLogic_size <= dataLogic_cmdPush_fifo_io_pop_payload_size;
-      dataLogic_id <= dataLogic_cmdPush_fifo_io_pop_payload_id;
-    end
-    if(io_input_r_fire) begin
-      dataLogic_byteCounter <= dataLogic_byteCounterNext[3:0];
     end
   end
 
@@ -22347,13 +21308,13 @@ endmodule
 module StreamFifoCC_5 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
-  input  wire [31:0]   io_push_payload_data,
-  input  wire [3:0]    io_push_payload_strb,
+  input  wire [127:0]  io_push_payload_data,
+  input  wire [15:0]   io_push_payload_strb,
   input  wire          io_push_payload_last,
   output wire          io_pop_valid,
   input  wire          io_pop_ready,
-  output wire [31:0]   io_pop_payload_data,
-  output wire [3:0]    io_pop_payload_strb,
+  output wire [127:0]  io_pop_payload_data,
+  output wire [15:0]   io_pop_payload_strb,
   output wire          io_pop_payload_last,
   output wire [4:0]    io_pushOccupancy,
   output wire [4:0]    io_popOccupancy,
@@ -22363,12 +21324,12 @@ module StreamFifoCC_5 (
   input  wire          system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1
 );
 
-  reg        [36:0]   ram_spinal_port1;
+  reg        [144:0]  ram_spinal_port1;
   wire       [4:0]    popToPushGray_buffercc_io_dataOut;
   wire       [4:0]    pushToPopGray_buffercc_io_dataOut;
   wire       [4:0]    _zz_pushCC_pushPtrGray;
   wire       [3:0]    _zz_ram_port;
-  wire       [36:0]   _zz_ram_port_1;
+  wire       [144:0]  _zz_ram_port_1;
   wire       [4:0]    _zz_popCC_popPtrGray;
   reg                 _zz_1;
   wire       [4:0]    popToPushGray;
@@ -22400,14 +21361,14 @@ module StreamFifoCC_5 (
   wire                when_Stream_l375;
   wire                popCC_readPort_cmd_valid;
   wire       [3:0]    popCC_readPort_cmd_payload;
-  wire       [31:0]   popCC_readPort_rsp_data;
-  wire       [3:0]    popCC_readPort_rsp_strb;
+  wire       [127:0]  popCC_readPort_rsp_data;
+  wire       [15:0]   popCC_readPort_rsp_strb;
   wire                popCC_readPort_rsp_last;
-  wire       [36:0]   _zz_popCC_readPort_rsp_data;
+  wire       [144:0]  _zz_popCC_readPort_rsp_data;
   wire                popCC_readArbitation_translated_valid;
   wire                popCC_readArbitation_translated_ready;
-  wire       [31:0]   popCC_readArbitation_translated_payload_data;
-  wire       [3:0]    popCC_readArbitation_translated_payload_strb;
+  wire       [127:0]  popCC_readArbitation_translated_payload_data;
+  wire       [15:0]   popCC_readArbitation_translated_payload_strb;
   wire                popCC_readArbitation_translated_payload_last;
   wire                popCC_readArbitation_fire;
   reg        [4:0]    popCC_ptrToPush;
@@ -22416,7 +21377,7 @@ module StreamFifoCC_5 (
   wire                _zz_io_popOccupancy_1;
   wire                _zz_io_popOccupancy_2;
   wire                _zz_io_popOccupancy_3;
-  reg [36:0] ram [0:15];
+  reg [144:0] ram [0:15];
 
   assign _zz_pushCC_pushPtrGray = (pushCC_pushPtrPlus >>> 1'b1);
   assign _zz_ram_port = pushCC_pushPtr[3:0];
@@ -22481,9 +21442,9 @@ module StreamFifoCC_5 (
   assign popCC_readArbitation_valid = popCC_addressGen_rValid;
   assign popCC_readArbitation_payload = popCC_addressGen_rData;
   assign _zz_popCC_readPort_rsp_data = ram_spinal_port1;
-  assign popCC_readPort_rsp_data = _zz_popCC_readPort_rsp_data[31 : 0];
-  assign popCC_readPort_rsp_strb = _zz_popCC_readPort_rsp_data[35 : 32];
-  assign popCC_readPort_rsp_last = _zz_popCC_readPort_rsp_data[36];
+  assign popCC_readPort_rsp_data = _zz_popCC_readPort_rsp_data[127 : 0];
+  assign popCC_readPort_rsp_strb = _zz_popCC_readPort_rsp_data[143 : 128];
+  assign popCC_readPort_rsp_last = _zz_popCC_readPort_rsp_data[144];
   assign popCC_readPort_cmd_valid = popCC_addressGen_fire;
   assign popCC_readPort_cmd_payload = popCC_addressGen_payload;
   assign popCC_readArbitation_translated_valid = popCC_readArbitation_valid;
@@ -22806,13 +21767,13 @@ endmodule
 module StreamFifoCC_3 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
-  input  wire [31:0]   io_push_payload_data,
+  input  wire [127:0]  io_push_payload_data,
   input  wire [3:0]    io_push_payload_id,
   input  wire [1:0]    io_push_payload_resp,
   input  wire          io_push_payload_last,
   output wire          io_pop_valid,
   input  wire          io_pop_ready,
-  output wire [31:0]   io_pop_payload_data,
+  output wire [127:0]  io_pop_payload_data,
   output wire [3:0]    io_pop_payload_id,
   output wire [1:0]    io_pop_payload_resp,
   output wire          io_pop_payload_last,
@@ -22824,13 +21785,13 @@ module StreamFifoCC_3 (
   output wire          system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_synchronized_1
 );
 
-  reg        [38:0]   ram_spinal_port1;
+  reg        [134:0]  ram_spinal_port1;
   wire       [4:0]    popToPushGray_buffercc_io_dataOut;
   wire                system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc_io_dataOut;
   wire       [4:0]    pushToPopGray_buffercc_io_dataOut;
   wire       [4:0]    _zz_pushCC_pushPtrGray;
   wire       [3:0]    _zz_ram_port;
-  wire       [38:0]   _zz_ram_port_1;
+  wire       [134:0]  _zz_ram_port_1;
   wire       [4:0]    _zz_popCC_popPtrGray;
   reg                 _zz_1;
   wire       [4:0]    popToPushGray;
@@ -22864,14 +21825,14 @@ module StreamFifoCC_3 (
   wire                when_Stream_l375;
   wire                popCC_readPort_cmd_valid;
   wire       [3:0]    popCC_readPort_cmd_payload;
-  wire       [31:0]   popCC_readPort_rsp_data;
+  wire       [127:0]  popCC_readPort_rsp_data;
   wire       [3:0]    popCC_readPort_rsp_id;
   wire       [1:0]    popCC_readPort_rsp_resp;
   wire                popCC_readPort_rsp_last;
-  wire       [38:0]   _zz_popCC_readPort_rsp_data;
+  wire       [134:0]  _zz_popCC_readPort_rsp_data;
   wire                popCC_readArbitation_translated_valid;
   wire                popCC_readArbitation_translated_ready;
-  wire       [31:0]   popCC_readArbitation_translated_payload_data;
+  wire       [127:0]  popCC_readArbitation_translated_payload_data;
   wire       [3:0]    popCC_readArbitation_translated_payload_id;
   wire       [1:0]    popCC_readArbitation_translated_payload_resp;
   wire                popCC_readArbitation_translated_payload_last;
@@ -22882,7 +21843,7 @@ module StreamFifoCC_3 (
   wire                _zz_io_popOccupancy_1;
   wire                _zz_io_popOccupancy_2;
   wire                _zz_io_popOccupancy_3;
-  reg [38:0] ram [0:15];
+  reg [134:0] ram [0:15];
 
   assign _zz_pushCC_pushPtrGray = (pushCC_pushPtrPlus >>> 1'b1);
   assign _zz_ram_port = pushCC_pushPtr[3:0];
@@ -22955,10 +21916,10 @@ module StreamFifoCC_3 (
   assign popCC_readArbitation_valid = popCC_addressGen_rValid;
   assign popCC_readArbitation_payload = popCC_addressGen_rData;
   assign _zz_popCC_readPort_rsp_data = ram_spinal_port1;
-  assign popCC_readPort_rsp_data = _zz_popCC_readPort_rsp_data[31 : 0];
-  assign popCC_readPort_rsp_id = _zz_popCC_readPort_rsp_data[35 : 32];
-  assign popCC_readPort_rsp_resp = _zz_popCC_readPort_rsp_data[37 : 36];
-  assign popCC_readPort_rsp_last = _zz_popCC_readPort_rsp_data[38];
+  assign popCC_readPort_rsp_data = _zz_popCC_readPort_rsp_data[127 : 0];
+  assign popCC_readPort_rsp_id = _zz_popCC_readPort_rsp_data[131 : 128];
+  assign popCC_readPort_rsp_resp = _zz_popCC_readPort_rsp_data[133 : 132];
+  assign popCC_readPort_rsp_last = _zz_popCC_readPort_rsp_data[134];
   assign popCC_readPort_cmd_valid = popCC_addressGen_fire;
   assign popCC_readPort_cmd_payload = popCC_addressGen_payload;
   assign popCC_readArbitation_translated_valid = popCC_readArbitation_valid;
@@ -25997,191 +24958,6 @@ module UartCtrlTx (
       default : begin
       end
     endcase
-  end
-
-
-endmodule
-
-module StreamFifo_3 (
-  input  wire          io_push_valid,
-  output wire          io_push_ready,
-  input  wire [3:0]    io_push_payload_startAt,
-  input  wire [3:0]    io_push_payload_endAt,
-  input  wire [2:0]    io_push_payload_size,
-  input  wire [3:0]    io_push_payload_id,
-  output wire          io_pop_valid,
-  input  wire          io_pop_ready,
-  output wire [3:0]    io_pop_payload_startAt,
-  output wire [3:0]    io_pop_payload_endAt,
-  output wire [2:0]    io_pop_payload_size,
-  output wire [3:0]    io_pop_payload_id,
-  input  wire          io_flush,
-  output wire [2:0]    io_occupancy,
-  output wire [2:0]    io_availability,
-  input  wire          io_memoryClk,
-  input  wire          ddrCd_logic_outputReset
-);
-
-  reg        [14:0]   logic_ram_spinal_port1;
-  wire       [14:0]   _zz_logic_ram_port;
-  reg                 _zz_1;
-  wire                logic_ptr_doPush;
-  wire                logic_ptr_doPop;
-  wire                logic_ptr_full;
-  wire                logic_ptr_empty;
-  reg        [2:0]    logic_ptr_push;
-  reg        [2:0]    logic_ptr_pop;
-  wire       [2:0]    logic_ptr_occupancy;
-  wire       [2:0]    logic_ptr_popOnIo;
-  wire                when_Stream_l1248;
-  reg                 logic_ptr_wentUp;
-  wire                io_push_fire;
-  wire                logic_push_onRam_write_valid;
-  wire       [1:0]    logic_push_onRam_write_payload_address;
-  wire       [3:0]    logic_push_onRam_write_payload_data_startAt;
-  wire       [3:0]    logic_push_onRam_write_payload_data_endAt;
-  wire       [2:0]    logic_push_onRam_write_payload_data_size;
-  wire       [3:0]    logic_push_onRam_write_payload_data_id;
-  wire                logic_pop_addressGen_valid;
-  reg                 logic_pop_addressGen_ready;
-  wire       [1:0]    logic_pop_addressGen_payload;
-  wire                logic_pop_addressGen_fire;
-  wire                logic_pop_sync_readArbitation_valid;
-  wire                logic_pop_sync_readArbitation_ready;
-  wire       [1:0]    logic_pop_sync_readArbitation_payload;
-  reg                 logic_pop_addressGen_rValid;
-  reg        [1:0]    logic_pop_addressGen_rData;
-  wire                when_Stream_l375;
-  wire                logic_pop_sync_readPort_cmd_valid;
-  wire       [1:0]    logic_pop_sync_readPort_cmd_payload;
-  wire       [3:0]    logic_pop_sync_readPort_rsp_startAt;
-  wire       [3:0]    logic_pop_sync_readPort_rsp_endAt;
-  wire       [2:0]    logic_pop_sync_readPort_rsp_size;
-  wire       [3:0]    logic_pop_sync_readPort_rsp_id;
-  wire       [14:0]   _zz_logic_pop_sync_readPort_rsp_startAt;
-  wire                logic_pop_sync_readArbitation_translated_valid;
-  wire                logic_pop_sync_readArbitation_translated_ready;
-  wire       [3:0]    logic_pop_sync_readArbitation_translated_payload_startAt;
-  wire       [3:0]    logic_pop_sync_readArbitation_translated_payload_endAt;
-  wire       [2:0]    logic_pop_sync_readArbitation_translated_payload_size;
-  wire       [3:0]    logic_pop_sync_readArbitation_translated_payload_id;
-  wire                logic_pop_sync_readArbitation_fire;
-  reg        [2:0]    logic_pop_sync_popReg;
-  reg [14:0] logic_ram [0:3];
-
-  assign _zz_logic_ram_port = {logic_push_onRam_write_payload_data_id,{logic_push_onRam_write_payload_data_size,{logic_push_onRam_write_payload_data_endAt,logic_push_onRam_write_payload_data_startAt}}};
-  always @(posedge io_memoryClk) begin
-    if(_zz_1) begin
-      logic_ram[logic_push_onRam_write_payload_address] <= _zz_logic_ram_port;
-    end
-  end
-
-  always @(posedge io_memoryClk) begin
-    if(logic_pop_sync_readPort_cmd_valid) begin
-      logic_ram_spinal_port1 <= logic_ram[logic_pop_sync_readPort_cmd_payload];
-    end
-  end
-
-  always @(*) begin
-    _zz_1 = 1'b0;
-    if(logic_push_onRam_write_valid) begin
-      _zz_1 = 1'b1;
-    end
-  end
-
-  assign when_Stream_l1248 = (logic_ptr_doPush != logic_ptr_doPop);
-  assign logic_ptr_full = (((logic_ptr_push ^ logic_ptr_popOnIo) ^ 3'b100) == 3'b000);
-  assign logic_ptr_empty = (logic_ptr_push == logic_ptr_pop);
-  assign logic_ptr_occupancy = (logic_ptr_push - logic_ptr_popOnIo);
-  assign io_push_ready = (! logic_ptr_full);
-  assign io_push_fire = (io_push_valid && io_push_ready);
-  assign logic_ptr_doPush = io_push_fire;
-  assign logic_push_onRam_write_valid = io_push_fire;
-  assign logic_push_onRam_write_payload_address = logic_ptr_push[1:0];
-  assign logic_push_onRam_write_payload_data_startAt = io_push_payload_startAt;
-  assign logic_push_onRam_write_payload_data_endAt = io_push_payload_endAt;
-  assign logic_push_onRam_write_payload_data_size = io_push_payload_size;
-  assign logic_push_onRam_write_payload_data_id = io_push_payload_id;
-  assign logic_pop_addressGen_valid = (! logic_ptr_empty);
-  assign logic_pop_addressGen_payload = logic_ptr_pop[1:0];
-  assign logic_pop_addressGen_fire = (logic_pop_addressGen_valid && logic_pop_addressGen_ready);
-  assign logic_ptr_doPop = logic_pop_addressGen_fire;
-  always @(*) begin
-    logic_pop_addressGen_ready = logic_pop_sync_readArbitation_ready;
-    if(when_Stream_l375) begin
-      logic_pop_addressGen_ready = 1'b1;
-    end
-  end
-
-  assign when_Stream_l375 = (! logic_pop_sync_readArbitation_valid);
-  assign logic_pop_sync_readArbitation_valid = logic_pop_addressGen_rValid;
-  assign logic_pop_sync_readArbitation_payload = logic_pop_addressGen_rData;
-  assign _zz_logic_pop_sync_readPort_rsp_startAt = logic_ram_spinal_port1;
-  assign logic_pop_sync_readPort_rsp_startAt = _zz_logic_pop_sync_readPort_rsp_startAt[3 : 0];
-  assign logic_pop_sync_readPort_rsp_endAt = _zz_logic_pop_sync_readPort_rsp_startAt[7 : 4];
-  assign logic_pop_sync_readPort_rsp_size = _zz_logic_pop_sync_readPort_rsp_startAt[10 : 8];
-  assign logic_pop_sync_readPort_rsp_id = _zz_logic_pop_sync_readPort_rsp_startAt[14 : 11];
-  assign logic_pop_sync_readPort_cmd_valid = logic_pop_addressGen_fire;
-  assign logic_pop_sync_readPort_cmd_payload = logic_pop_addressGen_payload;
-  assign logic_pop_sync_readArbitation_translated_valid = logic_pop_sync_readArbitation_valid;
-  assign logic_pop_sync_readArbitation_ready = logic_pop_sync_readArbitation_translated_ready;
-  assign logic_pop_sync_readArbitation_translated_payload_startAt = logic_pop_sync_readPort_rsp_startAt;
-  assign logic_pop_sync_readArbitation_translated_payload_endAt = logic_pop_sync_readPort_rsp_endAt;
-  assign logic_pop_sync_readArbitation_translated_payload_size = logic_pop_sync_readPort_rsp_size;
-  assign logic_pop_sync_readArbitation_translated_payload_id = logic_pop_sync_readPort_rsp_id;
-  assign io_pop_valid = logic_pop_sync_readArbitation_translated_valid;
-  assign logic_pop_sync_readArbitation_translated_ready = io_pop_ready;
-  assign io_pop_payload_startAt = logic_pop_sync_readArbitation_translated_payload_startAt;
-  assign io_pop_payload_endAt = logic_pop_sync_readArbitation_translated_payload_endAt;
-  assign io_pop_payload_size = logic_pop_sync_readArbitation_translated_payload_size;
-  assign io_pop_payload_id = logic_pop_sync_readArbitation_translated_payload_id;
-  assign logic_pop_sync_readArbitation_fire = (logic_pop_sync_readArbitation_valid && logic_pop_sync_readArbitation_ready);
-  assign logic_ptr_popOnIo = logic_pop_sync_popReg;
-  assign io_occupancy = logic_ptr_occupancy;
-  assign io_availability = (3'b100 - logic_ptr_occupancy);
-  always @(posedge io_memoryClk) begin
-    if(ddrCd_logic_outputReset) begin
-      logic_ptr_push <= 3'b000;
-      logic_ptr_pop <= 3'b000;
-      logic_ptr_wentUp <= 1'b0;
-      logic_pop_addressGen_rValid <= 1'b0;
-      logic_pop_sync_popReg <= 3'b000;
-    end else begin
-      if(when_Stream_l1248) begin
-        logic_ptr_wentUp <= logic_ptr_doPush;
-      end
-      if(io_flush) begin
-        logic_ptr_wentUp <= 1'b0;
-      end
-      if(logic_ptr_doPush) begin
-        logic_ptr_push <= (logic_ptr_push + 3'b001);
-      end
-      if(logic_ptr_doPop) begin
-        logic_ptr_pop <= (logic_ptr_pop + 3'b001);
-      end
-      if(io_flush) begin
-        logic_ptr_push <= 3'b000;
-        logic_ptr_pop <= 3'b000;
-      end
-      if(logic_pop_addressGen_ready) begin
-        logic_pop_addressGen_rValid <= logic_pop_addressGen_valid;
-      end
-      if(io_flush) begin
-        logic_pop_addressGen_rValid <= 1'b0;
-      end
-      if(logic_pop_sync_readArbitation_fire) begin
-        logic_pop_sync_popReg <= logic_ptr_pop;
-      end
-      if(io_flush) begin
-        logic_pop_sync_popReg <= 3'b000;
-      end
-    end
-  end
-
-  always @(posedge io_memoryClk) begin
-    if(logic_pop_addressGen_ready) begin
-      logic_pop_addressGen_rData <= logic_pop_addressGen_payload;
-    end
   end
 
 

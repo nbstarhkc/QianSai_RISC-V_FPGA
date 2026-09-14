@@ -13,6 +13,8 @@
 
 # --- xsim (Vivado) 仿真工作目录与产物 ---
 /tests/xsim_work/
+# scratch xsim directories created while iterating on a testbench
+/tests/x*/
 *.jou
 *.pbw
 
@@ -48,3 +50,23 @@ desktop.ini
 
 # --- Efinity 工程运行时锁 ---
 .lock
+
+# --- Python caches and additional simulator scratch directories ---
+__pycache__/
+*.py[cod]
+**/xsim.dir/
+*.wdb
+*.pb
+/xelab.log
+/tests/bp/
+/tests/bs2/
+/tests/bsyn/
+/tests/bwr/
+/tests/integ/
+/tests/mx/
+/tests/pc/
+/tests/sc/
+/tests/sc7/
+/tests/schk/
+/tests/v720/
+/tests/vfix/

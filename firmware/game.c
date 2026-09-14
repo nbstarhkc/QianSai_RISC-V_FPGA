@@ -1,0 +1,49 @@
+/* Sapphire input adapter for the portable Kit simulation. */
+#include "game.h"
+#include "kit/save.h"
+#include "kit/demo.h"
+uint32_t score,level,kills,xp,xp_need,health,game_over,menu_open;
+int32_t player_x,player_y,cam_x,cam_y;
+uint32_t god_mode,sw_mode,auto_dodge_on,burst_cap=128,rx_count;
+uint32_t load_avg,load_peak,eng_mark;
+static uint8_t mask,board_mask;
+static void snapshot(void){
+ score=kg.gold;level=kg.level;kills=kg.kills;xp=kg.xp;xp_need=kg.xp_need;health=(uint32_t)kg.hp;
+ game_over=kg.scene==K_DEAD||kg.scene==K_WIN;menu_open=kg.scene!=K_RUN;
+ player_x=kg.x/KQ;player_y=kg.y/KQ;cam_x=kg.cam_x;cam_y=kg.cam_y;
+}
+void reset_game(void){kit_init(0x17853921);report("save_load=",(uint32_t)kit_save_load());report("save_gold=",ksave.gold);report("save_characters=",ksave.unlocked);snapshot();}
+void step_game(void){kg.invincible=(uint8_t)god_mode;kg.autopilot=(uint8_t)auto_dodge_on;kit_set_keys(mask|board_mask);if(kit_demo_mode)kit_demo_step();else kit_step();snapshot();}
+void auto_dodge(void){} /* Applied once by kit_step(). */
+uint32_t live_count(void){return kit_live_count();}
+uint32_t count_enemies(void){return kg.alive_enemies;}
+uint32_t count_bullets(void){return kg.alive_shots;}
+uint32_t count_drops(void){return kg.alive_drops;}
+void handle_input(void){
+ static uint8_t escape,prev_buttons;uint8_t pulse=0;
+ while((U(4)>>24)!=0u){char ch=(char)(U(0)&255u);rx_count++;
+  if(escape){
+   uint8_t next=(uint8_t)ch&15u,rising=next&~mask;mask=next;escape=0;
+   if(kg.scene!=K_RUN){if(rising&5u)kit_input('a');if(rising&10u)kit_input('d');}
+   continue;
+  }
+  if(ch=='*'){escape=1;continue;}
+  if(ch>='A'&&ch<='Z')ch=(char)(ch+'a'-'A');
+  if(ch=='v'||ch=='b'){kit_demo_begin(ch=='v'?1:2);continue;}
+  if(ch=='u'){blit_fence();affine_uncached^=1;continue;}
+  if(ch=='p'){grab_req=1;continue;}
+  if(ch=='t'){sw_mode=!sw_mode;continue;}
+  if(ch=='o'){auto_dodge_on=!auto_dodge_on;continue;}
+  if(ch=='g'){god_mode=!god_mode;continue;}
+  if(ch=='c'){burst_cap=burst_cap==128?32:128;B(0x48)=burst_cap;continue;}
+  if(ch=='r'){kit_demo_mode=0;kit_start(kg.character,kg.stage);continue;}
+  if(kg.scene==K_RUN){if(ch=='a')pulse|=1;if(ch=='d')pulse|=2;if(ch=='w')pulse|=4;if(ch=='s'||ch=='x')pulse|=8;}
+  if(kg.scene==K_MAIN)kit_demo_mode=0;
+  kit_input(ch);
+ }
+ uint8_t buttons=(uint8_t)(~REG(SYSTEM_GPIO_0_IO_CTRL))&7u,newly=buttons&~prev_buttons;prev_buttons=buttons;
+ if(kg.scene==K_RUN){board_mask=(buttons&3u)|pulse;if(newly&4u)kit_input('q');}
+ else{board_mask=0;if(newly&1u)kit_input('a');if(newly&2u)kit_input('d');if(newly&4u)kit_input('f');}
+ int saved_result=kit_save_poll();if(saved_result<0){kg.notice="SAVE FAILED";kg.notice_timer=150;}
+ snapshot();
+}

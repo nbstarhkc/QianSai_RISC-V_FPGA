@@ -139,6 +139,7 @@ task start;
 endtask
 
 integer i,x,y; reg [31:0] exp, got, fgp;
+integer px_off, cy;
 
 task init_mem;
  begin
@@ -249,6 +250,39 @@ initial begin
   else    begin if(got!==32'hdead_beef) begin $display("STRIDEFILL overran %0d,%0d %h",x,y,got); errors=errors+1; end end
  end
  $display("== stridefill: errors=%0d",errors);
+
+ // ---- 9) Page-boundary crossing destination (the board artifact geometry) ----
+ // A 32-word row written at a destination whose row straddles a 4 KiB page, with
+ // the source (sprite ROM, 4 KiB aligned) NOT straddling one. The engine splits
+ // the row at the destination page edge, so this exercises the split path that
+ // every other case here avoids. Source and expected are compared per pixel.
+ begin
+  // source rows never cross a page: 32 words at 256 B stride from a page-aligned
+  // base, so only the DESTINATION side straddles the 4 KiB edge.
+  for(y=0;y<32;y=y+1) for(x=0;x<32;x=x+1)
+   mem[idx(SPR+y*256+x*4)] = sprpx(x,y);
+  for(px_off=0;px_off<16;px_off=px_off+1) begin
+   cy = 3840+px_off*16;                 // page offset 3840..4080: row crosses 4K
+   for(y=0;y<32;y=y+1) for(x=0;x<32;x=x+1)
+    mem[idx(BG+cy+y*256+x*4)] = 32'hff223344;
+   wr(16'h0c,2);                        // copy
+   wr(16'h10,SPR); wr(16'h14,BG+cy);
+   wr(16'h18,32); wr(16'h1c,32);
+   wr(16'h20,256); wr(16'h24,256);
+   wr(16'h44,0);                        // keying OFF: 0x44 persists across cases,
+                                        // and sprpx has a keyed 4x4 block which
+                                        // would otherwise be correctly skipped
+   start;
+   for(y=0;y<32;y=y+1) for(x=0;x<32;x=x+1) begin
+    got=mem[idx(BG+cy+y*256+x*4)];
+    if(got!==sprpx(x,y)) begin
+     if(errors<10) $display("PAGECROSS off=%0d bad %0d,%0d got %h exp %h",px_off,x,y,got,sprpx(x,y));
+     errors=errors+1;
+    end
+   end
+  end
+  $display("== pagecross: errors=%0d",errors);
+ end
 
  if(errors==0) $display("PASS: fill/copy/blend/colorkey all match golden model");
  else          $display("FAIL: %0d mismatches",errors);

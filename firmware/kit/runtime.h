@@ -1,0 +1,67 @@
+/* Portable fixed-step Kit simulation: no MMIO, allocator, floating point or OS. */
+#ifndef KIT_RUNTIME_H
+#define KIT_RUNTIME_H
+#include "data.h"
+#define KE_MAX 384
+#define KP_MAX 192
+#define KD_MAX 512
+#define KFX_MAX 48
+#define KPROP_MAX 20
+#define K_MONEY 23
+#define KQ 256
+#define KVIEW_W 640
+#define KVIEW_H 360
+#ifdef KIT_HOST
+#define KDDR
+#else
+#define KDDR __attribute__((section(".ddr_bss")))
+#endif
+enum {K_MAIN,K_CHARACTER,K_STAGE,K_POWER,K_RUN,K_DRAFT,K_CHEST,K_PAUSE,K_DEAD,K_WIN,K_QUIT};
+typedef struct {
+ int32_t x,y;int16_t vx,vy,hp;uint16_t age,cd,burn,slow,freeze,hit;
+ uint16_t generation;uint8_t alive,type;
+} KEnemy;
+typedef struct {
+ int32_t x,y;int16_t vx,vy,target;uint16_t life,age,damage,radius,angle,speed,sprite;
+ uint8_t alive,skill,hops,buff,evolved;uint16_t visual_scale;uint32_t inside[(KE_MAX+31)/32];
+} KProjectile;
+typedef struct {int32_t x,y;uint32_t value;uint8_t alive,type,pull;} KDrop;
+typedef struct {int32_t x,y;uint16_t life,sprite;uint32_t value;} KEffect;
+typedef struct {int32_t x,y;uint8_t alive,fade;} KProp;
+typedef struct {uint32_t gold;uint8_t unlocked,level[14];} KSave;
+typedef struct {
+ uint32_t frame,random,kills,gold,xp,xp_need,saturation,spawned;
+ int32_t x,y,cam_x,cam_y;int16_t hp,maxhp,attribute[14];
+ uint16_t cooldown[9];uint8_t active_level[9],passive_level[14],evolved[9];
+ uint8_t scene,selection,character,stage,keys,facing,invincible,autopilot;
+ uint8_t offers[5],offer_count,return_scene,player_hit;uint16_t notice_timer;
+ const char *notice;uint32_t wave_budget[KIT_WAVES];uint16_t wave_pending[KIT_WAVES];
+ uint8_t wave_started[KIT_WAVES];uint32_t level,alive_enemies,alive_shots,alive_drops;
+} KState;
+extern KState kg;
+extern KSave ksave;
+extern KEnemy kenemies[KE_MAX];
+extern KProjectile kprojectiles[KP_MAX];
+extern KDrop kdrops[KD_MAX];
+extern KEffect keffects[KFX_MAX];
+extern KProp kprops[KPROP_MAX];
+void kit_init(uint32_t seed);
+void kit_start(uint8_t character,uint8_t stage);
+void kit_step(void);
+void kit_input(char key);
+void kit_set_keys(uint8_t mask);
+int kit_upgrade(unsigned id);
+void kit_open_draft(void);
+void kit_open_chest(void);
+void kit_collect(unsigned i);
+int kit_spawn(unsigned type,int32_t x,int32_t y);
+void kit_damage_enemy(unsigned i,unsigned damage,unsigned buff);
+void kit_damage_player(unsigned damage);
+unsigned kit_owned(unsigned passive);
+unsigned kit_offer_level(unsigned id);
+const char *kit_offer_name(unsigned id);
+uint16_t kit_offer_icon(unsigned id);
+int32_t kit_curve(const KitWave *wave,int32_t t);
+unsigned kit_nearest(int32_t x,int32_t y,unsigned exclude,unsigned max_distance);
+unsigned kit_live_count(void);
+#endif

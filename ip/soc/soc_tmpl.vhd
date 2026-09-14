@@ -165,7 +165,7 @@ port (
     io_ddrMasters_0_r_payload_last : out std_logic;
     io_ddrMasters_0_r_payload_resp : out std_logic_vector(1 downto 0);
     io_ddrMasters_0_r_payload_id : out std_logic_vector(3 downto 0);
-    io_ddrMasters_0_r_payload_data : out std_logic_vector(31 downto 0);
+    io_ddrMasters_0_r_payload_data : out std_logic_vector(127 downto 0);
     io_ddrMasters_0_r_ready : in std_logic;
     io_ddrMasters_0_r_valid : out std_logic;
     io_ddrMasters_0_ar_payload_prot : in std_logic_vector(2 downto 0);
@@ -185,8 +185,8 @@ port (
     io_ddrMasters_0_b_ready : in std_logic;
     io_ddrMasters_0_b_valid : out std_logic;
     io_ddrMasters_0_w_payload_last : in std_logic;
-    io_ddrMasters_0_w_payload_strb : in std_logic_vector(3 downto 0);
-    io_ddrMasters_0_w_payload_data : in std_logic_vector(31 downto 0);
+    io_ddrMasters_0_w_payload_strb : in std_logic_vector(15 downto 0);
+    io_ddrMasters_0_w_payload_data : in std_logic_vector(127 downto 0);
     io_ddrMasters_0_w_ready : out std_logic;
     io_ddrMasters_0_w_valid : in std_logic;
     io_ddrMasters_0_aw_payload_prot : in std_logic_vector(2 downto 0);

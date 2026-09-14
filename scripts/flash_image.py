@@ -1,0 +1,63 @@
+"""Store the separate application at Flash 0x200000 and optionally update FPGA boot.
+Verifies each write by reading it back. Uses JTAG Bridge, then restores the game
+bitstream over JTAG. A physical reset/power cycle is still needed to prove cold boot.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import zlib
+import struct
+from build_firmware import ROOT, BUILD, APP_BASE, APP_MAX, FLASH_OFFSET
+
+def decode_hex(path):
+    return bytes(int(line.strip(),16) for line in path.read_text().splitlines() if line.strip())
+
+def validate_app(data):
+    if len(data)<32: raise ValueError('Application header missing')
+    h=struct.unpack('<8I',data[:32])
+    if h[:4]!=(0x31505041,1,APP_BASE,APP_BASE) or not 0<h[4]<=APP_MAX or len(data)!=32+h[4]:
+        raise ValueError('Invalid application memory map or length')
+    if zlib.crc32(data[:28])!=h[7] or zlib.crc32(data[32:])!=h[5]:
+        raise ValueError('Application CRC mismatch')
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--configuration',action='store_true',help='also store FPGA+OCR bootloader at Flash address zero')
+    args=ap.parse_args()
+    ef=Path(os.environ['EFINITY_HOME']);pgm=ef/'pgm/bin/ftdi_pgm.bat'
+    bit=ROOT/'outflow/riscv_hdmi.bit';config=ROOT/'outflow/riscv_hdmi.hex'
+    app=(BUILD/'app.flash.bin').read_bytes();validate_app(app)
+    config_data=decode_hex(config)
+    if len(config_data)>FLASH_OFFSET:raise ValueError('FPGA configuration overlaps application slot')
+    if FLASH_OFFSET+len(app)>8*1024*1024:raise ValueError('Application exceeds physical 8 MiB Flash')
+    logdir=ROOT/'logs'/time.strftime('flash_%Y%m%d_%H%M%S');logdir.mkdir(parents=True)
+    app_hex=logdir/'app.hex';app_hex.write_text(''.join(f'{b:02X}\n' for b in app))
+    def run(params,name):
+        r=subprocess.run(['cmd.exe','/d','/c',str(pgm),*map(str,params)],cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=180)
+        text=r.stdout+r.stderr;(logdir/name).write_text(text,encoding='utf-8')
+        if r.returncode:raise RuntimeError(text[-3000:])
+        return text
+    targets=run(['--list_usb'],'usb.log')
+    urls=re.findall(r'url\[1\]:\s*(ftdi://0x0403:0x6011:[^\s]+/2)',targets)
+    if len(urls)!=1:raise RuntimeError('Expected one FT4232H JTAG interface')
+    common=['--url',urls[0],'--board_profile','Generic Board Profile Using FT4232H','--jtag_clock_freq','6000000']
+    run([ef/'pgm/fli/titanium/u10660A79.bit','-m','jtag',*common],'bridge.log')
+    writes=[(FLASH_OFFSET,app_hex,app,'app')]
+    if args.configuration:writes.append((0,config,config_data,'configuration'))
+    try:
+        for addr,path,expected,name in writes:
+            # Preserve the complete sectors touched by erase/write for recovery.
+            n=(len(expected)+65535)//65536*65536
+            run(['-m','jtag_bridge','--jtag_bridge_mode','read','--address',addr,'--num_bytes',n,'-o',logdir/(name+'_before.hex'),*common],name+'_backup.log')
+            run([path,'-m','jtag_bridge','--jtag_bridge_mode','all','--verify_method','hostx1','--address',addr,*common],name+'_write.log')
+            readback=logdir/(name+'_readback.hex')
+            run(['-m','jtag_bridge','--jtag_bridge_mode','read','--address',addr,'--num_bytes',len(expected),'-o',readback,*common],name+'_read.log')
+            if decode_hex(readback)!=expected:raise RuntimeError(name+' Flash readback mismatch')
+            print(f'{name}: {len(expected)} bytes stored at 0x{addr:08x}; readback identical.',flush=True)
+    finally:
+        run([bit,'-m','jtag',*common],'restore_fpga.log')
+    print('Flash images verified; game FPGA restored over JTAG. Logs:',logdir)
+if __name__=='__main__':main()

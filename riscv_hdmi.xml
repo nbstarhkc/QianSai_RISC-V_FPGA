@@ -7,6 +7,8 @@
     <efx:design_info def_veri_version="verilog_2k" def_vhdl_version="vhdl_2008" unified_flow="false" partition_interface_allowed_off_perimeter="true">
         <efx:top_module name="ddr3_example_top" />
         <efx:design_file name="rtl/blit_dma.v" version="default" library="default" />
+        <efx:design_file name="rtl/blit_queue.v" version="default" library="default" />
+        <efx:design_file name="rtl/pixel_operator.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_example_top.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_parameter.vh" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_top.v" version="default" library="default" />
@@ -25,6 +27,7 @@
         <efx:design_file name="rtl/ddr3_controller/lb2_axi_clk.v" version="default" library="default" />
         <efx:design_file name="rtl/video_scanout.v" version="default" library="default" />
         <efx:design_file name="rtl/axi_read_mux.v" version="default" library="default" />
+        <efx:design_file name="rtl/axi_bridge_128.v" version="default" library="default" />
         <efx:design_file name="rtl/hdmi/dvi_encoder.v" version="default" library="default" />
         <efx:design_file name="rtl/hdmi/encode.v" version="default" library="default" />
         <efx:top_vhdl_arch name="" />
