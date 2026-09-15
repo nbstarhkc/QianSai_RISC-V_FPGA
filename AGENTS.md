@@ -47,6 +47,15 @@
 **已修** `build_boot.ps1`（`tools/ram_init_new_geom.py` 是 python 版，注释里早有警告）。
 自检：`wc -l board/EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol0.bin` 应为 **512**。
 
+**第四个坑（本轮踩）：loader 的"应用槽"是烧进位流的 RAM 初始化里的，而它是所有镜像共用的同一份文件。**
+`build_boot.ps1 -Define "-DRR_BOOT_SLOT=0x390000u"` 编镜像 B 时会**覆盖** RAM 初始化；
+之后若只跑 `compile_bit`（不重跑 build_boot），编出来的位流就带着 B 的槽位 ——
+本轮 image0 因此变成"直接加载 0x390000 的游戏 app"，开机**跳过菜单直接进游戏**
+（用户看到的就是"开机没进应用中心"）。
+规矩：**每个镜像在 compile 之前必须重跑一次对应的 build_boot**；灌 Flash 前先用
+JTAG 看一眼启动横幅 `BOOT: image app 0x......` 确认槽位，再合并/烧写。
+（根治办法：让 loader 从 Flash 里的槽位表读自己的 app 槽，一份构建通吃所有镜像 —— 待做。）
+
 **另一个坑**：构建**不可复现** —— 同源码同 seed 编两次位流字节不同。交付的 `.bit/.hex`
 必须连 sha256 记录，别用"重编一遍对比"判身份。
 

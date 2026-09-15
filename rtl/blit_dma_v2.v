@@ -97,6 +97,8 @@ reg [31:0] cfg_flags;          // bit0 = affine 源坐标 wrap（平铺）
 // 应用中心：选定的启动镜像号 + 重配置触发电平（见 0xb4 写译码）
 reg [1:0] boot_cbsel;
 reg       boot_config;
+// 门铃/批次计数器（只读诊断，抓"引擎丢一批"的现行）
+reg [31:0] cnt_db_ok, cnt_db_q, cnt_db_drop, cnt_q_over, cnt_batch, cnt_pend_run;
 assign o_boot_cbsel  = boot_cbsel;
 assign o_boot_config = boot_config;
 reg [31:0] desc_base, desc_count;
@@ -480,6 +482,12 @@ always @* begin
   16'hac: prdata=32'h26091504; // hardware build revision (+boot center CBSEL/CONFIG)
   16'hb0: prdata=perf_overlap; // sampling cycles overlapping DDR read/mix/write
   16'hb4: prdata={22'b0,i_cfg_error_n,boot_config,6'b0,boot_cbsel}; // 应用中心：镜像号/触发/配置正常
+  16'hb8: prdata=cnt_db_ok;
+  16'hbc: prdata=cnt_db_q;
+  16'hc0: prdata=cnt_db_drop;
+  16'hc4: prdata=cnt_q_over;
+  16'hc8: prdata=cnt_batch;
+  16'hcc: prdata=cnt_pend_run;
   default: prdata=0;
  endcase
 end
@@ -512,6 +520,7 @@ always @(posedge clk) begin
   perf_overlap<=0;
   perf_enable<=7; burst_cap<=32;
   boot_cbsel<=0; boot_config<=0;
+  cnt_db_ok<=0; cnt_db_q<=0; cnt_db_drop<=0; cnt_q_over<=0; cnt_batch<=0; cnt_pend_run<=0;
   ext_enable<=0;
   pf_state<=0; pf_valid<=0; pf_error<=0; pf_index<=0; pf_beats<=0; pf_addr<=0;
   pf_buf<=0; a_dbuf<=0; a_have_dst<=0;
@@ -562,6 +571,7 @@ always @(posedge clk) begin
      end
      if(pwdata[2] && ddr_ready && desc_count>0) begin
       if(!busy) begin
+       cnt_db_ok<=cnt_db_ok+1;
        tex_valid<=0; large_valid<=0; tex_replace<=0;   // 新批开始：清纹理缓存标签
        done<=0; error<=0; error_code<=0; pixels<=0; cycles<=0;
        sequence_id<=sequence_id+1;
@@ -571,9 +581,11 @@ always @(posedge clk) begin
        state<=QF_AR;
       end else begin
        // 引擎忙：排队，当前批结束后自动启动（CPU 不必自旋等 idle）
+       cnt_db_q<=cnt_db_q+1;
+       if(pend_v) cnt_q_over<=cnt_q_over+1;   // 已在排队：这一批会被覆盖丢掉
        pend_v<=1'b1; pend_base<=desc_base; pend_count<=desc_count;
       end
-     end
+     end else if(pwdata[2]) cnt_db_drop<=cnt_db_drop+1;   // 门铃但 desc_count==0
     end
    endcase
   end
@@ -858,6 +870,7 @@ always @(posedge clk) begin
     state<=CHECK_MUL;
    end
    FIN_OK: begin
+     cnt_batch<=cnt_batch+1;
     dbeat<=0;qerror<=0;
     done<=1;
     if(in_queue) begin
@@ -867,6 +880,7 @@ always @(posedge clk) begin
     end else state<=PEND_CHK;
    end
    FIN_ERR: begin
+     cnt_batch<=cnt_batch+1;
     dbeat<=0;qerror<=0;
     done<=1; error<=1;
     if(in_queue) begin
@@ -878,6 +892,7 @@ always @(posedge clk) begin
    // 一批结束：若门铃期间有新批排队，就地启动（否则回 IDLE）
    PEND_CHK: begin
     if(pend_v) begin
+     cnt_pend_run<=cnt_pend_run+1;
      pend_v<=1'b0;
      tex_valid<=0; large_valid<=0; tex_replace<=0;   // 新批开始：清纹理缓存标签
      qf_base<=pend_base; qf_count<=pend_count;
