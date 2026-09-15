@@ -27,6 +27,7 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import sys
+import threading
 import time
 
 try:
@@ -67,7 +68,8 @@ BANNER = """
   空格            切换射击（激光开/关）
   M               切模式      P 截图      K 打爆 boss
   ESC 或 Q        退出
-* 键盘只在**这个窗口**是当前窗口时生效；切到别的窗口就自动停手。
+* 默认**始终发送**按键（不要求窗口在前台）—— 按 F12 可以随时暂停/继续。
+  想恢复"只在窗口前台时发键"（防误操作），用 --focus-only 启动。
 * 前提：板子上正在跑游戏（屏幕上能看到标题页/游戏画面）。如果刚烧过 Flash，
   板子会停在 flash-loader —— 断电重上电，或让我重新 deploy 一次。
   标题页里：左右键选关，M 切模式，回车开始（金色大格子是弹幕最密的演示关）。
@@ -109,20 +111,58 @@ def find_port(explicit=None):
 
 
 class Board:
+    """串口收发。读取放在独立线程里 —— 板端日志是间歇到达的，靠主循环每 2 秒轮询一次
+    会经常整个窗口拿不到完整行，从而误报“板子没日志”。"""
+
     def __init__(self, port):
         self.port = port
         self.s = None
+        self.lock = threading.Lock()
+        self.lines = []                 # 最近解析出的 tick 行（只留最后一条）
         self.buf = b""
+        self.last_data = 0.0            # 最后一次收到字节的时间
+        self.rx_bytes = 0
         self.open()
 
     def open(self):
         try:
-            self.s = serial.Serial(self.port, 115200, timeout=0)
+            s = serial.Serial(self.port, 115200, timeout=0.2)
+            self.s = s
+            self.last_data = time.time()
+            t = threading.Thread(target=self._reader, args=(s,), daemon=True)
+            t.start()
             return True
         except Exception as e:
             self.s = None
             print("串口打开失败 %s: %s" % (self.port, e))
             return False
+
+    def _reader(self, s):
+        buf = b""
+        while self.s is s:
+            try:
+                d = s.read(4096)
+            except Exception:
+                d = None
+            if d is None:
+                break
+            if not d:
+                continue
+            self.rx_bytes += len(d)
+            self.last_data = time.time()
+            buf += d
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                ln = raw.decode("ascii", "replace").replace("\r", "")
+                if "tick " in ln and " st " in ln:
+                    with self.lock:
+                        self.lines.append(ln)
+                        if len(self.lines) > 8:
+                            self.lines = self.lines[-4:]
+        try:
+            s.close()
+        except Exception:
+            pass
 
     def send(self, data):
         if self.s is None:
@@ -137,31 +177,13 @@ class Board:
                 pass
             self.s = None
 
-    def poll_log(self, max_s=1.0):
-        """读一点板端日志，返回最后一行 [rr] tick（用来在窗口里显示当前状态）。"""
-        if self.s is None:
-            return None
-        out = None
-        try:
-            d = self.s.read(8192)
-        except Exception:
-            try:
-                self.s.close()
-            except Exception:
-                pass
-            self.s = None
-            return None
-        if not d:
-            return None
-        self.buf += d
-        while b"\n" in self.buf:
-            raw, self.buf = self.buf.split(b"\n", 1)
-            ln = raw.decode("ascii", "replace").replace("\r", "")
-            if "tick " in ln and " st " in ln:
-                out = ln
-        if len(self.buf) > 65536:
-            self.buf = self.buf[-4096:]
-        return out
+    def poll_log(self):
+        """返回缓冲区里最后一行 tick（没有就返回 None）。"""
+        with self.lock:
+            return self.lines[-1] if self.lines else None
+
+    def silent_seconds(self):
+        return time.time() - self.last_data
 
 
 def foreground_is_console():
@@ -174,6 +196,10 @@ def foreground_is_console():
         hc = ctypes.windll.kernel32.GetConsoleWindow()
         if not hc:
             return True
+        # Windows 11 的默认终端是 Windows Terminal：GetConsoleWindow() 给的是一个
+        # 不可见的伪窗口，焦点判断无从谈起 —— 这时退化为“总是允许”，否则会静默不响应。
+        if not u32.IsWindowVisible(hc):
+            return True
         return u32.GetForegroundWindow() == hc
     except Exception:
         return True
@@ -183,17 +209,22 @@ def down(vk):
     return (u32.GetAsyncKeyState(vk) & 0x8000) != 0
 
 
-IGNORE_FOCUS = False
+FOCUS_ONLY = False
 
 def main():
     global IGNORE_FOCUS
     ap = argparse.ArgumentParser(description="用电脑键盘控制板上的 rRootage")
     ap.add_argument("--port", default=None, help="串口名，默认自动探测（通常 COM11）")
     ap.add_argument("--selftest", action="store_true", help="只发一次回车就退出（自检用）")
+    ap.add_argument("--focus-only", action="store_true",
+                    help="只在控制台窗口是前台窗口时才发键（默认始终发送）")
     ap.add_argument("--ignore-focus", action="store_true",
-                    help="不在这个窗口是前台时也发键（默认只在窗口前台时发，防误操作）")
+                    help="（已废弃，忽略；默认就是始终发送）")
     a = ap.parse_args()
-    IGNORE_FOCUS = bool(a.ignore_focus) or (os.environ.get("RR_KBD_IGNORE_FOCUS") == "1")
+    global FOCUS_ONLY
+    # 默认始终发送：Windows 11 默认终端是 Windows Terminal，GetConsoleWindow() 拿到的是
+    # 假句柄，用焦点判断会永远"不在前台"→ 一个键都发不出去（实测踩过）。
+    FOCUS_ONLY = bool(a.focus_only) or (os.environ.get("RR_KBD_FOCUS_ONLY") == "1")
 
     print(BANNER)
     port = find_port(a.port)
@@ -212,10 +243,26 @@ def main():
     prev = {}                          # 单发键：上次按下状态
     last_status = 0.0
     silent = 0
+    paused = False
+    was_focused = True
+    warned_silent = False
     try:
         while True:
             now = time.time()
-            focused = IGNORE_FOCUS or foreground_is_console()
+            if FOCUS_ONLY:
+                focused = foreground_is_console()
+            else:
+                focused = True
+            # F12 暂停/继续（不依赖焦点判断，自己掌握）
+            f12 = down(0x7B)
+            if f12 and not prev.get(0x7B):
+                paused = not paused
+                print("")
+                print("  == %s ==" % ("已暂停发送（再按 F12 继续）" if paused else "继续发送按键"))
+                print("")
+            prev[0x7B] = f12
+            if paused:
+                focused = False
 
             for vk, ch in VK.items():
                 if focused and down(vk):
@@ -243,22 +290,22 @@ def main():
                 ln = b.poll_log()
                 if ln:
                     print("  板端: %s" % ln[:110])
-                    silent = 0
-                else:
-                    silent += 1
-                    if silent == 3:
-                        print("")
-                        print("  !! 板子一直没有日志输出。可能原因：")
-                        print("     1) 刚跑过 flash_tool.py read/write（那会把 flash-loader 打进 FPGA，游戏停了）")
-                        print("        解决：重新部署 -> python tools/deploy_app.py firmware/build/game.bin --bit board/outflow/riscv_hdmi.bit")
-                        print("        或者干脆断电重上电（Flash 里已固化最新版）")
-                        print("     2) 串口不对（当前 %s）—— 用 --port COMxx 指定" % b.port)
-                        print("     3) 板子没上电 / USB 没插")
-                        print("")
-                if not focused:
-                    print("  (窗口不在前台，已暂停发送 —— 点一下这个窗口继续)")
+                    warned_silent = False
+                if b.silent_seconds() > 5.0 and not warned_silent:
+                    warned_silent = True
+                    print("")
+                    print("  !! 板子一直没有日志输出。可能原因：")
+                    print("     1) 刚跑过 flash_tool.py read/write（那会把 flash-loader 打进 FPGA，游戏停了）")
+                    print("        解决：重新部署 -> python tools/deploy_app.py firmware/build/game.bin --bit board/outflow/riscv_hdmi.bit")
+                    print("        或者干脆断电重上电（Flash 里已固化最新版）")
+                    print("     2) 串口不对（当前 %s）—— 用 --port COMxx 指定" % b.port)
+                    print("     3) 板子没上电 / USB 没插")
+                    print("")
+                if not focused and was_focused:
+                    print("  (已暂停发送 —— 按 F12 继续；或去掉 --focus-only)")
             else:
                 b.poll_log()
+            was_focused = focused
 
             time.sleep(0.010)
     except KeyboardInterrupt:
