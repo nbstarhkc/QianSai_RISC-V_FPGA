@@ -50,6 +50,15 @@
 **另一个坑**：构建**不可复现** —— 同源码同 seed 编两次位流字节不同。交付的 `.bit/.hex`
 必须连 sha256 记录，别用"重编一遍对比"判身份。
 
+**第三个坑（本轮实修）**：**任何在游戏之前 present 过的应用，都可能把游戏冻死。**
+扫描器 `0x04` bit0 = `enabled`（present 过一次就恒 1），front 停在最后 present 的那块；
+而游戏侧 `g_back_fb` 初值是 0 → 主循环里"别写正在扫描的缓冲"的自旋条件
+`enabled && back == front` 永远成立（若 front 恰好是 FB0）→ 死等：画面冻住、串口一条
+帧统计都不出（`CAL:` 那行还是有的，别把它当"跑起来了"）。
+修法（`sim/frame_sim.c`，只动帧调度）：启动时从当前 front 推 `g_back_fb/g_disp_fb` 并挑
+一块 ≠ front 的，自旋加 5 ms 兜底；`menu_main.c` 跳转前等 pending。**以后再有新 app
+present 后再跳转，注意这条。**
+
 ## 2026-09-15 第十二轮（本次追加，优先于下面的 09-15 交付记录）
 
 **状态**：位流 `board/outflow/riscv_hdmi.hex`（840874 行）+ 应用 `firmware/build/game.bin`
