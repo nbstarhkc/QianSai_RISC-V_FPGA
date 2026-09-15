@@ -78,3 +78,23 @@ python tools/deploy_app.py firmware/build/game.bin --bit deliver/riscv_hdmi_engi
 
 详细的实测数据与定位过程见 `AGENTS.md`（2026-09-15 各轮记录）与
 `docs/perf-results-2026091*.md`。
+## 已做过的回读校验（2026-09-15）
+
+在本板上用 `flash_tool.py read` 把两个区域读回来逐字节比对，结果：
+
+| 区域 | 回读长度 | 结论 |
+|---|---|---|
+| `0x380000` 应用区 | 515,588 B | 与 `game_flash.bin` **逐字节一致**（sha256 `66b268a3f97540fa…`）|
+| `0x000000` 位流区 | 843,105 B（镜像长度）| 与 `riscv_hdmi_engine.hex` 解码内容 **逐字节一致**（sha256 `f0f5595702d05988…`）|
+
+说明两点（免得后面有人困惑）：
+
+1. Flash 里存的是 **Efinity hex 文本**（开头是 `Version: 2026.1.132.4.5`），不是 `.bit` 二进制。
+   `flash_tool.py write 0x0 <hex> <行数>` 那个数字是**镜像字节数**（= hex 文件的行数），
+   本版是 **843105**。别拿它跟 `riscv_hdmi_engine.bit` 的 2,529,255 B 比大小。
+2. 位流镜像之后的 `0xCE000` 附近还留着 **6,619 B** 的旧镜像残渣（超出镜像声明长度，
+   配置控制器不会读它，无害）。想彻底干净可以先 `python flash_tool.py erase 0xCE000 65536` 再写位流。
+
+**仍未验证的一项**：真实断电后 FPGA 从 Flash 配置位流这条路径。本板的“冷启动”验证是用 JTAG
+先把位流打进去、再让片上 loader 走 Flash 路径读**应用**（`BOOT: running application from SPI flash`），
+所以**应用**那条路是验过的，**位流**那条路需要真的拔电/复位一次才能确认。
