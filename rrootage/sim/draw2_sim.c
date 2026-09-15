@@ -37,6 +37,7 @@ static int    g_cmds = 0;
 static void push_cmd(const uint32_t d[20]);
 
 D2Stats d2_stats;
+uint32_t g_nopush_cmds;
 
 /* 预烘的碎片线段（白线 × fragColors[cp]） */
 static int g_frag_cell[8][2];      /* [cp][cidx] -> cells 下标，-1 = 无 */
@@ -403,6 +404,7 @@ void d2_stats_reset(void)
 
 /* 描述符预检（照 RTL 的 *_ok 规则）。板端 bml/foe 用的地址/尺寸一旦越界，引擎会用
  * error 1 拒掉整条命令；把它在发射侧打出来，就不用靠猜是"哪条命令、哪个字段"。 */
+#ifdef RR_DESC_CHECK
 static int desc_problem(const uint32_t d[20], uint32_t* end_out)
 {
     uint32_t op = d[0], src = d[1], dst = d[2], w = d[3], h = d[4];
@@ -438,6 +440,7 @@ static int desc_problem(const uint32_t d[20], uint32_t* end_out)
     }
     return 0;
 }
+#endif
 
 static void push_cmd(const uint32_t d[20])
 {
@@ -445,7 +448,14 @@ static void push_cmd(const uint32_t d[20])
     uint32_t _tp = d2_tick();
 #endif
     if (blit2.desc_count >= 4096) die("descriptor ring overflow (4096 cmds/frame)");
-    {
+#ifdef RR_NO_PUSH
+    {   /* 诊断专用：只算几何不写描述符，用来分离“几何计算”与“描述符写 DDR”的代价 */
+        extern uint32_t g_nopush_cmds; g_nopush_cmds++; return; }
+#endif
+#ifdef RR_DESC_CHECK
+    {   /* 描述符合法性自检：诊断用。生产路径不跑 —— 每条命令一次 64 位乘除 + 6 个范围判断，
+         * 几百条/帧纯属白花（这些命令是本程序生成的，不是外部输入）。
+         * 需要时用 -DRR_DESC_CHECK 编译。 */
         uint32_t end = 0;
         int why = desc_problem(d, &end);
         if (why)
@@ -455,6 +465,7 @@ static void push_cmd(const uint32_t d[20])
                     (int)blit2.desc_count, why, d[0], d[1], d[2], d[3], d[4], d[5], d[6],
                     d[16], d[17], d[18] & 7u, d[19], end);
     }
+#endif
     blit2_desc_write((int)blit2.desc_count, d);
     blit2.desc_count++;
     g_cmds++;
@@ -879,8 +890,10 @@ void d2_square(float x1, float y1, float z1, float x2, float y2, float z2,
                float x3, float y3, float z3, float x4, float y4, float z4,
                int r, int g, int b)
 {
-    /* 仿射把三角形映射成三角形：四边形拆两个三角，各一次 tri_unit 贴图 */
-    const D2Cell* tri = d2_cell("tri_unit");
+    /* 仿射把三角形映射成三角形：四边形拆两个三角，各一次 tri_unit 贴图。
+     * 用启动时缓存好的 g_tri_c —— 原来这里每次调 d2_cell()，那是 85 个 cell 的线性
+     * strcmp；d2_square 每帧 56 次调用 × 2 个三角 = 112 次查找，是 boss 段的主要开销。 */
+    const D2Cell* tri = g_tri_c;
     float vx[4], vy[4];
     int i;
     (void)r; (void)g; (void)b;

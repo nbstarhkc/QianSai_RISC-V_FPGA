@@ -13,6 +13,13 @@
 #define BOSS_SIM_NO_MAIN
 #ifdef RR_BOARD
 #include "rr_board.h"
+
+#ifdef RR_BOSS_PROF
+uint32_t g_bp_wing, g_bp_line, g_bp_star, g_bp_core;
+static inline uint32_t bp_tick(void) { return blit2_hal_tick(); }
+#else
+static inline uint32_t bp_tick(void) { return 0u; }
+#endif
 #include "blit2.h"      /* 板端驱动头：blit2_hal_read / SCANOUT_APB_BASE（scanout 诊断用） */
 #include <math.h>
 #endif
@@ -69,13 +76,14 @@ static void init_stage_state(int stg)
  * moveBoss 会把 boss.r/g/b 改成 (shape.r/2, 255, shape.b/2)，整只 boss 连翼板一起闪绿。
  * 写成常量 240,240,120 会让翼板不跟着闪（骨架线恰好等于常量所以看不出来）。 */
 static void draw_wing_engine(BossTree* bt, int j, float x1, float y1, float z1,
-                             float x2, float y2, float z2, double sz)
+                             float x2, float y2, float z2, float sz)
 {
     int i;
-    if (sz <= 0.001) return;
+    if (sz <= 0.001f) return;
     for (i = 0; i < bt->wing[j].wingNum; i++) {
-        float ax0 = (float)QD(bt->wing[j].x[i][0]), ay0 = (float)QD(bt->wing[j].y[i][0]), az0 = (float)QD(bt->wing[j].z[i][0]);
-        float ax1 = (float)QD(bt->wing[j].x[i][1]), ay1 = (float)QD(bt->wing[j].y[i][1]), az1 = (float)QD(bt->wing[j].z[i][1]);
+        /* 读 float 镜像：原来每角一次 (float)int64 = libgcc __floatdisf（软件）*/
+        float ax0 = bt->wing[j].fx[i][0], ay0 = bt->wing[j].fy[i][0], az0 = bt->wing[j].fz[i][0];
+        float ax1 = bt->wing[j].fx[i][1], ay1 = bt->wing[j].fy[i][1], az1 = bt->wing[j].fz[i][1];
         d2_square(x2, y2, z2, x1, y1, z1,
                   x1 + ax0 * (float)sz, y1 + ay0 * (float)sz, z1 + az0 * (float)sz,
                   x2 + ax1 * (float)sz, y2 + ay1 * (float)sz, z2 + az1 * (float)sz,
@@ -84,13 +92,13 @@ static void draw_wing_engine(BossTree* bt, int j, float x1, float y1, float z1,
 }
 
 static void draw_ewing_engine(BossTree* bt, int j, float x1, float y1, float z1,
-                              float x2, float y2, float z2, double sz)
+                              float x2, float y2, float z2, float sz)
 {
     int i;
-    if (sz <= 0.001) return;
+    if (sz <= 0.001f) return;
     for (i = 0; i < bt->eWing[j].wingNum; i++) {
-        float ax0 = (float)QD(bt->eWing[j].x[i][0]), ay0 = (float)QD(bt->eWing[j].y[i][0]), az0 = (float)QD(bt->eWing[j].z[i][0]);
-        float ax1 = (float)QD(bt->eWing[j].x[i][1]), ay1 = (float)QD(bt->eWing[j].y[i][1]), az1 = (float)QD(bt->eWing[j].z[i][1]);
+        float ax0 = bt->eWing[j].fx[i][0], ay0 = bt->eWing[j].fy[i][0], az0 = bt->eWing[j].fz[i][0];
+        float ax1 = bt->eWing[j].fx[i][1], ay1 = bt->eWing[j].fy[i][1], az1 = bt->eWing[j].fz[i][1];
         d2_square(x2, y2, z2, x1, y1, z1,
                   x1 + ax0 * (float)sz, y1 + ay0 * (float)sz, z1 + az0 * (float)sz,
                   x2 + ax1 * (float)sz, y2 + ay1 * (float)sz, z2 + az1 * (float)sz,
@@ -169,6 +177,9 @@ static void draw_background(void)
 static void draw_boss_engine(void)
 {
     int t, j, k;
+#ifdef RR_BOSS_PROF
+    uint32_t bp_t0 = bp_tick();
+#endif
     int state = boss.state, stateCnt = boss.stateCnt;
     float bdf = (float)bossShape.diffuse;
     float bxw = (float)boss.x / FIELD_SCREEN_RATIO;
@@ -191,8 +202,8 @@ static void draw_boss_engine(void)
             float fq;
             /* boss.cc: x2 = x + bt->x[j+1]（x = boss.x/RATIO），y2 = y - bt->y[j+1]
              * （y = -boss.y/RATIO，世界 y 向上）；bt->y 是"向下"的树坐标。 */
-            x1 = bxw + (float)QD(bt->x[j]);     y1 = byw - (float)QD(bt->y[j]);     z1 = (float)QD(bt->z[j]);
-            x2 = bxw + (float)QD(bt->x[j + 1]); y2 = byw - (float)QD(bt->y[j + 1]); z2 = (float)QD(bt->z[j + 1]);
+            x1 = bxw + bt->fp[j][0];     y1 = byw - bt->fp[j][1];     z1 = bt->fp[j][2];
+            x2 = bxw + bt->fp[j + 1][0]; y2 = byw - bt->fp[j + 1][1]; z2 = bt->fp[j + 1][2];
             if (state == CREATING) {
                 fq = (float)crBpl / 256.0f;
                 if (j == crBpn) {
@@ -209,7 +220,13 @@ static void draw_boss_engine(void)
                                                    (float)crBpl / 128.0f);
             } else if (state == ATTACKING || state == LAST_ATTACK || state == DESTROIED) {
                 d2_line(x1, y1, z1, x2, y2, z2, 240, 240, 120, 240);
-                draw_wing_engine(bt, j, x1, y1, z1, x2, y2, z2, QD(bt->wing[j].size));
+#ifdef RR_BOSS_PROF
+                { uint32_t bp_t0 = bp_tick();
+                draw_wing_engine(bt, j, x1, y1, z1, x2, y2, z2, qd_of(bt->wing[j].size));
+                g_bp_wing += bp_tick() - bp_t0; }
+#else
+                draw_wing_engine(bt, j, x1, y1, z1, x2, y2, z2, qd_of(bt->wing[j].size));
+#endif
             }
             if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
                 float df = (float)bt->diffuse;
@@ -219,9 +236,9 @@ static void draw_boss_engine(void)
         }
         /* 端点 + eWing */
         {
-            float lx = bxw + (float)QD(bt->x[bpn]), ly = byw - (float)QD(bt->y[bpn]), lz = (float)QD(bt->z[bpn]);
+            float lx = bxw + bt->fp[bpn][0], ly = byw - bt->fp[bpn][1], lz = bt->fp[bpn][2];
             for (j = 0; j < bt->epNum; j++) {
-                float ex = bxw + (float)QD(bt->ex[j]), ey = byw - (float)QD(bt->ey[j]), ez = (float)QD(bt->ez[j]);
+                float ex = bxw + bt->fex[j][0], ey = byw - bt->fex[j][1], ez = bt->fex[j][2];
                 if (state == CREATING) {
                     if (crBpn == bpn) {
                         d2_line_part(lx, ly, lz, ex, ey, ez, 240, 240, 120, 220, crBpl);
@@ -233,7 +250,7 @@ static void draw_boss_engine(void)
                                                         (float)crBpl / 128.0f);
                 } else if (state == ATTACKING || state == LAST_ATTACK || state == DESTROIED) {
                     d2_line(lx, ly, lz, ex, ey, ez, 240, 240, 120, 220);
-                    draw_ewing_engine(bt, j, lx, ly, lz, ex, ey, ez, QD(bt->eWing[j].size));
+                    draw_ewing_engine(bt, j, lx, ly, lz, ex, ey, ez, qd_of(bt->eWing[j].size));
                 }
                 if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
                     float df = (float)bt->diffuse;
@@ -244,6 +261,9 @@ static void draw_boss_engine(void)
     }
     d2_core(bxw, byw, boss.cnt, boss.r, boss.g, boss.b);
     (void)k;
+#ifdef RR_BOSS_PROF
+    g_bp_core += bp_tick() - bp_t0;
+#endif
 }
 
 #ifdef RR_BOARD
@@ -278,8 +298,15 @@ uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
 #endif
 uint32_t g_sec[16];
 static uint32_t g_sec_t;
-#define SEC(i)  do { uint32_t _t = blit2_hal_tick(); g_sec[i]   += _t - g_sec_t; g_sec_t = _t; } while (0)
-#define SECU(i) do { uint32_t _t = blit2_hal_tick(); g_sec[8+(i)] += _t - g_sec_t; g_sec_t = _t; } while (0)
+/* 时间源：默认 CLINT（墙钟 10ns/tick）；-DRR_SEC_RDCYCLE 改用 CPU 的 rdcycle。
+ * 两者差异巨大 ⇒ CLINT 读被总线仲裁拖慢，分节数据量的是墙钟而不是 CPU 忙碌。 */
+#ifdef RR_SEC_RDCYCLE
+static inline uint32_t sec_clock(void) { uint32_t c; __asm__ volatile("rdcycle %0" : "=r"(c)); return c; }
+#else
+static inline uint32_t sec_clock(void) { return blit2_hal_tick(); }
+#endif
+#define SEC(i)  do { uint32_t _t = sec_clock(); g_sec[i]   += _t - g_sec_t; g_sec_t = _t; } while (0)
+#define SECU(i) do { uint32_t _t = sec_clock(); g_sec[8+(i)] += _t - g_sec_t; g_sec_t = _t; } while (0)
 #else
 #include <time.h>
 static double g_sec_us[16];
@@ -294,7 +321,7 @@ static void render_frame(void)
     int i;
     d2_begin_frame(blit2_fb(g_back_fb));
 #ifdef RR_BOARD
-    g_sec_t = blit2_hal_tick();
+    g_sec_t = sec_clock();
 #else
     g_sec_clk = clock();
 #endif
@@ -311,7 +338,26 @@ static void render_frame(void)
 #ifdef RR_BG_AUDIT
     return;
 #endif
+#ifdef RR_BOSS_TWICE
+{   /* 同一帧画两遍：第二遍数据已在 D-cache 里 —— 若快得多，说明这段是内存延迟瓶颈 */
+    static uint32_t bs1, bs2, bs2n;
+    uint32_t tA = blit2_hal_tick();
     draw_boss_engine();
+    uint32_t tB = blit2_hal_tick();
+    uint32_t sv = blit2.desc_count;
+    draw_boss_engine();
+    uint32_t tC = blit2_hal_tick();
+    blit2.desc_count = sv;
+    bs1 += tB - tA; bs2 += tC - tB; bs2n++;
+    if ((bs2n & 31u) == 0u) {
+        rr_printf("[rr] BOSS 冷 %u us / 热 %u us\n",
+                  (unsigned)(bs1 / (100u * 32u)), (unsigned)(bs2 / (100u * 32u)));
+        bs1 = bs2 = 0u;
+    }
+}
+#else
+    draw_boss_engine();
+#endif
     SEC(1);
     /* drawLasers（原版 TITLE/GAMEOVER 不画自机相关的东西） */
 #ifdef RR_BOARD
@@ -643,6 +689,44 @@ int rr_game_main(void)
     rr_begin_stage(RR_STAGE, RR_MODE);
     g_status = ST_INGAME;
 #endif
+#ifdef RR_BENCH_DRAW
+    {   /* 每次调用的真实周期：分批跑，避免描述符环溢出（每批 200 条）*/
+        uint32_t b0, b1; int bi, k;
+        unsigned per = 200u;
+        d2_begin_frame(blit2_fb(0));
+        (void)k;
+        /* d2_line：一条骨架线 */
+        b0 = blit2_hal_tick();
+        for (bi = 0; bi < 5; bi++) {
+            blit2.desc_count = 0;
+            for (k = 0; k < (int)per; k++)
+                d2_line(320.0f + k, 240.0f, 0.0f, 360.0f + k, 260.0f, 0.0f, 240,240,120, 240);
+        }
+        b1 = blit2_hal_tick();
+        rr_printf("[rr] BENCH d2_line: %u cycle/call\n", (unsigned)((b1 - b0) / (per * 5u) / 10u));
+        /* d2_square：翼板四边形（2 个三角）*/
+        b0 = blit2_hal_tick();
+        for (bi = 0; bi < 5; bi++) {
+            blit2.desc_count = 0;
+            for (k = 0; k < (int)per; k++)
+                d2_square(300.0f + k, 200.0f, 0.0f, 340.0f + k, 200.0f, 0.0f,
+                          300.0f + k, 230.0f, 0.0f, 340.0f + k, 230.0f, 0.0f, 240,240,120);
+        }
+        b1 = blit2_hal_tick();
+        rr_printf("[rr] BENCH d2_square: %u cycle/call\n", (unsigned)((b1 - b0) / (per * 5u) / 10u));
+        /* d2_star：端点光晕（emit_cell_ang 整数路径）*/
+        b0 = blit2_hal_tick();
+        for (bi = 0; bi < 5; bi++) {
+            blit2.desc_count = 0;
+            for (k = 0; k < (int)per; k++)
+                d2_star(0, 300.0f + k, 200.0f, 0.0f, 200, 200, 200, 0.3f);
+        }
+        b1 = blit2_hal_tick();
+        rr_printf("[rr] BENCH d2_star: %u cycle/call\n", (unsigned)((b1 - b0) / (per * 5u) / 10u));
+        blit2.desc_count = 0;
+        d2_begin_frame(blit2_fb(0));
+    }
+#endif
     /* CPU/引擎并行：双描述符环交替。第 N 帧的命令在引擎还在画第 N-1 帧时就建好，
      * 敲门铃只需要等引擎空闲（门铃必须 !busy），present 的是上一帧（它已经画完）。
      * 于是 CPU 的建命令时间被藏进引擎的执行时间里。 */
@@ -751,7 +835,7 @@ int rr_game_main(void)
         nstep = 1;
 #endif
         for (istep = 0; istep < nstep; istep++, tick++) {
-        g_sec_t = blit2_hal_tick();   /* 本逻辑步基准：帧间的 render/submit/present 不算进来 */
+        g_sec_t = sec_clock();   /* 本逻辑步基准 */
         if (g_kill_req) { g_kill_req = 0; destroyBoss(); }
         /* ---- 壳的状态机（rr.c: move() 的 status 分支） ---- */
         switch (g_status) {
@@ -1052,6 +1136,12 @@ int rr_game_main(void)
                       (unsigned)(g_sec[10] / (100u * nwin)), (unsigned)(g_sec[11] / (100u * nwin)),
                       (unsigned)(g_sec[12] / (100u * nwin)), (unsigned)(g_sec[13] / (100u * nwin)),
                       (unsigned)(g_sec[14] / (100u * nwin)));
+#ifdef RR_BOSS_PROF
+            rr_printf("[rr]  boss prof us/帧: wing %u 其余(线/星/core) %u\n",
+                      (unsigned)(g_bp_wing / (100u * nwin)),
+                      (unsigned)(g_bp_core / (100u * nwin)));
+            g_bp_wing = g_bp_line = g_bp_star = g_bp_core = 0u;
+#endif
 #ifdef RR_FRAG_PROF
             rr_printf("[rr]  frag prof: fragdraw %u seg %u t_line %u us t_ec %u us\n",
                       (unsigned)(g_n_fragdraw / nwin), (unsigned)(g_n_seg / nwin),

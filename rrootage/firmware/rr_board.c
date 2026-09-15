@@ -406,7 +406,7 @@ void blit2_init(void)
         blit2_caps = blit2_hal_read(BLIT2_APB_BASE+0xa4u);
         blit2_ext_features=RR_EXT_FEATURES & blit2_caps;
         blit2_hal_write(BLIT2_APB_BASE+0xa8u,blit2_ext_features);
-        rr_printf("[rr] hw %x ext %u\n",blit2_hal_read(BLIT2_APB_BASE+0xacu),blit2_ext_features);
+        rr_printf("[rr] hw %x ext %u caps %x id %x st %x\n",blit2_hal_read(BLIT2_APB_BASE+0xacu),blit2_ext_features,blit2_caps,blit2_hal_read(BLIT2_APB_BASE+0x98u),blit2_hal_read(BLIT2_APB_BASE+0x04u));
     }
     if ((blit2_hal_read(BLIT2_APB_BASE + 0x98u) & ~3u) == 0x52525030u)
 #ifdef RR_NO_RENDER_OPT
