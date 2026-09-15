@@ -52,6 +52,13 @@ module blit_dma_v2(
  input wire [31:0] pwdata,
  output reg [31:0] prdata,
  output wire pready, pslverror, irq,
+ // —— 开机"应用中心"：把器件配置控制器暴露给 CPU ——
+ // 写 0xb4（bits[31:16]=0xB007）: bit[1:0]=cfg_CBSEL 目标镜像号, bit8=1 拉高
+ // cfg_CONFIG 让 FPGA 从 SPI Flash 自我重配置到该镜像。i_cfg_error_n 是配置
+ // 控制器的 cfg_ERROR（低有效，1=正常），只做回读诊断。
+ output wire [1:0] o_boot_cbsel,
+ output wire       o_boot_config,
+ input  wire       i_cfg_error_n,
  output wire [31:0] m_awaddr,
  output wire [7:0] m_awlen,
  output wire m_awvalid, input wire m_awready,
@@ -87,6 +94,11 @@ reg [31:0] cfg_m00, cfg_m01, cfg_m10, cfg_m11, cfg_u0, cfg_v0;
 reg [31:0] cfg_sw, cfg_sh;
 reg [2:0] cfg_afop;
 reg [31:0] cfg_flags;          // bit0 = affine 源坐标 wrap（平铺）
+// 应用中心：选定的启动镜像号 + 重配置触发电平（见 0xb4 写译码）
+reg [1:0] boot_cbsel;
+reg       boot_config;
+assign o_boot_cbsel  = boot_cbsel;
+assign o_boot_config = boot_config;
 reg [31:0] desc_base, desc_count;
 // 门铃时锁存的队列基址/条数：CPU 可在引擎执行当前批时把下一批的 desc_base/
 // desc_count 写好（双环交替），从而 CPU 与引擎并行、不再空等。
@@ -463,10 +475,11 @@ always @* begin
   16'h9c: prdata={24'b0,burst_cap};
   16'h98: prdata=32'h52525033; // RRP3: configurable bursts + affine read-ahead
   16'ha0: prdata=32'h52525034; // RRP4 extension header; retain RRP3 legacy controls
-  16'ha4: prdata=32'hf; // bit3 = doorbell queue (accept queue_go while busy)
+  16'ha4: prdata=32'h1f; // bit3 = doorbell queue; bit4 = boot center (CBSEL/CONFIG)
   16'ha8: prdata={29'b0,ext_enable};
-  16'hac: prdata=32'h26091503; // hardware build revision (+doorbell queue)
+  16'hac: prdata=32'h26091504; // hardware build revision (+boot center CBSEL/CONFIG)
   16'hb0: prdata=perf_overlap; // sampling cycles overlapping DDR read/mix/write
+  16'hb4: prdata={22'b0,i_cfg_error_n,boot_config,6'b0,boot_cbsel}; // 应用中心：镜像号/触发/配置正常
   default: prdata=0;
  endcase
 end
@@ -498,6 +511,7 @@ always @(posedge clk) begin
   perf_tex_hit<=0; perf_tex_miss<=0; perf_skip<=0; perf_ar<=0; perf_aw<=0;
   perf_overlap<=0;
   perf_enable<=7; burst_cap<=32;
+  boot_cbsel<=0; boot_config<=0;
   ext_enable<=0;
   pf_state<=0; pf_valid<=0; pf_error<=0; pf_index<=0; pf_beats<=0; pf_addr<=0;
   pf_buf<=0; a_dbuf<=0; a_have_dst<=0;
@@ -534,6 +548,8 @@ always @(posedge clk) begin
     16'h9c: if(pwdata==32 || pwdata==64 || pwdata==128) burst_cap<=pwdata[7:0];
     16'h94: begin perf_enable<=pwdata[2:0]; tex_valid<=0;large_valid<=0; end
     16'ha8: begin ext_enable<=pwdata[2:0];tex_valid<=0;large_valid<=0;tex_replace<=0;end
+    // 应用中心：选镜像 + 触发重配置。magic 保护：不是 0xB007 的高 16 位就整条忽略。
+    16'hb4: if(pwdata[31:16]==16'hB007) begin boot_cbsel<=pwdata[1:0]; boot_config<=pwdata[8]; end
     16'h08: begin
      if(pwdata[0] && !busy) begin tex_valid<=0;large_valid<=0; tex_replace<=0; end
      // 门上门的纹理缓存失效移到“每批开始”时做（见 PEND_CHK 与门铃立即启动处）

@@ -1,5 +1,55 @@
 # 项目记忆：riscv_hdmi
 
+## 2026-09-15 第十三轮：开机自启的应用中心（GAME CENTER）
+
+**状态**：Flash 现在装的是**应用中心**（不再是"单一位流 + 单一应用"）：
+`0x0` 合并镜像（image0=应用中心位流 / image1=第二个镜像）、`0x380000` 菜单 app、
+`0x390000` 游戏 app。按复位/上电应进菜单。位流 `0xac=0x26091504`、能力位 `0xa4=0x1f`。
+产物与 sha256 在 `deliver_bootcenter/README.md`；设计说明在 `../docs/app_center_2026-09-15.md`。
+
+**为什么不是"一个位流装三个应用"**：三个游戏（幸存者 `blit_dma` v1 / 本工程 v2 /
+队友 AFF1）各自的引擎、SoC 配置、显示模式、DDR 布局都不同 → 一个位流跑不了另一个的 app。
+本轮走 **Efinix 官方 internal reconfiguration（多镜像，最多 4 个）**：golden 在 Flash `0x0`，
+菜单直接驱动配置控制器的 `cfg_CBSEL[1:0]`/`cfg_CONFIG` 换镜像，不是循环轮换。
+
+**改动**
+1. **`rtl/blit_dma_v2.v`（+ 根 `rtl/`）**：新增寄存器 `0xb4`（`o_boot_cbsel/o_boot_config/i_cfg_error_n`）。
+   写 `0xb4` 且 `bits[31:16]==0xB007` 才生效：`bit[1:0]`=CBSEL、`bit8`=1 拉高 CONFIG。
+   读回 `bit[1:0]`=CBSEL、`bit8`=CONFIG、`bit9`=cfg_ERROR。**0xa4 bit4 / 0xac 也一并变了。**
+2. **`rtl/ddr3_example_top.v`**：加顶层端口 `cfg_CBSEL/cfg_CONFIG/cfg_ENA(恒1)/cfg_ERROR`
+   接到引擎实例；`riscv_hdmi.peri.xml` 的 `CONFIG_CTRL0` 打开 `is_remote_update_enable="true"`、
+   时钟 `core_clk`。**没动 SoC IP、没动 peri 其它部分、没提频。**
+3. **`firmware/boot.c`**（loader，2660 B）：`QBAP` 头第 3 个字变成**载入地址**（0=老的 0x1000）；
+   应用槽偏移由 `-DRR_BOOT_SLOT=0x...` 定（同一份 loader 编出不同镜像）；
+   开机横幅多打 `BOOT: hw <0xac> boot_ctr <0xb4>`；`QBM1` stage map 拷贝改成只在
+   `-DRR_BOOT_MAP` 时做。
+4. **`firmware/menu_main.c` + `link_menu.ld` + `build_menu.sh`**：菜单 app，**链接在 DDR `0xC0000`**
+   （应用区 `0x1000..0xB0000` 之上、帧缓冲 `0x100000` 之下那段空闲区）。这是关键：
+   菜单能把游戏 app 装回 `0x1000` 再跳转而不覆盖自己 → **同镜像内换应用不需要重配置，
+   也不需要任何跨重配置的状态位**（复位后行为完全确定）。画面用引擎 SOLID 矩形 +
+   `board/tools/font8x8_basic.h` 的 8x8 字体画，只在选择变化时重画。`p` = 抓帧（SHOTRAW1）。
+5. **工具**：`tools/make_bootcenter.py`（QBAP 带头 → 调官方 `multi_image_merger.py` 生成
+   合并镜像 → 打印/执行三条 `flash_tool.py write`）、`tools/appcenter_test.py`（JTAG 灌位流 +
+   抓串口 + 定时按键）、`tools/backup_flash.py`（整片备份）。
+
+**已验证（串口日志 + 抓帧程序化核对）**：loader→菜单→"PLAY rROOTAGE"→从 Flash 槽装 app
+到 `0x1000`→游戏正常启动并跑起来（`[rr] stage 3 ... CAL: 60 vsync`）；菜单画面色板/版式与代码一致。
+
+**未验证（需要用户按一次复位或断电）**：菜单写 `0xb4` 触发换镜像 —— **JTAG 配置进来的镜像里
+写这个寄存器不触发重配置**（寄存器读回 `00000100` 已置位，但器件没动；interface.csv 确认五个
+信号确实接到了配置控制器）。推测 RU 要求当前镜像是"从 Flash 配置进来"的。这一步同时也验证
+长期挂着的"真实断电后 FPGA 从 Flash 配置位流"。
+
+**大坑（务必记住）**：`build_boot.ps1` 原来按**旧几何**写 loader 的 RAM 初始化
+（4 lane × 1024 word），而本工程 SoC 的 RTL 是 `reg [7:0] ram_symbol0..7 [0..511]`
+（**8 lane × 512**）。两者同名文件、混写就把 loader 装错位，板上表现是**串口一行都不出**。
+本轮踩了这个坑（连"源码完全回退"编出来的位流也静默，误判过时序/PnR/Flash）。
+**已修** `build_boot.ps1`（`tools/ram_init_new_geom.py` 是 python 版，注释里早有警告）。
+自检：`wc -l board/EfxSapphireSoc.v_toplevel_system_ramA_logic_ram_symbol0.bin` 应为 **512**。
+
+**另一个坑**：构建**不可复现** —— 同源码同 seed 编两次位流字节不同。交付的 `.bit/.hex`
+必须连 sha256 记录，别用"重编一遍对比"判身份。
+
 ## 2026-09-15 第十二轮（本次追加，优先于下面的 09-15 交付记录）
 
 **状态**：位流 `board/outflow/riscv_hdmi.hex`（840874 行）+ 应用 `firmware/build/game.bin`

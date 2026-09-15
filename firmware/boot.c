@@ -23,6 +23,17 @@
 #define APP_MAX  0x000A0000u
 #define APP_FLASH 0x00380000u      // user application slot in the SPI flash
 #define MAP_FLASH 0x00400000u      // pre-rendered stage map slot
+// —— 应用中心 ——
+// 一个位流里可以放多个应用；本镜像加载哪一个由 RR_BOOT_SLOT 决定（编译期）。
+// 菜单应用链接在 0xC0000（DDR 应用区之上、帧缓冲之下），自己再把游戏 app
+// 装回 0x1000 并跳转，所以同一镜像内切应用不需要重新配置器件。
+#ifndef RR_BOOT_SLOT
+#define RR_BOOT_SLOT APP_FLASH
+#endif
+#ifndef RR_BOOT_TAG
+#define RR_BOOT_TAG "app"
+#endif
+#define BLIT_APB 0xf8100000u       // 引擎寄存器窗口（含应用中心的 0xb4）
 #define MAGIC 0x50414251u          // 'QBAP'
 #define MAGIC_MAP 0x314d4251u      // 'QBM1'
 #define MAP_DEST 0x00400000u
@@ -53,11 +64,14 @@ static int boot_from_flash(void) {
   spiFlash_init(SYSTEM_SPI_0_IO_CTRL, 0);
   spiFlash_wake(SYSTEM_SPI_0_IO_CTRL, 0);
   spiFlash_exit4ByteAddr(SYSTEM_SPI_0_IO_CTRL, 0);
-  spiFlash_f2m(SYSTEM_SPI_0_IO_CTRL, 0, APP_FLASH, 0xf9000c00u, 16);
+  spiFlash_f2m(SYSTEM_SPI_0_IO_CTRL, 0, RR_BOOT_SLOT, 0xf9000c00u, 16);
   if(hdr[0] != MAGIC) return 0;
-  uint32_t len = hdr[1];
+  uint32_t len  = hdr[1];
+  uint32_t dest = hdr[2] ? hdr[2] : APP_BASE;   // word[2] = 载入地址，0 = 0x1000
   if(len == 0u || len > APP_MAX) return 0;
-  spiFlash_f2m(SYSTEM_SPI_0_IO_CTRL, 0, APP_FLASH + 16u, APP_BASE, len);
+  if(dest < APP_BASE || (dest & 3u) || dest + len > 0x01000000u) return 0;
+  spiFlash_f2m(SYSTEM_SPI_0_IO_CTRL, 0, RR_BOOT_SLOT + 16u, dest, len);
+#ifdef RR_BOOT_MAP
   // The pre-rendered stage map lives in flash too, so a cold boot has it.
   spiFlash_f2m(SYSTEM_SPI_0_IO_CTRL, 0, MAP_FLASH, 0xf9000c00u, 16);
   if(hdr[0] == MAGIC_MAP) {
@@ -67,10 +81,13 @@ static int boot_from_flash(void) {
       puts_("BOOT: stage map copied, len="); hex(mlen); puts_("\r\n");
     }
   }
+#endif
   __asm__ volatile("fence iorw,iorw" ::: "memory");
-  puts_("BOOT: running application from SPI flash, len="); hex(len); puts_("\r\n");
+  puts_("BOOT: image "); puts_(RR_BOOT_TAG);
+  puts_(" app 0x"); hex(RR_BOOT_SLOT);
+  puts_(" len="); hex(len); puts_(" -> 0x"); hex(dest); puts_("\r\n");
   __asm__ volatile(".word 0x500F\nfence.i" ::: "memory");
-  ((void (*)(void))(uintptr_t)APP_BASE)();
+  ((void (*)(void))(uintptr_t)dest)();
   puts_("BOOT: app returned\r\n");
   return 1;
 }
@@ -78,6 +95,14 @@ static int boot_from_flash(void) {
 void main(void) {
   REG(UART+8)=107; REG(UART+12)=7;
   puts_("\r\nBOOT: on-chip loader (flash boot + UART update)\r\n");
+  // 一眼确认位流版本 + 应用中心寄存器在位：0xac 应是 0x26091504（含 CBSEL/CONFIG）
+  {
+    uint32_t rev = REG(BLIT_APB + 0xac);
+    uint32_t ctr = REG(BLIT_APB + 0xb4);
+    puts_("BOOT: hw "); hex(rev);
+    puts_(" boot_ctr "); hex(ctr);       // bit[1:0]=CBSEL bit8=CONFIG bit9=cfg_ERROR
+    puts_("\r\n");
+  }
 
   // Give the host a short window to interrupt and update over UART; otherwise
   // start the flashed application automatically. A byte consumed here is

@@ -127,7 +127,16 @@ parameter                       AXI_DATA_WIDTH     = `AXI_DATA_WIDTH
    output                             system_spi_0_io_data_0_OUT,
    output                             system_spi_0_io_data_0_OE,
    output                             system_spi_0_io_data_1_OUT,
-   output                             system_spi_0_io_data_1_OE
+   output                             system_spi_0_io_data_1_OE,
+
+   // 应用中心/多镜像：器件配置控制器（Remote Update）接口。
+   // cfg_CBSEL = 要加载的 Flash 镜像号（0..3），cfg_CONFIG 拉高即触发器件
+   // 自我重配置，cfg_ENA 恒 1，cfg_ERROR 是配置控制器的状态（低有效）。
+   // 这四个名字必须与 riscv_hdmi.peri.xml 里 CONFIG_CTRL0 的绑定一致。
+   output wire [1:0]                  cfg_CBSEL,
+   output wire                        cfg_CONFIG,
+   output wire                        cfg_ENA,
+   input  wire                        cfg_ERROR
 
    );
 
@@ -555,6 +564,8 @@ blit_dma_v2 u_blit_dma(
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
     .paddr(apb_paddr), .psel(apb_psel && !video_select), .penable(apb_penable), .pwrite(apb_pwrite),
     .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(), .pslverror(blit_error),
+    // 应用中心：镜像选择/重配置触发（寄存器 0xb4）接到配置控制器
+    .o_boot_cbsel(cfg_CBSEL), .o_boot_config(cfg_CONFIG), .i_cfg_error_n(cfg_ERROR),
     .m_awaddr(dma_awaddr),
     .m_awlen(dma_awlen),
     .m_awvalid(dma_awvalid),
