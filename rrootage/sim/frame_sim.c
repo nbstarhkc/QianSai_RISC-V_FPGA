@@ -329,16 +329,22 @@ static void render_frame(void)
 #ifdef RR_BOARD
     if((blit2_ext_features & 1u) && g_bg_tiled) {
         d2_set_clear_color(5,7,13);
-        /* 游戏内两侧是静态底色：只写场地；换状态的头 2 帧强制全宽，擦掉上一状态的残留 */
+        /* 游戏内两侧是静态底色：只写场地。换状态后必须先做满 4 帧全宽 —— 三缓冲有 3 块
+         * framebuffer，只擦 2 帧会漏掉一块，那块的两侧会永久留着上一状态的内容
+         * （实测：标题的提示串残影一直挂在两侧 [41,563)）。*/
         {
-            static int last_st = -1, full = 2;
-            if (g_shell_status != last_st) { last_st = g_shell_status; full = 2; }
+            static int last_st = -1, full = 4;
+            if (g_shell_status != last_st) { last_st = g_shell_status; full = 4; }
             else if (full > 0) full--;
-#ifdef RR_NO_BG3FIELD
-            d2_bg3_set_field_only(0);
-#else
-            d2_bg3_set_field_only((g_shell_status == 1 && full == 0) ? 1 : 0);
+            {   /* 边带 32px：BG3 只重画 [128,512)，所以绘制也必须裁到同一段，
+                 * 否则溢出像素没人擦（弹幕会永久堆在两侧）。*/
+                int fo = 0;
+#ifndef RR_NO_BG3FIELD
+                fo = (g_shell_status == 1 && full == 0) ? 1 : 0;
 #endif
+                d2_bg3_set_field_only(fo);
+                d2_set_clip_x(fo ? 128 : 0, fo ? 512 : FB_W);
+            }
         }
         d2_bg_collect(1); draw_background(); d2_bg_collect(0);
         d2_bg3_submit();
@@ -925,6 +931,9 @@ int rr_game_main(void)
         g_foe_ship_hit = (g_status == ST_INGAME) ? player_foe_hit : 0;   /* 演示/结算不判定碰撞 */
         /* 原版 move() 里每步都要跑的游戏更新（SECU(i) 记的是它**上面**那块的时间） */
         SECU(5);                       /* 5 = 状态机 + 准备 */
+#ifdef RR_INVINCIBLE
+        ship.invCnt = 1000;   /* 测试用：长期停留在游戏内（便于抓帧核对两侧）*/
+#endif
         if (g_status == ST_INGAME || g_status == ST_CLEAR) {
             player_move(1);
             player_move_lasers();

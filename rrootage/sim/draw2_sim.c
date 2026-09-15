@@ -69,6 +69,12 @@ static const D2Cell* g_line_c;
 static const D2Cell* g_ship_inv_c;
 
 static int32_t g_inv_dpx;   /* (1/D2_PX) 的 s16.16，d2_cache_cells 里算 */
+
+/* 绘制裁剪范围：BG3 每帧只重画 [cli0, cli1)，所以任何画出去的东西都必须落在这段里，
+ * 否则会永久留在屏上（实测：弹幕会溢出场地 83px，两侧就堆积了）。
+ * 只在游戏内生效，边带 32px 覆盖 HUD 溢出。 */
+int g_cli0 = 0, g_cli1 = FB_W;
+void d2_set_clip_x(int x0, int x1) { g_cli0 = x0; g_cli1 = x1; }
 /* 游戏用的角度单位是 1024 一圈（与 degutil 的 sctbl 一致） */
 static float g_cos1024[1024], g_sin1024[1024];
 /* 同一张表的 s16.16 整数版：热路径用它做整数矩阵运算（RV32 上每个软浮点
@@ -537,6 +543,12 @@ static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, 
     if (x0 + bw > FB_W) bw = FB_W - x0;
     if (y0 + bh > FB_H) bh = FB_H - y0;
     if (bw <= 0 || bh <= 0) { g_b_clip++; return; }
+    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
+    if (g_cli0 > 0 || g_cli1 < FB_W) {
+        if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
+        if (x0 + bw > g_cli1) bw = g_cli1 - x0;
+        if (bw <= 0) return;
+    }
     /* 板端防御：坐标一旦不是有限值（除零/NaN 变换），包围盒会变成天文数字，
      * 引擎会（正确地）以 error 1 拒掉 —— 与其让整批命令里混进废命令，不如就地丢掉
      * 这条退化几何（它本来也是零面积/不可见的）。 */
@@ -646,6 +658,12 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
     if (y0 < 0) { bh += y0; y0 = 0; }
     if (x0 + bw > FB_W) bw = FB_W - x0;
     if (y0 + bh > FB_H) bh = FB_H - y0;
+    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
+    if (g_cli0 > 0 || g_cli1 < FB_W) {
+        if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
+        if (x0 + bw > g_cli1) bw = g_cli1 - x0;
+        if (bw <= 0) return;
+    }
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
 #ifdef RR_BULLET_PROF
     g_t_angmath += d2_tick() - _ta;
@@ -717,6 +735,12 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
     if (y0 < 0) { bh += y0; y0 = 0; }
     if (x0 + bw > FB_W) bw = FB_W - x0;
     if (y0 + bh > FB_H) bh = FB_H - y0;
+    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
+    if (g_cli0 > 0 || g_cli1 < FB_W) {
+        if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
+        if (x0 + bw > g_cli1) bw = g_cli1 - x0;
+        if (bw <= 0) return;
+    }
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
     g_n_ec++;
     memset(dd, 0, sizeof(dd));
@@ -865,6 +889,12 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
     if (y0 < 0) { bh += y0; y0 = 0; }
     if (x0 + bw > FB_W) bw = FB_W - x0;
     if (y0 + bh > FB_H) bh = FB_H - y0;
+    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
+    if (g_cli0 > 0 || g_cli1 < FB_W) {
+        if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
+        if (x0 + bw > g_cli1) bw = g_cli1 - x0;
+        if (bw <= 0) return;
+    }
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
     g_n_ec++;
     memset(dd, 0, sizeof(dd));
@@ -1066,6 +1096,11 @@ void d2_box(float x, float y, float width, float height, int r, int g, int b)
     if (x0 + w > FB_W) w = FB_W - x0;
     if (y0 + h > FB_H) h = FB_H - y0;
     if (w <= 0 || h <= 0) return;
+    if (g_cli0 > 0 || g_cli1 < FB_W) {   /* 与精灵同一裁剪范围 */
+        if (x0 < g_cli0) { w -= (g_cli0 - x0); x0 = g_cli0; }
+        if (x0 + w > g_cli1) w = g_cli1 - x0;
+        if (w <= 0) return;
+    }
     g_n_box++;
     memset(dd, 0, sizeof(dd));
     dd[0] = BL2_SOLID;
@@ -1100,6 +1135,7 @@ static int g_bg_collect;
 const uint32_t* d2_bg_audit_desc(unsigned plane) { return g_bg_audit_desc[plane % 3]; }
 void d2_bg_collect(int enable) { g_bg_collect=enable; if(enable) g_bg_audit_count=0; }
 static int g_bg3_field_only;
+static int g_bg3_bleed = 32;
 void d2_bg3_set_field_only(int on) { g_bg3_field_only = on ? 1 : 0; }
 void d2_bg3_submit(void)
 {
@@ -1116,7 +1152,7 @@ void d2_bg3_submit(void)
     }
     dd[0]=BL2_BG3; dd[1]=addr; dd[2]=g_fb; dd[3]=FB_W; dd[4]=FB_H;
     dd[6]=FB_STRIDE; dd[7]=g_clear_color; dd[8]=160; dd[16]=320;
-    dd[5]=(uint32_t)(g_bg3_field_only ? 1u : 0u);   /* op8: bit0 = 只写场地 */
+    dd[5]=(uint32_t)(g_bg3_field_only ? 1u : 0u) | ((uint32_t)g_bg3_bleed << 8);   /* bit0=只写场地, bit[15:8]=边带 */
     dd[10] = (uint32_t)(int32_t)(g_bg_uhalf * 65536.0f + 0.5f);   /* 半个像素 = 多少 texel */
     dd[13] = (uint32_t)(int32_t)(g_bg_vhalf * 65536.0f + 0.5f);
     push_cmd(dd);

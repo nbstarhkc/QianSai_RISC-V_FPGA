@@ -7,6 +7,7 @@ module bg3_engine(
  input wire [31:0] param_addr,dst,width,height,stride,clear_color,field_x,field_w,
  input wire [31:0] u_half,v_half,
  input wire field_only,
+ input wire [7:0] bleed,
  input wire [7:0] cap,
  output wire busy, output reg done, output reg [31:0] error_code,
  output wire [31:0] araddr, output wire [7:0] arlen, output wire arvalid,
@@ -35,10 +36,12 @@ wire [7:0] chunk_cap=remain<cap ? remain[7:0] : cap;
 wire [7:0] chunk=page_cap<chunk_cap ? page_cap[7:0] : chunk_cap;
 reg [31:0] pixel;
 integer k,j;
-// field_only：只写场地 [field_x, field_x+field_w)，场外保持上一帧内容（游戏内两侧
-// 只有静态底色，省掉 160x480 的纯写）。u0/v0 原本就定义为场地左边界处的 u/v，
-// 所以起点改成 field_x 后累加器初值无需补偿。
-wire [31:0] row_end = field_only ? (field_x+field_w) : width;
+// field_only：只写 [field_x-bleed, field_x+field_w+bleed)，外侧保持上一帧内容
+// （游戏内两侧只有静态底色，省掉整屏纯写）。bleed 是给 HUD/精灵溢出留的边带。
+// u0/v0 原本就定义为场地左边界处的 u/v，而边带里 u/v 不推进（原设计如此），
+// 所以边带写的是纯底色、进入场地时 u 正好对 —— 网格不会错位。
+wire [31:0] row_begin = field_only ? (field_x-bleed) : 32'd0;
+wire [31:0] row_end   = field_only ? (field_x+field_w+bleed) : width;
 // 线判定：像素中心到网格线的距离 < 半个像素（阈值 = |grad u|/2 与 |grad v|/2，
 // 单位是 texel，Q16.16，由软件算好放进描述符 word10/13）。
 // 为什么不是原来的 u[21:16]==0：那只有采样点恰好落在 texel 边界 1/64 texel 内才画线，
@@ -84,7 +87,7 @@ always @(posedge clk) begin
     end
    end
    INIT: begin
-    x<=field_only ? field_x : 32'd0;y<=0;rowbase<=dst;
+    x<=row_begin;y<=0;rowbase<=dst;
     for(k=0;k<3;k=k+1) begin
      u[k]<=params[k*8+4];v[k]<=params[k*8+5];
      row_u[k]<=params[k*8+4];row_v[k]<=params[k*8+5];

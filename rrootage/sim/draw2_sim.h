@@ -20,7 +20,8 @@
 const uint32_t* d2_bg_audit_desc(unsigned plane);
 void d2_bg_collect(int enable);
 void d2_bg3_submit(void);
-void d2_bg3_set_field_only(int on);   /* 1 = 只写场地（场外是静态底色，省 153.6k px/帧） */
+void d2_bg3_set_field_only(int on);   /* 1 = 只写场地（外侧是静态底色，省整屏纯写） */
+void d2_set_clip_x(int x0, int x1);   /* 绘制裁剪范围，必须与 bg3 的重画范围一致 */
 
 /* atlas cell（从 art2/atlas.bin 载入，像素拷进 DDR） */
 typedef struct {
