@@ -2,14 +2,14 @@
 
 开机自启的选游戏菜单。这一版**在板上验证过的**部分：
 菜单能起来、能被串口/板载键操作、"PLAY rROOTAGE"能把游戏 app 从 Flash 装进 DDR 0x1000
-并跑起来（游戏正常进标题、进关、60 帧校准）。**未验证**：换镜像（CBSEL/CONFIG 重配置），
-见下面"待你验证的一步"。
+并**持续跑起来**（实测连续 tick 11953 ≈190 秒、356 条帧统计、fps 59 / tps 61~63、
+`present retry`/引擎错误/缓冲兜底全 0）。**未验证**：换镜像（CBSEL/CONFIG 重配置）。
 
 | 文件 | 大小 | 用途 | 烧到 Flash 的地址 |
 |---|---|---|---|
 | `merged.hex` | 5,111,808 B | **合并镜像**（官方 selectable_flash_image / internal）。image0=应用中心位流，image1=第二个镜像 | `0x000000`（第 4 个参数传 `1703936`）|
-| `menu_flash.bin` | 8,144 B | 菜单 app（`QBAP` 头 + dest=0xC0000）| `0x380000` |
-| `game_flash.bin` | 515,588 B | rrootage 游戏 app（`QBAP` 头 + dest=0x1000）| `0x390000` |
+| `menu_flash.bin` | 8,208 B | 菜单 app（`QBAP` 头 + dest=0xC0000）| `0x380000` |
+| `game_flash.bin` | 515,956 B | rrootage 游戏 app（`QBAP` 头 + dest=0x1000）| `0x390000` |
 | `appcenter.bit` | 2,538,960 B | 应用中心位流（= merged.hex 的 image0），JTAG 临时用 | JTAG |
 | `imageA.hex` / `imageB.hex` | 2.5 MB | 两个镜像的 Efinity hex（改合并镜像时用）| — |
 | `menu.bin` | 8,128 B | 菜单 app 裸镜像（无头）| — |
@@ -19,8 +19,8 @@
 ```
 merged.hex        sha256 e99e61948a1b454c24ee586d752649fe69edf2cc03796532bd1be4f7304be8ea
 appcenter.bit     sha256 2d6f99ae997623b26da8eb35250d4673d4c3ddd76d726743ad9d099c561740b8
-menu_flash.bin    sha256 033b63638f92995ecc96eae0c6116a7ffa7c0920ab4bc9622a90bf386acd7ab1
-game_flash.bin    sha256 a5e828fdc9bd343c2ec963bb3f82f6ff6cef431293ae5103cf7782ed88622795
+menu_flash.bin    sha256 140c2fa92ca8b0abc60f05d2dadbf3f45f3f38479ceebbad01e38b26eabb87bd
+game_flash.bin    sha256 386de7e46bc48b1b0bdb951a5f9dba75639d3f2dedb0f3de82c89fb199e6f413
 硬件修订          0xac = 0x26091504（含应用中心寄存器 0xb4）
 能力位            0xa4 = 0x1f（bit4 = 应用中心）
 ```
@@ -77,3 +77,24 @@ python tools/appcenter_test.py --img board/deliver_bootcenter/appcenter.bit --se
 cd board && python flash_tool.py write 0x0 ../tmp/bootcenter/flash_full_raw.bin
 ```
 （8 MiB 整片写回；也可只写 `0x0` 那 843,105 字节 = 交付版位流。）
+
+## 2026-09-15 追加修复：从菜单进游戏后画面冻死
+
+**症状**：在菜单里选 `PLAY rROOTAGE`，游戏起来（串口打出 `CAL: 60 vsync`）后画面冻住，
+串口一条帧统计都不出。**原因**（是我这份移植的帧调度 bug，不是游戏逻辑）：
+
+- 扫描器寄存器 `0x04` 的 bit0 是 `enabled` —— **菜单 present 过一次之后就恒为 1**，
+  且 `front` 停在菜单最后画的那块（菜单第一帧画的是 FB0）；
+- 游戏侧 `g_back_fb` 初值是 0，于是"别写正在扫描的缓冲"那段保护自旋条件
+  `enabled && back == front` 永远成立 → **死等**（三块缓冲明明还有空闲的）。
+
+**修复**（`sim/frame_sim.c`，只动帧调度，不动游戏逻辑）：
+1. 启动时把 `g_back_fb/g_disp_fb` 从**当前 front** 推出来，并挑一块**不等于 front** 的
+   作为这一帧要画的缓冲（三块里总有既非 front 也非 pending 的）；
+2. 保护自旋加 5 ms 上限兜底：超时就换到空闲那块并打一行 `fb wait stuck`（本轮实测从未触发）；
+3. 菜单 app 在跳转前等 `pending` 落定（≤3 ms），交接更干净。
+
+**验证**：菜单 → `PLAY rROOTAGE` → 连续 tick 11953（≈190 秒）、356 条统计、fps 59、
+tps 61~63、`present retry` 0、`engine error` 0、`fb wait stuck` 0。
+（`uf` 从 13 涨到 19，即约 190 秒里 6 次单行扫描欠载 —— 比交付版的 0 略差，
+可能是交接前后的头几帧，肉眼是偶发一条品红细线。要清零可以再查。）
