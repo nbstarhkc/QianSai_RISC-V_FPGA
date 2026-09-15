@@ -28,7 +28,7 @@ MIRROR = os.path.join(BOARD, 'rrootage')
 RULES = [
     ('sim', ('.c', '.h', '.md')),
     ('firmware', ('.c', '.h', '.S', '.ld', '.sh', '.ps1')),
-    ('tools', ('.py', '.c', '.h', '.md', '.txt')),
+    ('tools', ('.py', '.c', '.h', '.md', '.txt', '.bat')),   # .bat = 键盘控制启动器
     ('docs', ('.md',)),
 ]
 # 顶层单文件
