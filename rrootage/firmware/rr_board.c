@@ -248,6 +248,9 @@ int rr_uart_getc(void)
  * 改写 0x6c/0x70。两个环交替，写同一环前必须确认它的上一批（N-2 帧）已画完。 */
 #define RR_RING_SIZE  2048u          /* 每环 2048 条描述符（160 KB） */
 static uint32_t g_ring_base[2] = { RR_DESC_BASE, RR_DESC_BASE + RR_RING_SIZE * 80u };
+/* RTL 能力位（0xa4）：bit3 = 门铃队列（忙时也能提交）→ 提交前不必自旋等引擎空闲。
+ * 旧位流没有这一位，软件必须回退到 ring_wait_idle()，否则批会被丢掉。 */
+static uint32_t blit2_caps;
 static int      g_ring_cur;
 uint32_t blit2_ext_features;
 uint32_t blit2_ring_bg_params(void)
@@ -308,7 +311,16 @@ void blit2_ring_submit(void)
     if (n == 0u) return;
     if (n > RR_RING_SIZE) { blit2.last_error = 0xbad; return; }
     blit2_hal_barrier();                      /* 描述符先落到 DDR */
-    ring_wait_idle();                         /* 门铃需要 !busy（带看门狗） */
+    if (blit2_caps & 8u) {
+        /* 新 RTL：门铃可排队 —— 不等引擎画完，只确认"没有第二个排队批"（环纪律保证
+         * 同一时刻最多 1 个 pending；若真命中就等它被取走，带看门狗）。 */
+        uint32_t t0 = blit2_hal_tick();
+        while (blit2_hal_read(BLIT2_APB_BASE + BL2_STATUS) & 0x10u) {
+            if ((uint32_t)(blit2_hal_tick() - t0) > 200000000u) break;   /* 2s 兜底 */
+        }
+    } else {
+        ring_wait_idle();                     /* 旧 RTL：门铃需要 !busy（带看门狗） */
+    }
     g_done_expect += n;
     blit2_hal_write(BLIT2_APB_BASE + BL2_DESC_COUNT, n);
     blit2_hal_write(BLIT2_APB_BASE + BL2_CONTROL, 4u);   /* bit2 queue_go */
@@ -391,7 +403,8 @@ void blit2_init(void)
 #ifndef RR_EXT_FEATURES
 #define RR_EXT_FEATURES 7
 #endif
-        blit2_ext_features=RR_EXT_FEATURES & blit2_hal_read(BLIT2_APB_BASE+0xa4u);
+        blit2_caps = blit2_hal_read(BLIT2_APB_BASE+0xa4u);
+        blit2_ext_features=RR_EXT_FEATURES & blit2_caps;
         blit2_hal_write(BLIT2_APB_BASE+0xa8u,blit2_ext_features);
         rr_printf("[rr] hw %x ext %u\n",blit2_hal_read(BLIT2_APB_BASE+0xacu),blit2_ext_features);
     }

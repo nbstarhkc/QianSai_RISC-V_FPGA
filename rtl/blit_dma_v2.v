@@ -68,13 +68,13 @@ module blit_dma_v2(
 );
 localparam IDLE=0, CHECK_MUL=1, CHECK_ADD=2, CHECK=3, ACHK=4, ACHK2=5,
            RUN=6, ASTAGE=7, ARENDER=8, QF_AR=9, QF_RD=10, QLOAD=11,
-           FIN_OK=12, FIN_ERR=13, BGWAIT=14, SPWAIT=15;
+           FIN_OK=12, FIN_ERR=13, BGWAIT=14, SPWAIT=15, PEND_CHK=16;
 localparam R_IDLE=0, R_AR=1, R_RD=2, R_AR2=3, R_RD2=4, R_DONE=5, R_PUBLISH=6;
 localparam W_IDLE=0, W_WA=1, W_WD=2, W_WB=3;
 localparam AFF_AR=0, AFF_RD=1, AFF_ARD_AR=2, AFF_ARD_RD=3,
            AFF_WA=4, AFF_WD1=5, AFF_WB=6, AFF_SETUP=7;
 
-reg [3:0] state;
+reg [4:0] state;   // PEND_CHK=16 需要 5 位（原 4 位只能到 15）
 reg [2:0] r_state, w_state;
 reg [3:0] aff_state;
 localparam AFF_ADVANCE=8, AFF_CLIP=9;
@@ -91,6 +91,9 @@ reg [31:0] desc_base, desc_count;
 // 门铃时锁存的队列基址/条数：CPU 可在引擎执行当前批时把下一批的 desc_base/
 // desc_count 写好（双环交替），从而 CPU 与引擎并行、不再空等。
 reg [31:0] qf_base, qf_count;
+// 1 深提交队列：引擎忙时收下的下一个批（{desc_base,desc_count} 在门铃那一刻锁存）
+reg        pend_v;
+reg [31:0] pend_base, pend_count;
 reg [31:0] desc_done, desc_idx;
 reg in_queue;
 reg active_rect;   // which engine owns the current command: rect streaming or affine
@@ -419,7 +422,7 @@ assign m_bready = sp_own ? sp_bready : bg_own ? bg_bready : (w_state==W_WB && ac
 always @* begin
  case(paddr)
   16'h00: prdata=32'h424c5432; // BLT2
-  16'h04: prdata={27'b0,ddr_ready,error,done,busy};
+  16'h04: prdata={26'b0,pend_v,ddr_ready,error,done,busy};   // bit4 = 已有排队批
   16'h0c: prdata=cfg_op;
   16'h10: prdata=cfg_src;
   16'h14: prdata=cfg_dst;
@@ -458,9 +461,9 @@ always @* begin
   16'h9c: prdata={24'b0,burst_cap};
   16'h98: prdata=32'h52525033; // RRP3: configurable bursts + affine read-ahead
   16'ha0: prdata=32'h52525034; // RRP4 extension header; retain RRP3 legacy controls
-  16'ha4: prdata=32'h7; // implemented extension capabilities
+  16'ha4: prdata=32'hf; // bit3 = doorbell queue (accept queue_go while busy)
   16'ha8: prdata={29'b0,ext_enable};
-  16'hac: prdata=32'h26091502; // hardware build revision
+  16'hac: prdata=32'h26091503; // hardware build revision (+doorbell queue)
   16'hb0: prdata=perf_overlap; // sampling cycles overlapping DDR read/mix/write
   default: prdata=0;
  endcase
@@ -478,6 +481,7 @@ always @(posedge clk) begin
   cfg_m00<=0; cfg_m01<=0; cfg_m10<=0; cfg_m11<=0; cfg_u0<=0; cfg_v0<=0;
   cfg_sw<=0; cfg_sh<=0; cfg_afop<=3'd4; cfg_flags<=0;
   desc_base<=0; desc_count<=0; desc_done<=0; desc_idx<=0; qf_base<=0; qf_count<=0; in_queue<=0; active_rect<=0;
+  pend_v<=1'b0; pend_base<=0; pend_count<=0;
   r_src<=0; r_dst<=0; r_src_row<=0; r_dst_row<=0; r_color<=0; r_width<=0; r_remaining<=0; r_rows<=0;
   r_beats<=0; r_index<=0; r_buf<=0; r_dst_phase<=0; r_fatal<=0; rd_blocks<=0;
   w_index<=0; w_beats<=0; w_dst<=0; w_buf<=0; w_last<=0; wr_blocks<=0;
@@ -529,7 +533,8 @@ always @(posedge clk) begin
     16'h94: begin perf_enable<=pwdata[2:0]; tex_valid<=0;large_valid<=0; end
     16'ha8: begin ext_enable<=pwdata[2:0];tex_valid<=0;large_valid<=0;tex_replace<=0;end
     16'h08: begin
-     if((pwdata[0] || pwdata[2]) && !busy) begin tex_valid<=0;large_valid<=0; tex_replace<=0; end
+     if(pwdata[0] && !busy) begin tex_valid<=0;large_valid<=0; tex_replace<=0; end
+     // 门上门的纹理缓存失效移到“每批开始”时做（见 PEND_CHK 与门铃立即启动处）
      if(pwdata[1]) begin done<=0; error<=0; error_code<=0; end
      if(pwdata[0] && !busy) begin
       done<=0; error<=0; error_code<=0; pixels<=0; cycles<=0;
@@ -537,13 +542,19 @@ always @(posedge clk) begin
       in_queue<=0;
       state<=CHECK_MUL;
      end
-     if(pwdata[2] && !busy && ddr_ready && desc_count>0) begin
-      done<=0; error<=0; error_code<=0; pixels<=0; cycles<=0;
-      sequence_id<=sequence_id+1;
-      qf_base<=desc_base; qf_count<=desc_count;   // 锁存本批参数
-      desc_idx<=0; in_queue<=1;
-      dbeat<=0;qerror<=0;
-      state<=QF_AR;
+     if(pwdata[2] && ddr_ready && desc_count>0) begin
+      if(!busy) begin
+       tex_valid<=0; large_valid<=0; tex_replace<=0;   // 新批开始：清纹理缓存标签
+       done<=0; error<=0; error_code<=0; pixels<=0; cycles<=0;
+       sequence_id<=sequence_id+1;
+       qf_base<=desc_base; qf_count<=desc_count;   // 锁存本批参数
+       desc_idx<=0; in_queue<=1;
+       dbeat<=0;qerror<=0;
+       state<=QF_AR;
+      end else begin
+       // 引擎忙：排队，当前批结束后自动启动（CPU 不必自旋等 idle）
+       pend_v<=1'b1; pend_base<=desc_base; pend_count<=desc_count;
+      end
      end
     end
    endcase
@@ -833,17 +844,30 @@ always @(posedge clk) begin
     done<=1;
     if(in_queue) begin
      desc_done<=desc_done+1; desc_idx<=desc_idx+1;
-     if(desc_idx+1>=qf_count) begin in_queue<=0; state<=IDLE; end
+     if(desc_idx+1>=qf_count) begin in_queue<=0; state<=PEND_CHK; end
      else state<=QF_AR;
-    end else state<=IDLE;
+    end else state<=PEND_CHK;
    end
    FIN_ERR: begin
     dbeat<=0;qerror<=0;
     done<=1; error<=1;
     if(in_queue) begin
      desc_done<=desc_done+1; desc_idx<=desc_idx+1;
-     if(desc_idx+1>=qf_count) begin in_queue<=0; state<=IDLE; end
+     if(desc_idx+1>=qf_count) begin in_queue<=0; state<=PEND_CHK; end
      else begin error<=0; state<=QF_AR; end
+    end else state<=PEND_CHK;
+   end
+   // 一批结束：若门铃期间有新批排队，就地启动（否则回 IDLE）
+   PEND_CHK: begin
+    if(pend_v) begin
+     pend_v<=1'b0;
+     tex_valid<=0; large_valid<=0; tex_replace<=0;   // 新批开始：清纹理缓存标签
+     qf_base<=pend_base; qf_count<=pend_count;
+     desc_idx<=0; in_queue<=1;
+     done<=0; error<=0; error_code<=0; pixels<=0; cycles<=0;
+     sequence_id<=sequence_id+1;
+     dbeat<=0; qerror<=0;
+     state<=QF_AR;
     end else state<=IDLE;
    end
    IDLE: ; // keep the start-write assignment to state when idle

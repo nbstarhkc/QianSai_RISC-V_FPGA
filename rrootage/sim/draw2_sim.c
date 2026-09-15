@@ -73,6 +73,13 @@ static int32_t g_cosq[1024], g_sinq[1024];
 static inline int32_t mul16(int32_t x, int32_t y) { return (int32_t)(((int64_t)x * y) >> 16); }
 /* 性能诊断计数器（每帧清一次） */
 uint32_t g_n_ec, g_n_sq, g_n_line, g_n_box;
+#ifdef RR_BULLET_PROF
+/* 子弹绘制归因（CLINT tick = 10ns；每帧清一次） */
+uint32_t g_t_shape, g_t_angmath, g_t_push;
+static inline uint32_t d2_tick(void) { return blit2_hal_tick(); }
+#else
+static inline uint32_t d2_tick(void) { return 0u; }
+#endif
 
 static void d2_cache_cells(void)
 {
@@ -427,6 +434,9 @@ static int desc_problem(const uint32_t d[20], uint32_t* end_out)
 
 static void push_cmd(const uint32_t d[20])
 {
+#ifdef RR_BULLET_PROF
+    uint32_t _tp = d2_tick();
+#endif
     if (blit2.desc_count >= 4096) die("descriptor ring overflow (4096 cmds/frame)");
     {
         uint32_t end = 0;
@@ -441,6 +451,9 @@ static void push_cmd(const uint32_t d[20])
     blit2_desc_write((int)blit2.desc_count, d);
     blit2.desc_count++;
     g_cmds++;
+#ifdef RR_BULLET_PROF
+    g_t_push += d2_tick() - _tp;
+#endif
 }
 
 int d2_end_frame(void)
@@ -568,6 +581,9 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
     int ux[4], uy[4], px[4], py[4];
     int i, x0f, y0f, x1f, y1f, x0, y0, bw, bh;
     uint32_t dd[20];
+#ifdef RR_BULLET_PROF
+    uint32_t _ta = d2_tick();
+#endif
     if (!c || scale == 0.0f) return;
     g_n_ec++;
     if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放退回浮点路径 */
@@ -604,6 +620,9 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
     if (x0 + bw > FB_W) bw = FB_W - x0;
     if (y0 + bh > FB_H) bh = FB_H - y0;
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
+#ifdef RR_BULLET_PROF
+    g_t_angmath += d2_tick() - _ta;
+#endif
     memset(dd, 0, sizeof(dd));
     dd[0] = BL2_AFFINE;
     dd[1] = c->addr;
@@ -636,11 +655,20 @@ static inline float w2sy(float y, float z) { return 240.0f - y * D2_PX * (z == 0
 #define LINE_SPLIT_MAX 16       /* 段数上限，别把命令数撑爆 */
 static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2, int alpha)
 {
-    float dx = x2 - x1, dy = y2 - y1, L = sqrtf(dx * dx + dy * dy);
+    float dx, dy, L;
     float ux, uy, k;
     int nseg, i;
     g_n_line++;
-    if (!c || L < 0.5f) return;
+    if (!c) return;
+    {   /* 出屏剔除放在 sqrt/分段/bbox 之前：整条线（含贴图高度方向的最大延伸）都在屏外
+         * 就直接丢。板上实测爆炸帧 1024 次 emit_cell 有 896 次是算完 bbox 才判出界。 */
+        float pad = (float)c->h + 4.0f;
+        float lo_x = (x1 < x2 ? x1 : x2) - pad, hi_x = (x1 < x2 ? x2 : x1) + pad;
+        float lo_y = (y1 < y2 ? y1 : y2) - pad, hi_y = (y1 < y2 ? y2 : y1) + pad;
+        if (hi_x < 0.0f || lo_x > (float)FB_W || hi_y < 0.0f || lo_y > (float)FB_H) return;
+    }
+    dx = x2 - x1; dy = y2 - y1; L = sqrtf(dx * dx + dy * dy);
+    if (L < 0.5f) return;
     ux = dx / L; uy = dy / L;
     k = L / D2_PX;                          /* 与整条线同密度：h' 个 texel -> h'*k 像素 */
     /* 斜线按包围盒付费（45° 长线 ≈ L²/2）。沿长度切成 k 段、每段取贴图 v 子矩形，
@@ -662,6 +690,12 @@ static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2,
         if (v1 - v0 < 1) v1 = v0 + 1;
         if (v1 > c->h) v1 = c->h;
         if (v0 >= v1) continue;
+        {   /* 分段后逐段剔除：该段整体在屏外（含贴图高度方向的延伸）就跳过，不建命令 */
+            float pad = (float)c->h + 4.0f;
+            if ((sx1 < -pad && sx2 < -pad) || (sx1 > (float)FB_W + pad && sx2 > (float)FB_W + pad) ||
+                (sy1 < -pad && sy2 < -pad) || (sy1 > (float)FB_H + pad && sy2 > (float)FB_H + pad))
+                continue;
+        }
         sub.addr = c->addr + (uint32_t)v0 * (uint32_t)c->w * 4u;
         sub.ay = c->ay - v0;
         sub.h = v1 - v0;
@@ -748,6 +782,9 @@ void d2_core(float x, float y, int cnt, int r, int g, int b)
 
 void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx)
 {
+#ifdef RR_BULLET_PROF
+    uint32_t _ts = d2_tick();
+#endif
     /* 与 Python 合成器一致：cell 名 = bullet_t{shape}_c{color%4}，scale = size/0.36。
      * colorIdx 直接来自游戏层（foe.cc 的 bulletColor 下标），不再从 RGB 反推。 */
     const D2Cell* c;
@@ -765,6 +802,9 @@ void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorI
     if (type < 0 || type > 7) return;   /* 越界弹型原来查不到 cell，这里同样跳过 */
     c = g_bullet_c[type][ci];
     if (!c) return;
+#ifdef RR_BULLET_PROF
+    g_t_shape += d2_tick() - _ts;
+#endif
     /* 弹幕叠加：默认 max（lighten）—— 多颗叠一起取最大值，不会累加溢出到白。
      * 想回到原版的加算观感，编译时加 -DRR_BULLET_ADD。 */
     emit_cell_ang(c, sx, sy, ang, size / c->nominal, 255, D2_BULLET_AFOP);

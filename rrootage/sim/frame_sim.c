@@ -265,6 +265,9 @@ static void title_draw(void);       /* 定义在后面（壳的状态机那一�
 static void gameover_draw(void);
 static int g_shell_status = 1;      /* 0=TITLE 1=IN_GAME 2=GAMEOVER 3=STAGE_CLEAR */
 /* render_frame 分节计时（板端）：定位"命令生成"到底花在哪一段 */
+#ifdef RR_BULLET_PROF
+extern uint32_t g_t_shape, g_t_angmath, g_t_push;   /* 定义在 draw2_sim.c */
+#endif
 #ifdef RR_WIDE_PROF
 uint32_t g_rw_mul, g_rw_div, g_rw_udiv, g_rw_isqrt, g_rw_grad;
 uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
@@ -1043,6 +1046,12 @@ int rr_game_main(void)
                       (unsigned)(g_sec[10] / (100u * nwin)), (unsigned)(g_sec[11] / (100u * nwin)),
                       (unsigned)(g_sec[12] / (100u * nwin)), (unsigned)(g_sec[13] / (100u * nwin)),
                       (unsigned)(g_sec[14] / (100u * nwin)));
+#ifdef RR_BULLET_PROF
+            rr_printf("[rr]  bullet prof us/帧: shape %u angmath %u push %u  (每颗 = 三者之和/弹数)\n",
+                      (unsigned)(g_t_shape / (100u * nwin)), (unsigned)(g_t_angmath / (100u * nwin)),
+                      (unsigned)(g_t_push / (100u * nwin)));
+            g_t_shape = g_t_angmath = g_t_push = 0u;
+#endif
 #ifdef RR_WIDE_PROF
             rr_printf("[rr]  fixmath/帧: mul %u div %u u128div %u isqrt %u grad %u\n",
                       (unsigned)(g_rw_mul / nwin), (unsigned)(g_rw_div / nwin),
