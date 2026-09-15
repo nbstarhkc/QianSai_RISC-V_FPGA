@@ -20,6 +20,7 @@
 const uint32_t* d2_bg_audit_desc(unsigned plane);
 void d2_bg_collect(int enable);
 void d2_bg3_submit(void);
+void d2_bg3_set_field_only(int on);   /* 1 = 只写场地（场外是静态底色，省 153.6k px/帧） */
 
 /* atlas cell（从 art2/atlas.bin 载入，像素拷进 DDR） */
 typedef struct {

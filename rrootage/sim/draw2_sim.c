@@ -1099,6 +1099,8 @@ static unsigned g_bg_audit_count;
 static int g_bg_collect;
 const uint32_t* d2_bg_audit_desc(unsigned plane) { return g_bg_audit_desc[plane % 3]; }
 void d2_bg_collect(int enable) { g_bg_collect=enable; if(enable) g_bg_audit_count=0; }
+static int g_bg3_field_only;
+void d2_bg3_set_field_only(int on) { g_bg3_field_only = on ? 1 : 0; }
 void d2_bg3_submit(void)
 {
 #ifdef RR_BOARD
@@ -1114,6 +1116,7 @@ void d2_bg3_submit(void)
     }
     dd[0]=BL2_BG3; dd[1]=addr; dd[2]=g_fb; dd[3]=FB_W; dd[4]=FB_H;
     dd[6]=FB_STRIDE; dd[7]=g_clear_color; dd[8]=160; dd[16]=320;
+    dd[5]=(uint32_t)(g_bg3_field_only ? 1u : 0u);   /* op8: bit0 = 只写场地 */
     dd[10] = (uint32_t)(int32_t)(g_bg_uhalf * 65536.0f + 0.5f);   /* 半个像素 = 多少 texel */
     dd[13] = (uint32_t)(int32_t)(g_bg_vhalf * 65536.0f + 0.5f);
     push_cmd(dd);

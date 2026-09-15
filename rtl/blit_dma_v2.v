@@ -324,6 +324,7 @@ bg3_engine u_bg3(.clk(clk),.reset(reset),.start(bg_start),
  .param_addr(cfg_src),.dst(cfg_dst),.width(cfg_width),.height(cfg_height),.stride(cfg_ds),
  .clear_color(cfg_color),.field_x(cfg_key),.field_w(cfg_sw),.cap(burst_cap),
  .u_half(cfg_m00),.v_half(cfg_m11),   // op8 借 word10/13 传“半像素”线宽阈值（仿射路径不用这两字）
+ .field_only(cfg_ss[0]),              // op8 借 word5 bit0：只写场地（场外是静态底色）
  .busy(bg_busy),.done(bg_done),.error_code(bg_error),
  .araddr(bg_araddr),.arlen(bg_arlen),.arvalid(bg_arvalid),.arready(m_arready && bg_own),
  .rdata(m_rdata),.rresp(m_rresp),.rlast(m_rlast),.rvalid(m_rvalid && bg_own),.rready(bg_rready),

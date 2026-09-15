@@ -329,6 +329,17 @@ static void render_frame(void)
 #ifdef RR_BOARD
     if((blit2_ext_features & 1u) && g_bg_tiled) {
         d2_set_clear_color(5,7,13);
+        /* 游戏内两侧是静态底色：只写场地；换状态的头 2 帧强制全宽，擦掉上一状态的残留 */
+        {
+            static int last_st = -1, full = 2;
+            if (g_shell_status != last_st) { last_st = g_shell_status; full = 2; }
+            else if (full > 0) full--;
+#ifdef RR_NO_BG3FIELD
+            d2_bg3_set_field_only(0);
+#else
+            d2_bg3_set_field_only((g_shell_status == 1 && full == 0) ? 1 : 0);
+#endif
+        }
         d2_bg_collect(1); draw_background(); d2_bg_collect(0);
         d2_bg3_submit();
     } else

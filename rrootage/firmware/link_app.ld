@@ -5,7 +5,7 @@ ENTRY(_start)
    where the frame buffers live; the stack starts at 0x000b0000 and grows down. */
 /* 0xA1000..0xB0000 之间原本空着 61 KB（栈从 0xB0000 向下长），
    应用涨到约 660 KB 后 0xA0000 装不下 —— 扩 16 KB，仍给栈留 44 KB。 */
-MEMORY { ddr (rwx) : ORIGIN = 0x00001000, LENGTH = 0x000A4000 }
+MEMORY { ddr (rwx) : ORIGIN = 0x00001000, LENGTH = 0x000A6000 }
 SECTIONS {
  .init : { KEEP(*(.init)) } >ddr
  .text : { *(.text*) *(.rodata*) } >ddr
