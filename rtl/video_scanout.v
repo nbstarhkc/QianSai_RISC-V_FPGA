@@ -3,6 +3,9 @@
 module video_scanout(
  input wire clk, reset, ddr_ready,
  input wire pixel_clk, video_locked,
+ input wire render_aw_fire,
+ input wire [31:0] render_awaddr,
+ input wire [7:0] render_awlen,
  input wire [7:0] paddr,
  input wire psel, penable, pwrite,
  input wire [31:0] pwdata,
@@ -28,13 +31,18 @@ reg [31:0] next_base;
 reg present_toggle;
 reg ack_pixel;
 (* async_reg = "true" *) reg ack_meta, ack_sync;
+reg ack_seen;
+reg [31:0] front_base_clk, present_count;
 (* async_reg = "true" *) reg present_meta, present_sync;
 (* async_reg = "true" *) reg [1:0] reset_pixel_sync;
 wire pixel_reset=reset_pixel_sync[1];
 always @(posedge pixel_clk or posedge reset or negedge video_locked)
  if(reset || !video_locked) reset_pixel_sync<=3;
  else reset_pixel_sync<={reset_pixel_sync[0],1'b0};
-wire pending=present_toggle!=ack_sync;
+// Retire the mailbox only when its coherent clk-domain front-base snapshot
+// updates too. Reading the asynchronous multi-bit pixel front_base on APB is
+// unsafe, and exposing pending=0 one cycle before the snapshot is also unsafe.
+wire pending=present_toggle!=ack_seen;
 wire access=psel && penable;
 assign pslverror=access && (paddr[1:0]!=0 || (pwrite && pending) ||
  (pwrite && paddr==8'h08 && pwdata!=FB0 && pwdata!=FB1 && pwdata!=FB2));
@@ -50,6 +58,34 @@ always @(posedge pixel_clk) begin
 end
 (* async_reg = "true" *) reg [31:0] frames_meta, frames_sync, uf_meta, uf_sync;
 reg [31:0] errors, lines;
+reg [9:0] x, y;
+reg [31:0] scan_fnv, scan_hash_pixel, scan_base_pixel;
+reg scan_toggle;
+(* async_reg = "true" *) reg scan_meta, scan_sync;
+reg scan_seen;
+reg [31:0] scan_hash_clk, scan_base_clk, scan_sequence;
+reg [31:0] ownership_errors;
+wire [32:0] render_end={1'b0,render_awaddr}+({25'b0,render_awlen}+33'd1)*4;
+wire touches_front=render_awaddr<front_base_clk+32'd1228800 && render_end>{1'b0,front_base_clk};
+wire touches_pending=render_awaddr<next_base+32'd1228800 && render_end>{1'b0,next_base};
+always @(posedge clk) begin
+ if(reset) ownership_errors<=0;
+ else if(render_aw_fire && ((enabled_sync && touches_front) || (pending && touches_pending)))
+  ownership_errors<=ownership_errors+1;
+end
+// Hash the actual RGB stream consumed by the TMDS encoder, not DDR memory.
+// The bundled hash/base mailbox remains stable until the next whole frame.
+always @(posedge pixel_clk) begin
+ if(pixel_reset) begin
+  scan_fnv<=32'd2166136261; scan_hash_pixel<=0; scan_base_pixel<=FB0; scan_toggle<=0;
+ end else begin
+  if(de && enabled) scan_fnv<=(scan_fnv ^ {8'hff,rgb})*32'd16777619;
+  if(x==0 && y==480) begin
+   scan_hash_pixel<=scan_fnv; scan_base_pixel<=front_base;
+   scan_toggle<=~scan_toggle; scan_fnv<=32'd2166136261;
+  end
+ end
+end
 function [31:0] ungray;
  input [31:0] x;
  integer k;
@@ -60,21 +96,37 @@ always @* begin
   8'h00: prdata=32'h56494431;
   8'h04: prdata={29'b0,locked_sync,pending,enabled_sync};
   8'h08: prdata=next_base;
-  8'h10: prdata=front_base;
+  8'h10: prdata=front_base_clk;
   8'h14: prdata=ungray(frames_sync);
   8'h18: prdata=ungray(uf_sync);
   8'h1c: prdata=errors;
   8'h20: prdata=lines;
+  8'h24: prdata=present_count;
+  8'h28: prdata=scan_hash_clk;
+  8'h2c: prdata=scan_base_clk;
+  8'h30: prdata=scan_sequence;
+  8'h34: prdata=32'h56494432; // VID2 coherent front/ack and scan-stream signature
+  8'h38: prdata=ownership_errors; // accepted DMA bursts touching protected frame buffers
   default: prdata=0;
  endcase
 end
 always @(posedge clk) begin
  if(reset) begin
   next_base<=FB0; present_toggle<=0; ack_meta<=0; ack_sync<=0;
+  ack_seen<=0; front_base_clk<=FB0; present_count<=0;
+  scan_meta<=0; scan_sync<=0; scan_seen<=0; scan_hash_clk<=0; scan_base_clk<=FB0; scan_sequence<=0;
   enabled_meta<=0; enabled_sync<=0; locked_meta<=0; locked_sync<=0;
   frames_meta<=0; frames_sync<=0; uf_meta<=0; uf_sync<=0;
  end else begin
   ack_meta<=ack_pixel; ack_sync<=ack_meta;
+  if(ack_sync!=ack_seen) begin
+   ack_seen<=ack_sync; front_base_clk<=next_base; present_count<=present_count+1;
+  end
+  scan_meta<=scan_toggle; scan_sync<=scan_meta;
+  if(scan_sync!=scan_seen) begin
+   scan_seen<=scan_sync; scan_hash_clk<=scan_hash_pixel;
+   scan_base_clk<=scan_base_pixel; scan_sequence<=scan_sequence+1;
+  end
   enabled_meta<=enabled; enabled_sync<=enabled_meta;
   locked_meta<=video_locked; locked_sync<=locked_meta;
   frames_meta<=frames_gray; frames_sync<=frames_meta;
@@ -86,7 +138,6 @@ always @(posedge clk) begin
  end
 end
 
-reg [9:0] x, y;
 reg [15:0] epoch;
 reg request_toggle;
 reg [8:0] request_row;

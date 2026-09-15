@@ -61,3 +61,8 @@ desktop.ini
 # --- Efinity 工程运行时锁 ---
 .lock
 tmp/
+# --- 本轮补充：仿真工作目录 / 运行日志 / IP 备份 / 抓帧原始数据 ---
+/tests/work_blit2/
+/tests/*.log
+/tmp_ip_backup/
+*.raw

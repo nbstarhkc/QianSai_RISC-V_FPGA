@@ -6,8 +6,10 @@
     </efx:device_info>
     <efx:design_info def_veri_version="verilog_2k" def_vhdl_version="vhdl_2008" unified_flow="false" partition_interface_allowed_off_perimeter="true">
         <efx:top_module name="ddr3_example_top" />
-        <efx:design_file name="rtl/blit_dma.v" version="default" library="default" />
-        <efx:design_file name="rtl/pixel_operator.v" version="default" library="default" />
+        <efx:design_file name="rtl/blit_dma_v2.v" version="default" library="default" />
+        <efx:design_file name="rtl/bg3_engine.v" version="default" library="default" />
+        <efx:design_file name="rtl/affine_sparse.v" version="default" library="default" />
+        <efx:design_file name="rtl/pixel_operator_v2.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_example_top.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_parameter.vh" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_top.v" version="default" library="default" />

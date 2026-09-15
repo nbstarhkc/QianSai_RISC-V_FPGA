@@ -6,6 +6,8 @@ always #20 pixel_clk=~pixel_clk;
 reg [7:0] paddr=0;
 reg psel=0,penable=0,pwrite=0;
 reg [31:0] pwdata=0;
+reg render_fire=0;
+reg [31:0] render_address=0;
 wire [31:0] prdata;
 wire pslverror;
 wire [31:0] va,vd;
@@ -15,6 +17,7 @@ wire [1:0] vresp;
 wire [23:0] rgb;
 wire hs,vs,de;
 video_scanout dut(.clk(clk),.reset(reset),.ddr_ready(1'b1),.pixel_clk(pixel_clk),.video_locked(1'b1),
+ .render_aw_fire(render_fire),.render_awaddr(render_address),.render_awlen(8'd127),
  .paddr(paddr),.psel(psel),.penable(penable),.pwrite(pwrite),.pwdata(pwdata),.prdata(prdata),.pslverror(pslverror),
  .araddr(va),.arlen(vl),.arvalid(vv),.arready(vr),.rdata(vd),.rresp(vresp),.rlast(vlast),.rvalid(vrvalid),.rready(vrr),
  .rgb(rgb),.hs(hs),.vs(vs),.de(de));
@@ -82,6 +85,23 @@ integer checked=0, sx,sy,frame_file;
 reg sen;
 reg [31:0] expected;
 reg [31:0] previous_front=32'h100000;
+reg [31:0] expected_stream_hash=32'd2166136261;
+always @(posedge pixel_clk) begin
+ if(reset || dut.pixel_reset) expected_stream_hash=32'd2166136261;
+ else begin
+  if(de && dut.enabled) expected_stream_hash=(expected_stream_hash^{8'hff,rgb})*32'd16777619;
+  if(dut.x==0 && dut.y==480) begin
+   #1;
+   if(dut.scan_hash_pixel!==expected_stream_hash) $fatal(1,"scan-stream hash mismatch");
+   expected_stream_hash=32'd2166136261;
+  end
+ end
+end
+always @(posedge clk) begin
+ #1;
+ if(!reset && !dut.pending && dut.enabled_sync && dut.front_base_clk!==dut.front_base)
+  $fatal(1,"pending retired before coherent front-base snapshot");
+end
 always @(posedge pixel_clk) begin
  sx=dut.x;sy=dut.y;sen=dut.enabled;
  expected=memory_value(dut.front_base+sy*2560+sx*4);
@@ -110,6 +130,7 @@ initial begin
  wait(!dut.pending);
  write_reg(8'h08,32'h480000);write_reg(8'h0c,1);
  wait(dut.front_base==32'h480000);
+ wait(checked>=640*480*3);
  // a base outside the set must still be refused (and the write must report it)
  wait(!dut.pending);
  write_reg_err(8'h08,32'h00440000);
@@ -118,9 +139,20 @@ initial begin
  write_reg(8'h0c,1);
  write_reg_err(8'h0c,1);
  wait(!dut.pending);
+ @(negedge clk);render_address=32'h100000;render_fire=1;
+ @(negedge clk);render_fire=0;
+ if(dut.ownership_errors!=0) $fatal(1,"free buffer falsely reported owned");
+ @(negedge clk);render_address=32'h480000;render_fire=1;
+ @(negedge clk);render_fire=0;
+ if(dut.ownership_errors!=1) $fatal(1,"front buffer write not detected");
+ write_reg(8'h08,32'h230000);write_reg(8'h0c,1);
+ @(negedge clk);render_address=32'h230000;render_fire=1;
+ @(negedge clk);render_fire=0;
+ if(dut.ownership_errors!=2) $fatal(1,"pending buffer write not detected");
+ wait(!dut.pending);
  $fclose(frame_file);
  $display("PASS: 614400 DDR-derived pixels; VBlank swap; random AXI stalls; concurrent DMA routing; no underflows");
  $finish;
 end
-initial begin #80000000;$fatal(1,"simulation timeout");end
+initial begin #120000000;$fatal(1,"simulation timeout");end
 endmodule

@@ -1,5 +1,104 @@
 # 项目记忆：riscv_hdmi
 
+## 2026-09-15 第十二轮（本次追加，优先于下面的 09-15 交付记录）
+
+**状态**：位流 `board/outflow/riscv_hdmi.hex`（840874 行）+ 应用 `firmware/build/game.bin`
+（513308 B，build 走 `firmware/build_game.sh`＝`tools/build_game.py --opt Os`）**已固化进 Flash**
+（0x0 位流 / 0x380000 app，两条 `FLASH WRITE PASS`），冷启动/掉电回到的就是这一版。
+
+**改动**
+1. **BG3 线判定**：`bg3_engine.v` 新增端口 `u_half/v_half`（`blit_dma_v2.v` 接 `cfg_m00/cfg_m11`，
+   即 op8 的 word10/word13；**op8 描述符格式与校验都没变**）。判定从 `u[21:16]==0`（1 texel 宽）
+   改成"到线的距离 < 半个像素"，线恒为 1 像素宽、按整像素步进 —— 修掉背景细线滚动时的抖动。
+   阈值语义：`u_half = 0.5·kx/s_` texel（Q16.16），`v_half = 0.5·ky/s_`；软件在
+   `draw2_sim.c:d2_bg_plane_tile` 里按 tile 的 kx/ky/s_ 算好（`g_bg_uhalf/g_bg_vhalf`），
+   `d2_bg3_submit` 写进 word10/13。**op8 的 word10/13 从此有语义，不要再当空闲字用。**
+2. **碎片生成整数化**（`sim/frag_sim.c`）：`qf_ratio/fix_div256/dist_oct` 取代 double 与 128 位长除；
+   boss 死亡帧的 84 ms 级卡顿来自这里（DESTROIED 的 16×addBossTreeFrag + 逐边 2 次长除 + 软双精度）。
+   逐位对拍工具 `tools/test_frag_int.py`（速度/宽度完全一致；位置 ≤1 个 2^-48 单位）。
+   **涉及碎片的帧 hash 与旧版不同，重放/审计要重取基线。**
+3. **boss 翼板**用 `boss.r/g/b`（受击闪绿），不再写死 240,240,120。
+4. **标题最炫关卡**：每模式前三关放大 1.7 倍 + 金色（表在 `sim/frame_sim.c:g_hot_stages`，
+   密度实测工具 `tools/sweep_density.py`：NORMAL 18/16/15，PSY 33/17/30，IKA 26/33/35，GW 24/28/20）。
+5. **构建**：`firmware/link_app.ld` 区域 0xA0000 → **0xA4000**（应用约 660 KB，栈仍留 44 KB）；
+   `firmware/build_game.sh` 默认 **-Os**。
+
+**验证**：ModelSim 套件未跑（BG3 判定改动不在现有 TB 的断言范围内，编译通过）；
+板上 JTAG 实测 `uf 0`、无 engine error、59 fps、帧内 ~16.8 ms；标题金色标记按坐标核对通过。
+**待用户肉眼确认**：背景细线是否还抖；爆炸帧的卡顿是否消失。
+**已知未做**：boss 绘制段 5.7 ms/帧整数化、`desc_problem` 生产路径剥离、HUD 0.53 ms；
+提频上限实测 111.6 MHz（setup slack +1.037 ns @100 MHz）。
+
+## 2026-09-15 最终交付（优先于下面历史记录）
+
+用户批准的BG3、透明采样并行、8小槽+1大槽已实现并默认启用ext=7；保留640×480、全部效果、三层背景、最近邻像素风格。
+继续复用官方Sapphire/FPU、100MHz、I$32KiB、D$16KiB、OCR4KiB、官方DDR适配；未重生成CPU IP、未写Flash。
+本轮起点 ../logs/perf_20260915/baseline.zip；上轮回退位流 ../logs/perf_20260914/mux2_128.bit。
+最终位流 ../logs/perf_20260915/final.bit（与outflow/riscv_hdmi.bit一致）；41456/60800 XLR、230/256 BRAM、71/160 DSP。
+100MHz setup +1.138ns，所有setup/hold为正；时序见final.timing.rpt，构建输入SHA256见hardware_identity.json。
+正常应用 ../firmware/build/game.bin，build_id 2c84580c990d8277；同名JSON记录SHA256。已在板端JTAG运行，串口COM11。
+Reset/掉电可能回到旧Flash应用，不要混淆测试版本；诊断/回放BIN会停在末尾，不得当游戏交付。
+
+BG3 op8仍用80B描述符：src为96B参数地址，dst/w/h/ds如旧，color清屏色，key战场左边界，sw战场宽度。
+每层8word：m00/m01/m10/m11/u0/v0/line_color/enabled(bit0)，共3层；u0/v0对应战场左上角。
+三套坐标累加器并行、按原KEY层级选像素，一次输出全屏307200像素，不读目的背景或加载三张网格纹理。
+参数内存0x3b0000/0x3b0080随两描述符环管理，DMA完成前不可覆盖；参数/描述符/纹理/目的突发均拆4KiB。
+rtl/affine_sparse.v有两个128像素源bank；采样下一块与当前块DDR读取、混合、写回并行。
+16像素段分类，透明段不发AR/AW，连续活跃段合并；源bank直到B退休才复用。
+ADD/MAX按有效alpha；ALPHA保留原写掩码；MOD只看源alpha、忽略global alpha；KEY比较完整32位颜色。
+不能因alpha255省略ADD/MAX/MOD背景读。错误读事务排空到RLAST；错误写响应退休后结束。
+tex_cache为8×4KiB；原stage复用16KiB大槽，不另造大缓存。flags[3]承诺批内源不可变。
+新start/doorbell/开关修改清标签；任何stage覆盖先清大槽标签，完整无错误加载后才有效；不做跨帧缓存。
+纹理读口必须显式同步BRAM；旧路径在握手时预取下一地址，新路径延迟坐标有效位对齐，不可改回异步逻辑RAM。
+RRP3保留；0xa0=RRP4，0xa4能力，0xa8闲时扩展开关(bit0 BG3,bit1 sparse,bit2 cache8)，0xac修订号，0xb0重叠周期。
+
+video_scanout修复FRONT_BASE多位CDC风险：present确认与一致APB快照一起退休，pending不提前清零。
+Video 0x24已确认present计数，0x28/2c/30完成RGB扫描hash/base/序号，0x34=VID2，0x38渲染写触碰扫描/待切换FB计数。
+present返回0已排队/-1超时/-2基址被拒；软件以真实front快照识别显示帧，保护扫描和pending缓冲后才提交渲染。
+正常游戏和最新回放均使用三缓冲归属保护。读取扫描签名前要等present确认及后续完整扫描，避免误取初始空签名。
+用户在Reset前已看到闪烁；不得用Reset后旧应用解释之前的问题。CDC风险已修，但原闪烁根因仍未唯一归因。
+多个120帧背景隔离对照通过；爆炸/持续弹幕各ext0/ext7，共960帧内存hash与TMDS输入RGB签名一致，所有FB覆盖。
+960帧优化前后逐帧hash一致，uf/ownership为0；这不等于已替用户确认物理显示器上完全不闪，须用户肉眼验证。
+
+ModelSim完整像素参考、随机背压、32/64/128拍、三FB、CDC确认、混合/透明段、8+1失效/覆盖、页边界、读写错误恢复均通过；断言采样/DDR重叠。
+同一replay_config_v2.bin和final.bit，stage16/mode0，爆炸与持续弹幕各ext0/1/3/7×3次，共24次通过；无错误/欠载/归属违规。
+爆炸平均25.154→19.818→18.153→17.838ms；持续弹幕32.196→26.212→22.141→16.648ms，三项均有重复收益。
+时间折算不是全场FPS；物理扫描59.524Hz。各次均值、P95、最大值及DMA AXI事务/缓存统计见 ../logs/perf_20260915/matrix_final/summary.md。
+正常stage0/mode0连续327.936秒，18305帧，实际平均55.82FPS，帧内平均17.786ms、P95 20.620ms、最大150.366ms。
+欠载/错误/归属违规/日志丢失均0；131帧>33ms，其中8帧>100ms。标题/游戏/结算和boss状态0–5覆盖，串口开始及左右交互通过。
+旧状态切换尖峰仍存在：最慢tick19980更新84.163ms、构建66.178ms、提交20us；后续先量化生成/几何构建及访存等待，再决定卸载点。
+正常统计排除采集末尾不完整32帧窗口，完整样本仍超5分钟；末尾只读抽查正常游戏已到stage18（不混入上述统计）。
+
+报告 ../docs/perf-results-20260915.md；机会表 ../docs/perf-opportunities.md；实际工程riscv_hdmi.xml编译board/rtl，根rtl对应文件须同步。
+统一构建 ../tools/build_game.py；仿真 ../tools/test_renderer.py；JTAG ../tools/deploy_app.py；性能 ../tools/run_perf_matrix.py；完整扫描 ../tools/run_scene_audits.py。
+未来采集建议deploy_app.py --uart-log保存纯UART字节，避免主机input-test注释在stdout中打断半行；analyze_normal.py已处理旧记录这一情况。
+
+## 本副本 rrootage_engine 性能优化（2026-09-14，硬件已上板验证）
+
+此目录是 rRootage v2 工程副本，下文不少 v1/幸存者历史记录不适用于当前编译。
+当前实际输入为 riscv_hdmi.xml 的 rtl/blit_dma_v2.v + pixel_operator_v2.v；与上一级
+rtl/ 的对应源保持同步。实际 SoC settings 是 100 MHz、FPU、I$ 32 KiB、D$ 16 KiB、OCR 4 KiB。
+用户要求完整保留分辨率/特效/游戏行为，尽力接近重载 60 fps；授权 JTAG 临时测试。
+原始源码、位流、应用保存于 ../logs/perf_20260914/baseline/snapshot.zip。
+新增四个 4 KiB BRAM 纹理槽：descriptor flags[3] 显式承诺源在整个批次内不可变；
+每次 start/doorbell 清标签，CPU 更新纹理须在批次间完成并 flush D-cache。
+0x80/84/88/8c/90 为累计命中/加载/裁掉像素/AR/AW，0x94 为 idle-only 优化开关
+（bit0 裁剪、bit1 缓存、bit2 affine预读，默认7），0x98=0x52525033（RRP3）；
+0x9c可写32/64/128拍，reset32，当前固件设128。修复 affine 跨块重置坐标。
+目的背景用256字同步BRAM，两个128字bank；写当前块时预读下一块，等待各自事务退休才复用。
+axi_read_mux由单笔串行改为两笔未完成：锁存AR，owner FIFO按RLAST分发；固定ARID=0要求响应有序。
+根目录/本目录 blit_dma_v2.v、axi_read_mux.v 必须同步。顶层仍复用官方Sapphire DDR端口/32→128适配。
+ModelSim三个套件通过，含半透明非均匀纹理、多bank/页边界、缓存失效、背压、读写重叠、双客户端有序响应。
+固定stage16爆炸回放37.975→25.134ms，26.33→39.79FPS渲染吞吐，uf=0/err=0；
+119/160/220帧hash=3d619b80/2f62b6fa/6d3ca4a1，与修正坐标的基线一致。
+早期prefetch128.bit的hash失败，不可交付。最终正确位流../logs/perf_20260914/mux2_128.bit。
+最终100MHz setup slack +2.148ns，报告setup/hold均正；XLR35552/60800，BRAM210/256，DSP54/160。
+未提频、未重生成CPU IP、未写Flash；正常game.bin已恢复JTAG运行并连续测65秒，串口开始/左右控制通过。
+实际stage3窗口有27–28FPS重载，状态切换附近出现一次更新80.748ms/构建64.575ms慢帧，尚未消除；
+不可把stage16回放39.79FPS说成实战全场保证。详见 ../docs/perf-results-20260914.md。
+以后性能优先alpha块判定/稀疏块长度/DDR读解耦；用户不允许降分辨率或删效果。自定义指令等需热点证据。
+统一应用构建入口 ../tools/build_game.py，RR_PERF_REPLAY 仅为固定爆炸回放测试，不能当正式游戏。
+
 本文件是 ZCode 在本工程的项目级指令/记忆。开工前先读它，再读 `README.md` 与相关源码。
 
 > **维护约定（重要）**：本文件需随工程实时更新。每当发生下列变化，必须在同一次工作里同步修订本文件，不要等到用户提醒：

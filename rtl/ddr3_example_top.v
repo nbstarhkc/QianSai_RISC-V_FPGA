@@ -551,7 +551,7 @@ soc u_sapphire_soc(
 );
 
 
-blit_dma u_blit_dma(
+blit_dma_v2 u_blit_dma(
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
     .paddr(apb_paddr), .psel(apb_psel && !video_select), .penable(apb_penable), .pwrite(apb_pwrite),
     .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(), .pslverror(blit_error),
@@ -596,6 +596,7 @@ wire [23:0] video_rgb;
 wire video_hs,video_vs,video_de;
 video_scanout u_video(
  .clk(user_clk),.reset(soc_reset),.ddr_ready(cal_done),
+ .render_aw_fire(dma_awvalid && dma_awready),.render_awaddr(dma_awaddr),.render_awlen(dma_awlen),
  .pixel_clk(hdmi_tx_slow_clk),.video_locked(hdmi_tx_locked),
  .paddr(apb_paddr[7:0]),.psel(apb_psel && video_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(video_prdata),.pslverror(video_error),
