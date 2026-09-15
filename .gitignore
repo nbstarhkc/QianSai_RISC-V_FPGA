@@ -66,3 +66,6 @@ tmp/
 /tests/*.log
 /tmp_ip_backup/
 *.raw
+
+# --- 交付产物（deliver/）故意入库：位流 + 应用镜像，方便队友直接上板 ---
+!deliver/
