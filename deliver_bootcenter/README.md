@@ -7,7 +7,7 @@
 
 | 文件 | 大小 | 用途 | 烧到 Flash 的地址 |
 |---|---|---|---|
-| `merged.hex` | 5,111,808 B | **合并镜像**（官方 selectable_flash_image / internal）。image0=应用中心位流，image1=第二个镜像 | `0x000000`（第 4 个参数传 `1703936`）|
+| `merged.hex` | 5,087,232 B | **合并镜像**（官方 selectable_flash_image / internal）。image0=应用中心位流，image1=第二个镜像 | `0x000000`（第 4 个参数传 `1695744`）|
 | `menu_flash.bin` | 8,208 B | 菜单 app（`QBAP` 头 + dest=0xC0000）| `0x380000` |
 | `game_flash.bin` | 515,956 B | rrootage 游戏 app（`QBAP` 头 + dest=0x1000）| `0x390000` |
 | `appcenter.bit` | 2,538,960 B | 应用中心位流（= merged.hex 的 image0），JTAG 临时用 | JTAG |
@@ -17,7 +17,7 @@
 ## 身份
 
 ```
-merged.hex        sha256 e99e61948a1b454c24ee586d752649fe69edf2cc03796532bd1be4f7304be8ea
+merged.hex        sha256 69947e9cb7b118983365c034bf5b38b0e59caee4594407fb019db6e1402b97de  (image0 头 "Generated: 20:15:17")
 appcenter.bit     sha256 2d6f99ae997623b26da8eb35250d4673d4c3ddd76d726743ad9d099c561740b8
 menu_flash.bin    sha256 140c2fa92ca8b0abc60f05d2dadbf3f45f3f38479ceebbad01e38b26eabb87bd
 game_flash.bin    sha256 386de7e46bc48b1b0bdb951a5f9dba75639d3f2dedb0f3de82c89fb199e6f413
@@ -98,3 +98,24 @@ cd board && python flash_tool.py write 0x0 ../tmp/bootcenter/flash_full_raw.bin
 tps 61~63、`present retry` 0、`engine error` 0、`fb wait stuck` 0。
 （`uf` 从 13 涨到 19，即约 190 秒里 6 次单行扫描欠载 —— 比交付版的 0 略差，
 可能是交接前后的头几帧，肉眼是偶发一条品红细线。要清零可以再查。）
+
+## 2026-09-15 追加修复 2：断电灰屏（Flash 里是旧镜像）
+
+**症状**：真断电重上电后是一屏灰色（不是菜单）。灰屏 = FPGA 确实从 Flash 配置起来了、
+扫描器从未 enable（所以是恒定底色），也就是**片上 loader 没跑起来**。
+
+**根因**：`tools/make_bootcenter.py` 生成合并镜像时，**官方 `multi_image_merger.py`
+在输出文件已存在时不覆盖、会静默沿用上一次的结果**，而我的工具又没检查；于是"重新合并"
+其实没重跑，`0x0` 里一直是**修 RAM 几何之前**那版位流（那版 loader 的片上 RAM 初始化
+几何写错 → loader 跑不起来）。另一条并因：直接用 `subprocess(['cmd','/c',长命令])` 会被
+cmd 的引号规则吃掉、静默失败，所以那几次"合并"根本没执行。
+
+**修复**（`tools/make_bootcenter.py`）：① 合并前先删掉旧输出；② 命令写成临时
+`_merge_bootcenter.cmd` 再执行；③ 合并后打印镜像0 头部的 `Generated:` 时间戳做身份确认。
+
+**验证**：重新合并 → 镜像0 头 `Generated: Tue Sep 15 20:15:17 2026`（修几何后那版）、
+长度 0xCEA04（与旧的 0xCF6CE 不同）→ 写 `0x0`（`FLASH WRITE PASS`）→ 回读前 128 字节
+与本地 `merged.hex` **逐字节一致** ✓。两个应用槽也回读确认过（len 8192 / 515940）。
+
+**教训**：动 Flash 之后一定要**回读比对**，别信"命令打印了 PASS"——
+镜像身份看头部 `Generated:` 时间戳最快。
