@@ -256,6 +256,7 @@ static int g_menu_dx;              /* 板载 KEY2/KEY4 在标题里的选关步�
                                       * 而不是弹幕最密的 stage 16（那是早先为了演示性能才选的默认）。 */
 #endif
 static int g_shot_req = 0;          /* 'P' 触发：原样 dump 当前显示帧 */
+static int g_kill_req = 0;          /* 'k' 触发：立刻 destroyBoss（爆炸压测） */
 static int g_disp_fb = 0;           /* 正在显示的 framebuffer（present 的那个） */
 static int g_done_fb = 0;           /* 刚画完、等 present 的那块 */
 #ifndef MODE_NUM
@@ -267,6 +268,9 @@ static int g_shell_status = 1;      /* 0=TITLE 1=IN_GAME 2=GAMEOVER 3=STAGE_CLEA
 /* render_frame 分节计时（板端）：定位"命令生成"到底花在哪一段 */
 #ifdef RR_BULLET_PROF
 extern uint32_t g_t_shape, g_t_angmath, g_t_push;   /* 定义在 draw2_sim.c */
+#endif
+#ifdef RR_FRAG_PROF
+extern uint32_t g_n_fragdraw, g_n_seg, g_t_line, g_t_ec;
 #endif
 #ifdef RR_WIDE_PROF
 uint32_t g_rw_mul, g_rw_div, g_rw_udiv, g_rw_isqrt, g_rw_grad;
@@ -693,6 +697,7 @@ int rr_game_main(void)
                 else if (ch == 'm' || ch == 'M') kbtn2 = 1;
                 else if (ch == '.') { udx = udy = 0; }
                 else if (ch == 'p' || ch == 'P') g_shot_req = 1;   /* 截图 */
+                else if (ch == 'k' || ch == 'K') g_kill_req = 1;   /* 爆炸压测：立刻打爆 boss */
             }
             if ((udx || udy) && (tick - kdir_tick) > 10) { udx = udy = 0; }
             /* ---- 板载 4 键。游戏内：KEY1=上 KEY2=左 KEY3=下 KEY4=右（电平，松手即停）；
@@ -747,6 +752,7 @@ int rr_game_main(void)
 #endif
         for (istep = 0; istep < nstep; istep++, tick++) {
         g_sec_t = blit2_hal_tick();   /* 本逻辑步基准：帧间的 render/submit/present 不算进来 */
+        if (g_kill_req) { g_kill_req = 0; destroyBoss(); }
         /* ---- 壳的状态机（rr.c: move() 的 status 分支） ---- */
         switch (g_status) {
         case ST_TITLE:
@@ -1046,6 +1052,12 @@ int rr_game_main(void)
                       (unsigned)(g_sec[10] / (100u * nwin)), (unsigned)(g_sec[11] / (100u * nwin)),
                       (unsigned)(g_sec[12] / (100u * nwin)), (unsigned)(g_sec[13] / (100u * nwin)),
                       (unsigned)(g_sec[14] / (100u * nwin)));
+#ifdef RR_FRAG_PROF
+            rr_printf("[rr]  frag prof: fragdraw %u seg %u t_line %u us t_ec %u us\n",
+                      (unsigned)(g_n_fragdraw / nwin), (unsigned)(g_n_seg / nwin),
+                      (unsigned)(g_t_line / (100u * nwin)), (unsigned)(g_t_ec / (100u * nwin)));
+            g_n_fragdraw = g_n_seg = g_t_line = g_t_ec = 0u;
+#endif
 #ifdef RR_BULLET_PROF
             rr_printf("[rr]  bullet prof us/帧: shape %u angmath %u push %u  (每颗 = 三者之和/弹数)\n",
                       (unsigned)(g_t_shape / (100u * nwin)), (unsigned)(g_t_angmath / (100u * nwin)),

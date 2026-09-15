@@ -16,6 +16,19 @@
 
 #include <stdint.h>
 
+/* floor(sqrt(x))，x 为 64 位无符号。两端共用（线段长度等整数几何）。 */
+/* floor(sqrt(x))，x 为 64 位无符号 */
+static inline uint64_t rr_isqrt64(uint64_t x)
+{
+    uint64_t r = 0, bit = (uint64_t)1 << 62;
+    while (bit > x) bit >>= 2;
+    for (; bit; bit >>= 2) {
+        if (x >= r + bit) { x -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+    }
+    return r;
+}
+
 #ifdef RR_BOARD
 
 typedef double rr_wide;
@@ -133,18 +146,6 @@ static inline int64_t rr_grad_q112(int64_t dy, int64_t dx)
 }
 
 /* caller 侧计数器（rr_grad_q112 在 gap 里被调） */
-/* floor(sqrt(x))，x 为 64 位无符号 */
-static inline uint64_t rr_isqrt64(uint64_t x)
-{
-    uint64_t r = 0, bit = (uint64_t)1 << 62;
-    RW_CNT(isqrt);
-    while (bit > x) bit >>= 2;
-    for (; bit; bit >>= 2) {
-        if (x >= r + bit) { x -= r + bit; r = (r >> 1) + bit; }
-        else r >>= 1;
-    }
-    return r;
-}
 
 #else  /* PC：原样 __int128 */
 
