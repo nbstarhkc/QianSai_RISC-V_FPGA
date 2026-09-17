@@ -597,10 +597,15 @@ static void rr_title_demo(int stg)
     int s_ = (stg < 0 || stg >= STAGE_NUM) ? 0 : stg;
     g_actual_stage = s_; g_actual_mode = g_slcMode;
     mode = g_slcMode;
+    rr_printf("[rr] demo: mode %d stage %d foe_init\n", g_slcMode, s_);
     foe_init(); frag_init(); initShots();
+    rr_printf("[rr] demo: player_init\n");
     player_init(mode);
+    rr_printf("[rr] demo: init_stage_state\n");
     init_stage_state(s_);
+    rr_printf("[rr] demo: createBoss\n");
     createBoss(stageSeed, stageRank, s_ / SAME_RANK_STAGE_NUM);
+    rr_printf("[rr] demo: done\n");
     g_demoStg = s_;
 }
 
@@ -664,6 +669,22 @@ int rr_game_main(void)
         rr_printf("[rr] CAL: 60 vsync = %u ticks = %u us => %u us/vsync\n",
                   (unsigned)(c1 - c0), (unsigned)((c1 - c0) / 100u),
                   (unsigned)((c1 - c0) / 100u / 60u));
+    }
+
+    {   /* 启动时把"这一帧要画的缓冲"钉在**不是当前 front** 的那块上。
+         * 应用中心菜单会先 present（scanout 的 enabled 因此已经=1、front=菜单那块），
+         * 若它正好等于 g_back_fb，主循环里"别写正在扫的缓冲"那段自旋就永远出不来 ——
+         * 板上表现就是"进游戏后画面冻住、串口一条统计都不出"。三块缓冲里始终有
+         * 一块既不是 front 也不是 pending，所以这里一定能挑到。 */
+        uint32_t cur = blit2_hal_read(SCANOUT_APB_BASE + 0x10u);
+        int q;
+        for (q = 0; q < 3; q++) if (blit2_fb(q) == cur) g_disp_fb = q;
+        g_back_fb = g_disp_fb;
+        for (q = 0; q < 3; q++) {
+            g_back_fb = (g_back_fb + 1) % 3;
+            if (blit2_fb(g_back_fb) != cur) break;
+        }
+        rr_printf("[rr] fb: front %d back %d\n", g_disp_fb, g_back_fb);
     }
 
 #ifdef RR_BENCH
@@ -757,7 +778,9 @@ int rr_game_main(void)
     int frame, nstep;
     tick = 0;                             /* 逻辑步计数从 0 起（原版 rr.c 的 int tick = 0） */
 #if !defined(RR_PERF_REPLAY) && !defined(RR_BG_AUDIT)
-    rr_log_set_async(1);
+    /* 诊断构建：阻塞式日志（异步环在等循环里没人抽干 -> STUCK/统计行会丢，
+     * 卡死就变全静默）。1 行/32 帧的阻塞开销可忽略。 */
+    rr_log_set_async(0);
 #endif
 #ifdef RR_BG_AUDIT
     int audit_move;
@@ -986,9 +1009,26 @@ int rr_game_main(void)
                 rr_log_poll();
             }
         }
-        while (((blit2_hal_read(SCANOUT_APB_BASE + 4u) & 1u) &&
-                blit2_fb(g_back_fb) == blit2_hal_read(SCANOUT_APB_BASE + 0x10u)) ||
-               (blit2_sc_pending() && blit2_fb(g_back_fb) == blit2_hal_read(SCANOUT_APB_BASE + 8u))) {}
+        {   /* 兜底：正常情况下这块自旋等一帧就出来；万一 front/pending 一直不让，
+             * 就换到三块里既非 front 也非 pending 的那块，宁可少一帧也不能死等。 */
+            uint32_t w0 = blit2_hal_tick();
+            while (((blit2_hal_read(SCANOUT_APB_BASE + 4u) & 1u) &&
+                    blit2_fb(g_back_fb) == blit2_hal_read(SCANOUT_APB_BASE + 0x10u)) ||
+                   (blit2_sc_pending() && blit2_fb(g_back_fb) == blit2_hal_read(SCANOUT_APB_BASE + 8u))) {
+                if ((uint32_t)(blit2_hal_tick() - w0) > 50000u) {      /* 5 ms 上限 */
+                    uint32_t fr = blit2_hal_read(SCANOUT_APB_BASE + 0x10u);
+                    uint32_t pd = blit2_hal_read(SCANOUT_APB_BASE + 8u);
+                    int nb = g_back_fb, tr;
+                    for (tr = 0; tr < 3; tr++) {
+                        nb = (nb + 1) % 3;
+                        if (blit2_fb(nb) != fr && !(blit2_sc_pending() && blit2_fb(nb) == pd)) break;
+                    }
+                    rr_printf("[rr] fb wait stuck: back %d -> %d front %x\n", g_back_fb, nb, fr);
+                    g_back_fb = nb;
+                    break;
+                }
+            }
+        }
         blit2_ring_submit();               /* 等 idle 后敲门铃，不等画完 */
         ring_done[frame & 1] = blit2_ring_expect();
         if (blit2.last_error) {

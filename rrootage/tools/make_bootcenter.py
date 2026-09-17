@@ -67,14 +67,29 @@ def run_merger(images, out_hex):
     for n in names:
         cmd += ' -ifile %s' % n
     cmd += ' -o %s' % os.path.basename(out_hex)
-    r = subprocess.run(['cmd', '/d', '/c', cmd], capture_output=True, text=True,
+    # ！！合并工具在输出已存在时不会覆盖，会静默沿用上一次的旧文件 —— 必须先删。
+    # 本轮踩过：重新合并"成功"了，但写进 Flash 0x0 的还是旧镜像（断电灰屏）。
+    if os.path.exists(out_hex):
+        os.remove(out_hex)
+    # 直接 subprocess(['cmd','/c',长命令]) 会被 cmd 的引号规则吃掉，静默失败；
+    # 写成一个临时 .cmd 再执行最稳（实测）。
+    bat = os.path.join(outdir, '_merge_bootcenter.cmd')
+    with open(bat, 'w', newline='\r\n') as f:
+        f.write('@echo off\n' + cmd + '\n')
+    r = subprocess.run(['cmd', '/d', '/c', bat], capture_output=True, text=True,
                        errors='replace', cwd=outdir, timeout=900)
     out = r.stdout + r.stderr
     print('\n'.join(l for l in out.splitlines() if l.strip()))
     if not os.path.exists(out_hex):
         raise SystemExit('!! 合并失败：没有产出 %s' % out_hex)
-    n = open(out_hex, 'rb').read().count(b'\n')
+    data = open(out_hex, 'rb').read()
+    n = data.count(b'\n')
     print('合并镜像 %s：%d 行（= 镜像区字节数 0x%X）' % (os.path.basename(out_hex), n, n))
+    try:   # 打印镜像0 头部的 "Generated:" 时间戳，确认合进去的是刚编的那一份
+        first = bytes(int(x, 16) for x in data.split(b'\n')[:120] if x)
+        print('  镜像0 头: %s' % first[:62].decode('ascii', 'replace').replace('\n', ' | '))
+    except Exception as e:
+        print('  (头部解析跳过: %s)' % e)
     return n
 
 

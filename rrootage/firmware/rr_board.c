@@ -277,6 +277,14 @@ static void wd_line(const char* tag, uint32_t t0, uint32_t extra)
               (unsigned)blit2_hal_read(BLIT2_APB_BASE + BL2_STATUS),
               (unsigned)blit2_hal_read(BLIT2_APB_BASE + BL2_DESC_DONE),
               (unsigned)g_done_expect, (unsigned)extra);
+    rr_printf("[rr]  db ok=%x q=%x drop=%x over=%x batch=%x pend=%x desc_idx=%x\n",
+              (unsigned)blit2_hal_read(BLIT2_APB_BASE + 0xb8u),
+              (unsigned)blit2_hal_read(BLIT2_APB_BASE + 0xbcu),
+              (unsigned)blit2_hal_read(BLIT2_APB_BASE + 0xc0u),
+              (unsigned)blit2_hal_read(BLIT2_APB_BASE + 0xc4u),
+              (unsigned)blit2_hal_read(BLIT2_APB_BASE + 0xc8u),
+              (unsigned)blit2_hal_read(BLIT2_APB_BASE + 0xccu),
+              (unsigned)blit2_hal_read(BLIT2_APB_BASE + 0x78u));
 }
 
 /* 等引擎把已提交的批次全部画完（下次写同一环、以及 present 前调用）。
@@ -289,6 +297,13 @@ void blit2_ring_wait(uint32_t target)
     uint32_t next = t0;
     while (blit2_hal_read(BLIT2_APB_BASE + BL2_DESC_DONE) < target) {
         if ((uint32_t)(blit2_hal_tick() - next) > 200000000u) { next = blit2_hal_tick(); wd_line("ring_wait", t0, target); }
+        /* 3 s 还等不到就把这一批当丢弃：宁可少一帧，也不能让 CPU 永远卡在这里。
+         * 引擎真卡住的话后面每批都会走到这里，日志会连续报出来。 */
+        if ((uint32_t)(blit2_hal_tick() - t0) > 250000000u) {   /* 2.5 s：重帧合法等待约 1 s */
+            wd_line("ring_wait_giveup", t0, target);
+            g_done_expect = blit2_hal_read(BLIT2_APB_BASE + BL2_DESC_DONE);
+            break;
+        }
     }
     blit2_slow_ms = (uint32_t)((blit2_hal_tick() - t0) / 100000u);
     blit2.est_cycles = (uint64_t)blit2_hal_read(BLIT2_APB_BASE + BL2_CYCLES);

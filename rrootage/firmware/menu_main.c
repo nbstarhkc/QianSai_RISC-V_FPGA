@@ -161,6 +161,13 @@ static void act_app(uint32_t slot)
 {
     volatile uint32_t *hdr = (volatile uint32_t *)(uintptr_t)0xf9000c00u;  /* OCR 里的空闲区 */
     uint32_t len, dest;
+    /* 交接干净：等 scanout 上一次 present 落定再走（≤3 ms）。
+     * 否则游戏启动时那次 present 会被拒，游戏侧要多等一帧。 */
+    {
+        uint32_t t0 = blit2_hal_tick();
+        while ((blit2_hal_read(SCANOUT_APB_BASE + SC_STATUS) & 2u) &&
+               (uint32_t)(blit2_hal_tick() - t0) < 30000u) { }   /* SC_STATUS bit1 = pending */
+    }
     puts_("[menu] load app slot 0x"); hex_(slot); puts_("\r\n");
     flash_begin();
     spiFlash_f2m(SYSTEM_SPI_0_IO_CTRL, 0, slot, 0xf9000c00u, 16);
