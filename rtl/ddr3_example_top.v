@@ -449,10 +449,13 @@ wire perf_ready;
 wire blit_error, video_error, perf_error;
 wire video_select=apb_paddr[15:8]==8'h01;
 wire perf_select=apb_paddr[15:8]==8'h02;
-assign apb_prdata=perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
-assign apb_pslverror=perf_select ? perf_error : video_select ? video_error : blit_error;
+wire math_select=apb_paddr[15:8]==8'h03;
+wire [31:0] math_prdata;
+wire math_ready, math_error;
+assign apb_prdata=math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
+assign apb_pslverror=math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
 wire blit_ready;
-assign apb_pready=video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
+assign apb_pready=math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
 wire [31:0] perf_events;
 reg [2:0] perf_read_out; reg perf_write_pending,perf_response_pending;
 always @(posedge user_clk)begin
@@ -492,6 +495,10 @@ perf_monitor u_perf(
  .clk(user_clk),.reset(soc_reset),.events(perf_events),
  .paddr(apb_paddr[7:0]),.psel(apb_psel&&perf_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(perf_prdata),.pready(perf_ready),.pslverror(perf_error));
+math_accel u_math_accel(
+ .clk(user_clk),.reset(soc_reset),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel&&math_select),.penable(apb_penable),.pwrite(apb_pwrite),
+ .pwdata(apb_pwdata),.prdata(math_prdata),.pready(math_ready),.pslverr(math_error));
 
 soc u_sapphire_soc(
     .userInterruptA(dma_irq),

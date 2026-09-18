@@ -52,6 +52,22 @@ static void all_weapons(void){
   printf("weapon %u: damage=%d shots=%u\n",weapon,damaged,kg.alive_shots);assert(damaged);
  }
 }
+static void slot_partition(void){
+ fresh();
+ /* A full enemy-spell pool must not stop player weapons from casting. */
+ for(unsigned i=KP_PLAYER_MAX;i<KP_MAX;i++){
+  kprojectiles[i].alive=1;kprojectiles[i].skill=9;kprojectiles[i].life=10;
+  kprojectiles[i].x=kg.x+100*KQ;kprojectiles[i].y=kg.y;kg.alive_shots++;
+ }
+ kg.active_level[KS_BOTHSIDE]=1;kg.cooldown[KS_BOTHSIDE]=0;
+ kit_step();
+ unsigned player=0,enemy=0;
+ for(unsigned i=0;i<KP_MAX;i++){
+  if(!kprojectiles[i].alive||kprojectiles[i].skill!=KS_BOTHSIDE)continue;
+  if(i<KP_PLAYER_MAX)player++;else enemy++;
+ }
+ assert(player>=2&&enemy==0);invariants();
+}
 static void source_wave_timeline(void){
  fresh();kg.invincible=1;kg.autopilot=1;
  for(unsigned f=0;f<13u*60u*60u;f++){
@@ -64,4 +80,4 @@ static void source_wave_timeline(void){
  unsigned pending=0;for(unsigned i=0;i<KIT_WAVES;i++)pending+=kg.wave_pending[i];printf("%u\n",pending);
  assert(kg.spawned>100&&kg.frame>=kg.endless_start&&kg.enemy_tier>=24);invariants();
 }
-int main(void){progression();world_coordinates();all_weapons();source_wave_timeline();puts("Kit runtime PASS");return 0;}
+int main(void){progression();world_coordinates();all_weapons();slot_partition();source_wave_timeline();puts("Kit runtime PASS");return 0;}

@@ -11,7 +11,8 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [f"rtl/{name}.v" for name in (
     "axi_render_target", "blit_dma", "blit_queue", "axi_bridge_128", "axi_read_mux",
-    "pixel_operator", "sprite_cache", "sprite_tint", "video_scanout", "perf_monitor")]
+    "pixel_operator", "sprite_cache", "sprite_tint", "video_scanout", "perf_monitor",
+    "math_accel")]
 GATES = ["tb_mux", "tb_mux2", "tb_bridge", "tb_bridge2", "tb_bridge_read", "tb_bridge_stream",
          "tb_bridge_wr", "tb_blit", "tb_blit2", "tb_queue", "tb_affine", "tb_fetch"]
 
@@ -33,7 +34,7 @@ def main():
     out = Path(args.out)
     (ROOT / out).mkdir(parents=True, exist_ok=True)
     results = []
-    tests = args.tests or GATES + ["tb_perf_apb", "tb_mux_protocol", "tb_target_pipeline",
+    tests = args.tests or GATES + ["tb_perf_apb", "tb_mux_protocol", "tb_math_accel", "tb_target_pipeline",
                                   "tb_affine_bridge:PIPE_BG=1,READ_LATENCY=80", "tb_integration"]
     for spec in tests:
         name, _, params = spec.partition(":")

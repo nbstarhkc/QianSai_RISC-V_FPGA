@@ -10,6 +10,7 @@
         <efx:design_file name="rtl/blit_queue.v" version="default" library="default" />
         <efx:design_file name="rtl/pixel_operator.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_example_top.v" version="default" library="default" />
+        <efx:design_file name="rtl/math_accel.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_parameter.vh" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_top.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/local_bus_ctl/local_bus_ctl.v" version="default" library="default" />

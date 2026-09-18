@@ -4,16 +4,16 @@
 #include "../trig.h"
 #include "../affine.h"
 KDeath kdeaths[KDEATH_MAX] KDDR;
-KTrail ktrails[KP_MAX] KDDR;
+KTrail ktrails[KP_PLAYER_MAX] KDDR;
 uint16_t kenemy_phase[KE_MAX] KDDR;
 uint8_t kenemy_facing[KE_MAX] KDDR;
 static unsigned death_cursor;
 /* Trail samples often reuse an unchanged velocity. Cache its exact table angle
    without changing point spacing, lifetime, shape or the projectile state. */
-static struct {int16_t vx,vy;uint8_t angle,valid;} trail_direction[KP_MAX] KDDR;
+static struct {int16_t vx,vy;uint8_t angle,valid;} trail_direction[KP_PLAYER_MAX] KDDR;
 void kit_visual_reset(void){
  for(unsigned i=0;i<KDEATH_MAX;i++)kdeaths[i].life=0;
- for(unsigned i=0;i<KP_MAX;i++){ktrails[i].count=0;trail_direction[i].valid=0;}
+ for(unsigned i=0;i<KP_PLAYER_MAX;i++){ktrails[i].count=0;trail_direction[i].valid=0;}
  for(unsigned i=0;i<KE_MAX;i++){kenemy_phase[i]=0;kenemy_facing[i]=0;}
  death_cursor=0;
 }
@@ -23,11 +23,13 @@ void kit_visual_death(unsigned i){
  kdeaths[slot]=(KDeath){e->x,e->y,kenemy_phase[i],18,e->type,kenemy_facing[i]};death_cursor=(slot+1)%KDEATH_MAX;
 }
 void kit_visual_shot(unsigned i){
+ if(i>=KP_PLAYER_MAX)return;
  trail_direction[i].valid=0;
  KTrail *t=&ktrails[i];KProjectile *p=&kprojectiles[i];t->count=0;t->head=0;t->skill=p->skill;t->evolved=p->evolved;t->scale=p->visual_scale;
  kit_visual_sample(i);
 }
-void kit_visual_sample(unsigned i){
+__attribute__((section(".text.hot"))) void kit_visual_sample(unsigned i){
+ if(i>=KP_PLAYER_MAX)return;
  KTrail *t=&ktrails[i];KProjectile *p=&kprojectiles[i];if(p->skill>=9||!kit_skill_visuals[p->skill].trail_frames)return;
  unsigned angle;
  if(p->skill==KS_BOTHSIDE||p->skill==KS_TONEAREST){

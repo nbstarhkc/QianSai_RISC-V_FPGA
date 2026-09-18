@@ -17,6 +17,11 @@
 /* Work excludes presentation wait. Keep this separate from engine busy time:
    command preparation overlaps DMA; neither alone measures frame throughput. */
 uint32_t work_peak,trail_ticks;
+extern uint32_t diag_enemy_marker_us,diag_enemy_render_us,diag_enemy_visible_sum,diag_frames;
+extern uint32_t kit_probe_cycles[8];
+extern uint32_t kit_hit_calls,kit_hit_cells,kit_hit_checks;
+extern uint32_t vector_accel;
+extern unsigned kit_siege_kills,kit_siege_spawns,kit_siege_refill_off;
 
 void main(void) {
  M(0)=0x12340001u;
@@ -273,12 +278,21 @@ void main(void) {
    report(" sim_ticks=",sim_ticks/phase);report(" world_ticks=",world_ticks/phase);
    report(" logic_ticks=",logic_ticks);report(" logic_clamps=",logic_clamps);
    for(unsigned i=0;i<8;i++){puts_(" c");putc_((char)('0'+i));putc_('=');hex(kit_cpu_cycles[i]/phase);puts_("\r\n");kit_cpu_cycles[i]=0;}
+   report(" pvec=",kit_probe_cycles[4]/phase);report(" etot=",kit_probe_cycles[5]/phase);
+   report(" pvis=",kit_probe_cycles[6]/phase);report(" phit=",kit_probe_cycles[7]/phase);
+   report(" pcoll=",kit_probe_cycles[0]/phase);report(" pdmg=",kit_probe_cycles[1]/phase);
+   report(" pcopy=",kit_probe_cycles[2]/phase);report(" pprop=",kit_probe_cycles[3]/phase);
+   report(" hitcalls=",kit_hit_calls/phase);report(" hitcells=",kit_hit_cells/phase);report(" hitchecks=",kit_hit_checks/phase);
+   for(unsigned i=0;i<8;i++)kit_probe_cycles[i]=0;
+   kit_hit_calls=kit_hit_cells=kit_hit_checks=0;
    report(" hud_ticks=",hud_ticks/phase);report(" flush_ticks=",flush_ticks/phase);
    report(" wait_ticks=",wait_ticks/phase);report(" trail_ticks=",trail_ticks/phase);
    report(" ncmd=",blit_cmds/phase);
    report(" glyph=",hud_glyphs/phase);
    report(" wterr=",cpu_terrain/phase);report(" wsort=",cpu_sort/phase);report(" scull=",sort_cull/phase);report(" sp0=",sort_p0/phase);report(" sp1=",sort_p1/phase);report(" ce=",cull_e/phase);report(" cd=",cull_d/phase);
    report(" wshad=",cpu_shadow/phase);report(" wbody=",cpu_body/phase);
+   report(" diag_enemy_marker=",diag_enemy_marker_us/phase);report(" diag_enemy_render=",diag_enemy_render_us/phase);report(" diag_nen_visible=",diag_frames?diag_enemy_visible_sum/diag_frames:0);
+   report(" siege_kills=",kit_siege_kills/phase);report(" siege_spawns=",kit_siege_spawns/phase);report(" siege_refill_off=",kit_siege_refill_off);
    report(" wproj=",cpu_projfx/phase);report(" wfence=",cpu_fence/phase);
    report(" wmake=",make_ticks/phase);report(" wsub=",submit_ticks/phase);
    for(unsigned i=0;i<7;i++){puts_(" se");putc_((char)('0'+(int)i));putc_('=');hex(stage_eng[i]/phase);puts_("\r\n");stage_eng[i]=0;}
@@ -313,6 +327,7 @@ void main(void) {
    report(" rdp2=",read_pipe2);
    report(" noMidFence=",no_midfence);
    report(" wrp2=",write_pipe2);
+   report(" vec=",vector_accel);
    report(" tile=",tile_present&&tile_enabled);report(" tile_cmds=",tile_commands);
    report(" tile_refs=",tile_references);report(" tile_fallbacks=",tile_fallbacks);
    report(" tile_build=",tile_build_ticks);report(" tile_play=",tile_play_ticks);
@@ -346,6 +361,10 @@ void main(void) {
    cpu_terrain=cpu_sort=cpu_shadow=cpu_body=cpu_projfx=cpu_fence=0;
    sort_cull=sort_p0=sort_p1=cull_e=cull_d=0;
    make_ticks=submit_ticks=0;
+   diag_enemy_marker_us=diag_enemy_render_us=diag_enemy_visible_sum=diag_frames=0;
+   for(unsigned i=0;i<8;i++)kit_probe_cycles[i]=0;
+   kit_hit_calls=kit_hit_cells=kit_hit_checks=0;
+   kit_siege_kills=kit_siege_spawns=0;
    if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=1;
   }
   M(0)=0x600dc0deu; M(4)=frames; M(8)=hw_fps; M(12)=sw_fps;

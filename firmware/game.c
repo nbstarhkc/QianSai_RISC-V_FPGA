@@ -3,6 +3,8 @@
 #include "tile.h"
 #include "kit/save.h"
 #include "kit/demo.h"
+extern unsigned kit_siege_refill_off;
+extern uint32_t vector_accel;
 uint32_t score,level,kills,xp,xp_need,health,game_over,menu_open;
 int32_t player_x,player_y,cam_x,cam_y;
 uint32_t god_mode,sw_mode,auto_dodge_on,burst_cap=128,rx_count;
@@ -37,6 +39,14 @@ void handle_input(void){
   if(ch=='k'){blit_fence();gem_cache^=1;continue;}
   if(ch=='e'){blit_fence();lightning_slices^=1;continue;}
   if(ch=='n'){kit_demo_begin(3);continue;}
+  /* '9' = siege benchmark: 300 mixed enemies kept alive around an invincible,
+     fully maxed player. Every freed slot is refilled, so the load never decays.
+     Digits are otherwise unused, so this cannot collide with gameplay input. */
+  if(ch=='9'){kit_demo_begin(6);mask=board_mask=pending_pulse=0;logic_rebase=1;continue;}
+  /* '8' stops the siege refill without changing anything else, so the cost of the
+     replacement spawns can be separated from the cost of the 300 live enemies. */
+  if(ch=='8'){if(kit_demo_mode==6)kit_siege_refill_off^=1;continue;}
+  if(ch=='('){blit_fence();if(B(0x300)==0x56454331u)vector_accel^=1;continue;}
   if(ch=='m'){kit_benchmark();mask=board_mask=pending_pulse=0;logic_rebase=1;continue;}
   if(ch=='['){blit_fence();tile_enabled^=1;continue;}
   if(ch=='y'){blit_fence();row_pipeline^=1;continue;}

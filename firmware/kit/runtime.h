@@ -3,7 +3,11 @@
 #define KIT_RUNTIME_H
 #include "data.h"
 #define KE_MAX 384
-#define KP_MAX 192
+/* Player weapons and enemy spells share the rendering/data structures, but use
+   separate slot ranges.  A heavy enemy barrage must not starve active weapons. */
+#define KP_PLAYER_MAX 192
+#define KP_ENEMY_MAX 64
+#define KP_MAX (KP_PLAYER_MAX+KP_ENEMY_MAX)
 #define KD_MAX 512
 #define KFX_MAX 48
 #define KPROP_MAX 20
@@ -27,12 +31,15 @@ enum {K_MAIN,K_CHARACTER,K_STAGE,K_POWER,K_RUN,K_DRAFT,K_CHEST,K_PAUSE,K_DEAD,K_
 typedef struct {
  int32_t x,y;uint64_t hp;int16_t vx,vy;uint16_t age,cd;
  uint8_t burn,slow,freeze,hit;
- uint16_t generation;uint8_t alive,type;
+ /* Scratch link for the visible-enemy grid. Keeping this inside the enemy
+    record turns a DDR-linked traversal into an on-chip traversal; no other
+    state needs it between grid_build() and the collision phase. */
+ int16_t next;uint8_t alive,type;
 } KEnemy;
 _Static_assert(sizeof(KEnemy)==32,"Enemy state must remain 12 KiB in OCR");
 typedef struct {
  int32_t x,y;uint32_t damage;int16_t vx,vy,target;uint16_t life,age,radius,angle,speed,sprite;
- uint8_t alive,skill,hops,buff,evolved;uint16_t visual_scale;uint32_t inside[(KE_MAX+31)/32];
+ uint8_t alive,skill,hops,buff,evolved,inside_any;uint16_t visual_scale;uint32_t inside[(KE_MAX+31)/32];
 } KProjectile;
 typedef struct {int32_t x,y;uint32_t value;uint8_t alive,type,pull;} KDrop;
 typedef struct {int32_t x,y;uint16_t life,sprite;uint32_t value;} KEffect;

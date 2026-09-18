@@ -10,7 +10,7 @@ typedef struct {int32_t x,y;uint16_t phase;uint8_t life,type,flip;} KDeath;
 typedef struct {int32_t x,y;uint32_t frame;uint16_t angle;} KTrailPoint;
 typedef struct {KTrailPoint point[KTRAIL_POINTS];uint16_t scale;uint8_t count,head,skill,evolved;} KTrail;
 extern KDeath kdeaths[KDEATH_MAX];
-extern KTrail ktrails[KP_MAX];
+extern KTrail ktrails[KP_PLAYER_MAX];
 extern uint16_t kenemy_phase[KE_MAX];
 extern uint8_t kenemy_facing[KE_MAX];
 void kit_visual_reset(void);

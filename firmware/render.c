@@ -44,6 +44,7 @@ static const uint8_t *glyph(char c) {
    dirty D-cache lines from overwriting subsequent DMA work in the same row. */
 static unsigned ui_text,software,force_software;
 uint32_t gpu_text=1,lightning_slices=1,gem_cache=1;
+uint32_t diag_enemy_marker_us=0,diag_enemy_render_us=0,diag_enemy_visible_sum=0,diag_frames=0;
 static uint32_t ascii_pixels[sizeof(font_bits)/sizeof(font_bits[0])][64]
  __attribute__((section(".ddr_bss"),aligned(64)));
 __attribute__((section(".text.ddr"))) void text_gpu_init(void){
@@ -269,6 +270,37 @@ static void shadow_sprite(uint32_t fb,unsigned type,int32_t x,int32_t y,unsigned
  const EnemyHot *h=enemy_hot(type);
  visual_identity(fb,h->shadow_sprite,x,y,(alpha<<24)|(h->shadow_tint&0xffffffu));
 }
+/* Unscaled, unrotated enemy bodies are the most common sprite. Build the exact
+   angle-zero/cropped matrix from the per-type record instead of re-running the
+   generic transform derivation for every visible enemy.  The formula is the
+   identity branch of affine_make_cropped: same shifts, clip and source origin. */
+__attribute__((noinline,section(".text.ddr"))) static void enemy_identity(uint32_t fb,const EnemyHot *h,int32_t x,int32_t y,
+ unsigned flip,int32_t shear,uint32_t tint,uint32_t add){
+ if(software||!affine_present||!identity_fast||!h->w||!h->h||h->w>64||h->h>64){
+  transformed(fb,kit_atlas+h->offset/4,h->w,h->h,x,y,h->w*KQ,h->h*KQ,0,flip,shear,tint,add,h->crop);
+  return;
+ }
+ Affine out;
+ unsigned sx=h->crop&255u,sy=(h->crop>>8)&255u,cw=(h->crop>>16)&255u,ch=h->crop>>24;
+ if(!cw||!ch||sx+cw>h->w||sy+ch>h->h)return;
+ int32_t a=flip?-256:256,ox=(int32_t)(sx*2u+cw)-(int32_t)h->w,
+         oy=(int32_t)(sy*2u+ch)-(int32_t)h->h;
+ int32_t bx=x+a*ox/2,by=y+128*oy;
+ int32_t ex=(256*(int32_t)cw+1)/2,ey=(256*(int32_t)ch+1)/2;
+ int32_t x0=(bx-ex)>>8,y0=(by-ey)>>8,x1=(bx+ex+255)>>8,y1=(by+ey+255)>>8;
+ if(x0<0)x0=0;
+ if(y0<0)y0=0;
+ if(x1>640)x1=640;
+ if(y1>360)y1=360;
+ if(x1<=x0||y1<=y0)return;
+ int32_t dx=x0*256+128-x,dy=y0*256+128-y;
+ out.u=(flip?-dx*256:dx*256)+(int32_t)h->w*32768;
+ out.v=dy*256+(int32_t)h->h*32768;
+ out.du=a*256;out.dv=0;out.ru=0;out.rv=65536;
+ out.x=(uint16_t)x0;out.y=(uint16_t)y0;out.w=(uint16_t)(x1-x0);out.h=(uint16_t)(y1-y0);
+ out.tw=h->w;out.th=h->h;
+ blit_affine((uint32_t)(uintptr_t)(kit_atlas+h->offset/4u),fb,&out,tint,add);
+}
 extern const uint32_t kit_player_frames[];
 static void player_sprite(uint32_t fb){
  unsigned action=(kg.keys||kg.autopilot)?1u:0u,frame=(kg.frame*8u/60u)%8u;
@@ -290,7 +322,7 @@ static void enemy_sprite(uint32_t fb,unsigned i){
  KEnemy *e=&kenemies[i];const EnemyHot *h=enemy_hot(e->type);
  int32_t x=((e->x+KQ/2)>>8)*KQ-kg.cam_x*KQ,y=((e->y+KQ/2)>>8)*KQ-kg.cam_y*KQ,bob,shear;
  kit_enemy_wobble(e->type,kenemy_phase[i]>>8,&bob,&shear);
- transformed(fb,kit_atlas+h->offset/4,h->w,h->h,x,y+bob,h->w*KQ,h->h*KQ,0,kenemy_facing[i],shear,e->burn?0xffff0000u:0xffffffffu,kit_hit_add(e->hit),h->crop);
+ enemy_identity(fb,h,x,y+bob,kenemy_facing[i],shear,e->burn?0xffff0000u:0xffffffffu,kit_hit_add(e->hit));
 }
 static void death_sprite(uint32_t fb,unsigned i){
  KDeath *d=&kdeaths[i];const KitEnemyVisual *e=&kit_enemy_visuals[d->type];unsigned age=18-d->life;
@@ -299,7 +331,7 @@ static void death_sprite(uint32_t fb,unsigned i){
  transformed(fb,kit_effect_pixels+s->offset/4,s->w,s->h,x,y+bob,s->dw,s->dh,0,d->flip,shear,0xffffffffu,0,s->crop);
 }
 static void trails(uint32_t fb){
- for(unsigned i=0;i<KP_MAX;i++){
+ for(unsigned i=0;i<KP_PLAYER_MAX;i++){
   KTrail *t=&ktrails[i];if(t->count<2||t->skill>=9)continue;
   unsigned duration=kit_trail_duration(t->skill);if(!duration)continue;
   unsigned newest=(t->head+KTRAIL_POINTS-1)%KTRAIL_POINTS;
@@ -461,7 +493,9 @@ void draw_world(uint32_t fb,int sw){
  /* Depth order: measured, moving this before the sort costs more than the
     engine idle it was meant to fill (the CPU submission then serialises with the
     ring back-pressure instead of overlapping the sort). */
+ unsigned t_marker=tick();
  for(unsigned k=0;k<n;k++)enemy_marker(fb,order[k]);
+ diag_enemy_marker_us+=tick()-t_marker;
  visual_identity(fb,kit_player_shadows[kg.character],kg.x-kg.cam_x*KQ,kg.y-kg.cam_y*KQ,0xc4000000u);
  for(unsigned i=0;i<KPROP_MAX;i++)if(kprops[i].alive||kprops[i].fade){
   KProp *p=&kprops[i];unsigned alpha=p->alive?196:p->fade*196u/21u;
@@ -476,12 +510,18 @@ void draw_world(uint32_t fb,int sw){
  /* Low-opacity trails stay behind the combatants so silhouettes remain clear. */
  extern uint32_t trail_ticks;unsigned trail_start=tick();trails(fb);trail_ticks+=tick()-trail_start;
  unsigned player_drawn=0;ct=tick();
+ unsigned enemy_count_visible=0;
  for(unsigned k=0;k<n;k++){
   unsigned i=order[k];if(!player_drawn&&entity_y(i)>kg.y){player_sprite(fb);player_drawn=1;}
-  if(i<KE_MAX)enemy_sprite(fb,i);else death_sprite(fb,i-KE_MAX);calls_enemy++;
+  if(i<KE_MAX){enemy_sprite(fb,i);enemy_count_visible++;}else death_sprite(fb,i-KE_MAX);
+  calls_enemy++;
  }
  if(!player_drawn)player_sprite(fb);
- cpu_body+=tick()-ct;stage_sample(4);
+ unsigned cpu_enemy_render=tick()-ct;
+ diag_enemy_render_us+=cpu_enemy_render;
+ diag_enemy_visible_sum+=enemy_count_visible;
+ diag_frames++;
+ cpu_body+=cpu_enemy_render;stage_sample(4);
  if(no_midfence)blit_sample();else blit_fence();cost_enemy+=eng_cycles-start;start=eng_cycles;
  tile_phase(2);ct=tick();
  for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive){projectile_sprite(fb,&kprojectiles[i]);calls_copy++;}

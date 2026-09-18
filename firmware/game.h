@@ -13,6 +13,7 @@
 #define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define B(o) REG(IO_APB_SLAVE_0_INPUT+(o))            /* blit engine */
 #define V(o) REG(IO_APB_SLAVE_0_INPUT+0x100u+(o))     /* video scanout */
+#define KVEC(o) REG(IO_APB_SLAVE_0_INPUT+0x300u+(o))  /* survivor math accel */
 #define U(o) REG(SYSTEM_UART_0_IO_CTRL+(o))
 #define M(o) REG(MAILBOX_BASE+(o))                     /* debug mailbox */
 

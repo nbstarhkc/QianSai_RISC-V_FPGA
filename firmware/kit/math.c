@@ -19,7 +19,7 @@ static const uint16_t sqrt_seed[256]={
  240,241,242,242,243,243,244,244,245,245,246,246,247,247,248,248,
  249,249,250,250,251,251,252,252,253,253,254,254,255,255,256,256,
 };
-__attribute__((section(".text.hot"))) uint32_t kit_isqrt(uint32_t n){
+__attribute__((section(".text.ddr"))) uint32_t kit_isqrt(uint32_t n){
  if(n<256u)return (sqrt_seed[n]-1u)>>4;
  unsigned shift=0,top=n;
  if(top>=65536u){top>>=16;shift=16;}
