@@ -9,6 +9,7 @@ NAMES=['bothside','bouncing','chain','circular_attack','circular_motion','four_c
 ap=argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--prefix',default='affine',help='artifact name prefix; first capture must be PREFIX_00_bothside')
 ap.add_argument('--benchmark-only',action='store_true',help='retain existing gallery captures; repeat only the fixed scene timing')
+ap.add_argument('--gallery-only',action='store_true',help='capture the nine galleries without a cache benchmark')
 args=ap.parse_args();prefix=args.prefix
 
 def run(name,*args):
@@ -33,6 +34,9 @@ for i in range(1,9):
  if not args.benchmark_only:
   run(name,'--send','V','--observe','3','--grab','--out',str(ROOT/'logs/frames'/f'{name}.bmp'))
  check_frame(name)
+if args.gallery_only:
+ print('PASS: all 9 skill galleries and full pixel audits',flush=True)
+ raise SystemExit(0)
 # Twenty-four seconds per mode includes at least four complete stable reports
 # even when the no-cache reference needs four VBlanks per rendered frame.
 run(f'{prefix}_final_benchmark','--observe','72','--keys','0:B,24:U,48:U','--grab','--out',str(ROOT/'logs/frames'/f'{prefix}_final_stress.bmp'))

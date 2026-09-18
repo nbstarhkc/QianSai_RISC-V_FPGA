@@ -4,7 +4,7 @@
 `include "rtl/sprite_tint.v"
 `timescale 1ns/1ps
 // ARGB8888 blit engine v2: APB3 commands, AXI4 INCR bursts, ping-pong block buffers.
-// DMA is restricted to reserved DDR 0x00100000..0x003fffff. COPY/BLEND are non-overlapping.
+// DMA is restricted to reserved DDR 0x00100000..0x004fffff. COPY/BLEND are non-overlapping.
 // op=1 Solid Fill, op=2 Block Copy, op=3 Alpha Blend; keying (flags bit0) applies to
 // copy and blend, compares RGB24 only, and combines freely with blending. Register map
 // is unchanged from v1; 0x48 is new and sets the per-block burst cap in beats
@@ -24,7 +24,7 @@
 // wide, but the SoC there ignores narrow transfers, so the widening is done by
 // axi_bridge_128 sitting between this engine and the port. Keeping the engine
 // 32-bit leaves the proven datapath untouched.
-module blit_dma(
+module blit_dma #(parameter FAST_FILL=0, parameter TILE_BUFFER=0)(
  input wire clk, reset, ddr_ready,
  input wire [15:0] paddr,
  input wire psel, penable, pwrite,
@@ -43,7 +43,10 @@ module blit_dma(
  output wire m_arvalid, input wire m_arready,
  input wire [31:0] m_rdata,
  input wire [1:0] m_rresp,
- input wire m_rlast, m_rvalid, output wire m_rready
+ input wire m_rlast, m_rvalid, output wire m_rready,
+ output wire m_fill,
+ output wire [31:0] m_fill_color,
+ output wire [13:0] perf_events
 );
 localparam IDLE=0, CHECK_MUL=1, CHECK_ADD=2, CHECK=3, RUN=4, CACHE_START=5, CACHE_WAIT=6;
 localparam R_IDLE=0, R_BG_AR=1, R_BG_RD=2, R_SRC_AR=3, R_SRC_RD=4, R_PUBLISH=5, R_DONE=6, R_SAMPLE=7;
@@ -63,7 +66,37 @@ wire affine=(cfg_op==4);
 reg signed [31:0] sample_u,sample_v,row_u,row_v;
 reg [8:0] sample_received;
 reg sample_partial,sample_nonzero;
-reg b_copy[0:1];reg w_copy;
+// The sampler and background reader own separate row indices. A sampled
+// row waits in its existing block while later rows are sampled. Publish to
+// the ordered writer only when both producers have completed that block.
+// Four outstanding affine background reads: there are exactly four row blocks, so four
+// slots let every block's request be queued before the first returns. The pixel storage
+// is the existing four 256-pixel row blocks; only the slot reference table grows.
+localparam BG_SLOTS=4;
+reg [BG_SLOTS-1:0] bg_occ;
+reg [BG_SLOTS-1:0] bg_ar;
+reg [1:0] bg_sbuf[0:BG_SLOTS-1];
+reg [8:0] bg_idx[0:BG_SLOTS-1];
+reg [1:0] bg_at,bg_ac,bg_rc;
+wire [2:0] bg_n = bg_occ[0]+bg_occ[1]+bg_occ[2]+bg_occ[3];
+wire bg_pipe = cfg_flags[11];
+wire bg_can_alloc = !r_fatal && bg_found && (bg_pipe ? (bg_n<3'd4) : (bg_n==3'd0));
+wire bg_drained = bg_n==3'd0;
+wire [1:0] bg_ar_slot = bg_ac, bg_rx_slot = bg_rc;
+wire [1:0] bg_ar_buf = bg_sbuf[bg_ac];
+wire [1:0] bg_rx_buf = bg_sbuf[bg_rc];
+wire [8:0] bg_rx_idx = bg_idx[bg_rc];
+wire bg_ar_active = bg_occ[bg_ac] && bg_ar[bg_ac];
+wire bg_rx_active = bg_occ[bg_rc] && !bg_ar[bg_rc];
+reg [3:0] b_pending,b_sample_done,b_bg_request,b_bg_done;
+wire pending_rows=|b_pending;
+reg bg_found;reg [1:0] bg_selected;
+always @* begin
+ bg_found=0;bg_selected=0;
+ // Requests name disjoint row blocks; writes retain their original order.
+ for(integer j=3;j>=0;j=j-1)if(b_bg_request[j])begin bg_found=1;bg_selected=j;end
+end
+reg b_copy[0:3];reg w_copy;
 wire tex_ready,tex_error,tex_valid,tint_valid;
 wire [31:0] tex_pixel,tint_pixel,cache_hits,cache_misses;
 wire [31:0] tex_araddr;wire [7:0] tex_arlen;
@@ -85,11 +118,12 @@ wire write = access && pwrite && !pslverror;
 reg [31:0] source_rows, dest_rows;
 reg [63:0] source_end, dest_end;
 // Reserved DDR window for the engine. 640x360 ARGB frames are 0xE1000 bytes;
-// the window covers FB0 (1 MiB), FB1 (2 MiB) and the sprite atlas at 3 MiB.
-localparam DMA_BASE=32'h00100000, DMA_END=32'h00400000;
+// FB0/FB1 at 1/2 MiB, atlas at 3 MiB, third framebuffer at 4 MiB.
+localparam DMA_BASE=32'h00100000, DMA_END=32'h00500000;
+localparam TILE_BASE=32'h00600000, TILE_END=32'h00605000;
 wire dimensions_ok = cfg_width>0 && cfg_width<=2048 && cfg_height>0 && cfg_height<=2048;
-wire dest_ok = cfg_dst>=DMA_BASE && dest_end<=DMA_END && cfg_dst[1:0]==0 && cfg_ds[1:0]==0 && cfg_ds>=cfg_width*4 && cfg_ds<=65532;
-wire source_ok = cfg_src>=DMA_BASE && source_end<=DMA_END && cfg_src[1:0]==0 && cfg_ss[1:0]==0 && cfg_ss>=cfg_width*4 && cfg_ss<=65532;
+wire dest_ok = ((cfg_dst>=DMA_BASE && dest_end<=DMA_END)||(TILE_BUFFER&&cfg_dst>=TILE_BASE&&dest_end<=TILE_END)) && cfg_dst[1:0]==0 && cfg_ds[1:0]==0 && cfg_ds>=cfg_width*4 && cfg_ds<=65532;
+wire source_ok = ((cfg_src>=DMA_BASE && source_end<=DMA_END)||(TILE_BUFFER&&cfg_src>=TILE_BASE&&source_end<=TILE_END)) && cfg_src[1:0]==0 && cfg_ss[1:0]==0 && cfg_ss>=cfg_width*4 && cfg_ss<=65532;
 wire overlap = ({32'b0,cfg_src}<dest_end) && ({32'b0,cfg_dst}<source_end);
 wire reads_source = (cfg_op==2) || (cfg_op==3);
 wire tex_shape_ok=cfg_tex[15:0]>=1&&cfg_tex[15:0]<=64&&cfg_tex[31:16]>=1&&cfg_tex[31:16]<=64;
@@ -101,28 +135,42 @@ reg [31:0] r_src, r_dst, r_src_row, r_dst_row;
 reg [15:0] r_width, r_remaining, r_rows;
 reg [8:0] r_beats;
 reg [8:0] r_index;
-reg r_buf, r_bg_phase, r_fatal;
+reg [1:0] r_buf;
+reg r_bg_phase, r_fatal;
 reg [31:0] r_fatcode;
 reg [31:0] rd_blocks;
-reg [8:0] b_beats [0:1];
-reg [31:0] b_dst [0:1];
-reg b_last [0:1], b_valid [0:1], b_busy [0:1];
-(* ram_style = "block" *) reg [31:0] fifo [0:511];   // {buf,index}: foreground/source pixels
-(* ram_style = "block" *) reg [31:0] dfifo [0:511];  // {buf,index}: background/dst pixels (blend)
+reg [8:0] b_beats [0:3];
+reg [31:0] b_dst [0:3];
+reg b_last [0:3], b_valid [0:3], b_busy [0:3];
+(* ram_style = "block" *) reg [31:0] fifo [0:1023];   // {buf,index}: foreground/source pixels
+(* ram_style = "block" *) reg [31:0] dfifo [0:1023];  // {buf,index}: background/dst pixels (blend)
 
 // One physical foreground write port shared by DDR and affine sampler.
 // Separate procedural writes infer a multi-port register array in Efinity.
 wire fg_write=state==RUN&&((r_state==R_SRC_RD&&m_rvalid)||(r_state==R_SAMPLE&&tint_valid));
-wire [8:0] fg_address={r_buf,affine?sample_received[7:0]:r_index[7:0]};
+wire [9:0] fg_address={r_buf,affine?sample_received[7:0]:r_index[7:0]};
 always @(posedge clk)if(fg_write)fifo[fg_address]<=affine?tint_pixel:m_rdata;
 
 // ---- write engine ----
 reg [8:0] w_index;
 reg [8:0] w_beats;
 reg [31:0] w_dst, w_color, w_key;
-reg w_buf, w_last;
+reg [1:0] w_buf;
+reg w_last;
+// Four owned row blocks let texture/background preparation run ahead of DDR
+// writes. Flag 9 restricts the ring to two blocks for an identical-image A/B.
+wire [1:0] r_next=cfg_flags[9]?{1'b0,~r_buf[0]}:r_buf+2'd1;
+wire [1:0] w_next=cfg_flags[9]?{1'b0,~w_buf[0]}:w_buf+2'd1;
 reg [31:0] wr_blocks;
-reg copy_op;
+reg copy_op,write_failed;
+// WRP2 (cfg_flags bit12): pipeline up to two non-fill write bursts. w_pend counts
+// row blocks whose WLAST the bridge accepted (data handed off) but whose B response
+// has not returned yet. The block's slot frees at WLAST (its pixels already live in
+// the bridge); command completion still drains w_pend to zero, so cross-command WAR
+// ordering and write-error draining are unchanged. bit12=0 keeps the legacy W_WB
+// interlock (one outstanding write, B gates the next block).
+wire wpipe = cfg_flags[12];
+reg [2:0] w_pend;
 
 integer bi;
 
@@ -138,7 +186,7 @@ end
 wire [8:0] chunk8 = chunk[8:0];
 // Same-cycle read error detection: the burst drains to m_rlast and only then
 // stops, so the AXI slave is never left mid-burst with a silent master.
-wire bg_err_now  = (r_state==R_BG_RD)  && m_rvalid && (m_rresp!=0 || (m_rlast != (r_index==r_beats-9'd1)));
+wire bg_err_now  = (affine ? bg_rx_active : r_state==R_BG_RD)  && m_rvalid && (m_rresp!=0 || (m_rlast != ((affine?bg_rx_idx:r_index)==(affine?b_beats[bg_rx_buf]:r_beats)-9'd1)));
 wire src_err_now = (r_state==R_SRC_RD) && m_rvalid && (m_rresp!=0 || (m_rlast != (r_index==r_beats-9'd1)));
 
 assign pready=1'b1;
@@ -147,23 +195,33 @@ assign pslverror=access && ((paddr[1:0]!=0) || (pwrite && busy && paddr!=16'h3c)
 assign irq=done;
 assign m_awaddr=w_dst;
 assign m_awlen=w_beats[7:0]-8'd1;   // cap<=256 keeps beats 1..256 -> len 0..255
-assign m_arlen=cache_loading?tex_arlen:r_beats[7:0]-8'd1;
+assign m_arlen=cache_loading?tex_arlen:(affine?b_beats[bg_ar_buf][7:0]:r_beats[7:0])-8'd1;
 assign m_awvalid=(w_state==W_WA);
 // The background phase reads dst, the foreground phase reads src; both stay
 // stable for a whole burst, so the single read port serves a blend as two
 // sequential bursts, exactly like v1.
-assign m_araddr=cache_loading?tex_araddr:(r_bg_phase ? r_dst : r_src);
-assign m_arvalid=cache_loading?tex_arvalid:((r_state==R_BG_AR)||(r_state==R_SRC_AR));
-assign m_bready=(w_state==W_WB);
-assign m_rready=cache_loading?tex_rready:((r_state==R_BG_RD)||(r_state==R_SRC_RD));
+assign m_araddr=cache_loading?tex_araddr:(affine?b_dst[bg_ar_buf]:(r_bg_phase?r_dst:r_src));
+assign m_arvalid=cache_loading?tex_arvalid:(affine ? bg_ar_active : ((r_state==R_BG_AR)||(r_state==R_SRC_AR)));
+// Legacy: B is sampled only in W_WB. WRP2: accept a returning B at any point in RUN
+// (the bridge's single B register then hands each response straight through), and a
+// standalone block below tracks/drains w_pend. Solid fill still uses W_WB below.
+assign m_bready= wpipe ? (state==RUN) : (w_state==W_WB);
+assign m_rready=cache_loading?tex_rready:(affine ? bg_rx_active : ((r_state==R_BG_RD)||(r_state==R_SRC_RD)));
+wire [8:0] bg_index=affine?bg_rx_idx:r_index;
+wire bg_write=state==RUN&&m_rvalid&&(affine?bg_rx_active:r_state==R_BG_RD);
+always @(posedge clk)if(bg_write)dfifo[{affine?bg_rx_buf:r_buf,bg_index[7:0]}]<=m_rdata;
 
 
 // ---- pixel operator: the single source of truth for per-pixel math ----
 // Solid fill bypasses the pipeline entirely: it has no reads to overlap and no
 // key to apply, so the operator's drain bubbles would only slow the clear.
 wire solid_op = (cfg_op==1);
+// Optional private descriptor sideband to the 128-bit bridge. A solid burst
+// carries its color and length on AW; the bridge generates all wide W beats.
+assign m_fill=FAST_FILL&&solid_op;
+assign m_fill_color=w_color;
 wire [1:0] op_sel = (cfg_op==1) ? 2'd0 : ((cfg_op==2)||(affine&&w_copy)) ? 2'd1 : 2'd2;
-wire [8:0] src_idx = {w_buf, w_index[7:0]};
+wire [9:0] src_idx = {w_buf, w_index[7:0]};
 wire [31:0] op_src = (cfg_op==1) ? 32'b0 : fifo[src_idx];
 wire [31:0] op_dst = ((cfg_op==3)||(affine&&!w_copy)) ? dfifo[src_idx] : 32'b0;
 wire op_in_valid = (w_state==W_WD) && !solid_op && (w_index < w_beats);
@@ -185,9 +243,28 @@ assign m_wvalid= solid_op ? bypass_feed : op_out_valid;
 wire [31:0] wr_pixel = solid_op ? w_color : op_out_pixel;
 wire        wr_en    = solid_op ? 1'b1    : op_out_write;
 wire        w_beat   = m_wvalid && m_wready;
+assign perf_events[0]=busy;
+assign perf_events[1]=state==RUN&&r_state==R_SAMPLE&&sample_received<r_beats;
+assign perf_events[2]=cache_loading;
+assign perf_events[3]=m_rready&&!m_rvalid;
+assign perf_events[4]=m_rready&&m_rvalid;
+assign perf_events[5]=m_arvalid&&!m_arready;
+assign perf_events[6]=m_wvalid&&!m_wready;
+assign perf_events[7]=w_beat;
+assign perf_events[8]=w_state==W_WB&&!m_bvalid&&busy;
+assign perf_events[9]=m_awvalid&&!m_awready;
+assign perf_events[10]=state==RUN&&r_state==R_IDLE&&(b_valid[r_buf]||b_busy[r_buf]||b_pending[r_buf]);
+assign perf_events[11]=sample_feed;
+assign perf_events[12]=m_arvalid&&m_arready;
+assign perf_events[13]=m_awvalid&&m_awready;
 assign m_wdata = wr_pixel;
 assign m_wstrb = wr_en ? 4'hf : 4'h0;
 assign m_wlast = solid_op ? bypass_last  : (op_out_valid && op_out_last);
+// WRP2: a non-fill block is handed to the bridge on the accepted final W beat.
+// Computed combinationally so the in-flight counter can apply ++ and a retiring B's
+// -- in a single assignment (the two can coincide; separate NBA would drop one).
+wire w_wd_last = (w_state==W_WD) && (solid_op ? (bypass_last && m_wready)
+                                             : (op_out_valid && m_wready && op_out_last));
 
 always @* begin
  case(paddr)
@@ -210,10 +287,14 @@ always @* begin
   16'h44: prdata=cfg_flags;
   16'h48: prdata={23'b0,cfg_cap};
   16'h4c: prdata=32'h41464631; // AFF1
+  16'ha0: prdata=32'h42475031; // BGP1: independent row sampler/background reader
+  16'ha4: prdata=TILE_BUFFER?32'h54494c31:0; // TIL1: private 640 x 8 ARGB render target
+  16'ha8: prdata=32'h52445032; // RDP2: two outstanding affine background reads (4-byte aligned)
+ 16'hac: prdata=32'h57525032; // WRP2: two outstanding write bursts (4-byte aligned)
   16'h70:prdata=cfg_tex;16'h74:prdata=cfg_u;16'h78:prdata=cfg_v;
   16'h7c:prdata=cfg_du;16'h80:prdata=cfg_dv;16'h84:prdata=cfg_ru;
   16'h88:prdata=cfg_rv;16'h8c:prdata=cfg_tint;16'h90:prdata=cfg_add;
-  16'h94:prdata=cache_hits;16'h98:prdata=cache_misses;
+  16'h94:prdata=cache_hits;16'h98:prdata=cache_misses;16'h9c:prdata=32'h50495034;
   default: prdata=0;
  endcase
 end
@@ -223,14 +304,17 @@ always @(posedge clk) begin
   done<=0; error<=0; error_code<=0; cycles<=0; pixels<=0; sequence_id<=0; scratch<=0;
   cfg_op<=0; cfg_src<=0; cfg_dst<=0; cfg_width<=0; cfg_height<=0; cfg_ss<=0; cfg_ds<=0;
   cfg_tex<=0;cfg_u<=0;cfg_v<=0;cfg_du<=0;cfg_dv<=0;cfg_ru<=0;cfg_rv<=0;cfg_tint<=32'hffffffff;cfg_add<=0;
+  bg_occ<=0;bg_ar<=0;bg_at<=0;bg_ac<=0;bg_rc<=0;
+  b_pending<=0;b_sample_done<=0;b_bg_request<=0;b_bg_done<=0;
   sample_u<=0;sample_v<=0;row_u<=0;row_v<=0;sample_received<=0;sample_partial<=0;sample_nonzero<=0;w_copy<=0;
   cfg_color<=0; cfg_key<=0; cfg_flags<=0; cfg_cap<=9'd32;
   r_src<=0; r_dst<=0; r_src_row<=0; r_dst_row<=0; r_width<=0; r_remaining<=0; r_rows<=0;
   r_beats<=0; r_index<=0; r_buf<=0; r_bg_phase<=0; r_fatal<=0; r_fatcode<=0; rd_blocks<=0;
   w_index<=0; w_beats<=0; w_dst<=0; w_color<=0; w_key<=0; w_buf<=0; w_last<=0; wr_blocks<=0;
-  copy_op<=0;
+  w_pend<=0;
+  copy_op<=0;write_failed<=0;
   source_rows<=0; dest_rows<=0; source_end<=0; dest_end<=0;
-  for(bi=0;bi<2;bi=bi+1) begin b_copy[bi]<=0; b_beats[bi]<=0; b_dst[bi]<=0; b_last[bi]<=0; b_valid[bi]<=0; b_busy[bi]<=0; end
+  for(bi=0;bi<4;bi=bi+1) begin b_copy[bi]<=0; b_beats[bi]<=0; b_dst[bi]<=0; b_last[bi]<=0; b_valid[bi]<=0; b_busy[bi]<=0; end
  end else begin
   if(busy) cycles<=cycles+1;
   if(write) begin
@@ -279,15 +363,16 @@ always @(posedge clk) begin
        (affine && (!tex_shape_ok || !tex_source_ok || overlap))) begin
      done<=1; error<=1; error_code<=1; state<=IDLE;
     end else begin
-     copy_op<=(cfg_op==2);
+     copy_op<=(cfg_op==2);write_failed<=0;
      r_src<=cfg_src; r_dst<=cfg_dst; r_src_row<=cfg_src; r_dst_row<=cfg_dst;
      r_width<=cfg_width[15:0]; r_remaining<=cfg_width[15:0]; r_rows<=cfg_height[15:0];
      r_index<=0; r_buf<=0; r_bg_phase<=0; r_fatal<=0; r_fatcode<=0; rd_blocks<=0;
      r_state<=R_IDLE;
      w_index<=0; w_beats<=0; w_dst<=0; w_color<=cfg_color; w_key<=cfg_key;
-     w_buf<=0; w_last<=0; wr_blocks<=0;
+     w_buf<=0; w_last<=0; wr_blocks<=0; w_pend<=0;
      w_state<=W_IDLE;
-     for(bi=0;bi<2;bi=bi+1) begin b_valid[bi]<=0; b_busy[bi]<=0; end
+     for(bi=0;bi<4;bi=bi+1) begin b_valid[bi]<=0; b_busy[bi]<=0; end
+     bg_occ<=0;bg_ar<=0;bg_at<=0;bg_ac<=0;bg_rc<=0;b_pending<=0;b_sample_done<=0;b_bg_request<=0;b_bg_done<=0;
      sample_u<=cfg_u;sample_v<=cfg_v;row_u<=cfg_u;row_v<=cfg_v;
      state<=affine?CACHE_START:RUN;
     end
@@ -298,9 +383,33 @@ always @(posedge clk) begin
     else state<=RUN;
    end
    RUN: begin
+    if(affine)begin
+     // Each row remains owned during sampling, queued/active DDR read, and
+     // writing. No allocation or write can overwrite either producer.
+     for(bi=0;bi<4;bi=bi+1)begin
+      if(r_fatal)begin b_pending[bi]<=0;b_bg_request[bi]<=0;end
+      else if(b_pending[bi]&&b_sample_done[bi]&&(b_copy[bi]||b_bg_done[bi]))begin
+       b_valid[bi]<=1;b_pending[bi]<=0;
+      end
+     end
+     // --- two-slot FIFO background reader (see bg_* declarations above) ---
+     // allocate a requesting row block into the alloc cursor's slot
+     if(bg_can_alloc)begin
+      bg_sbuf[bg_at]<=bg_selected;bg_idx[bg_at]<=9'd0;bg_occ[bg_at]<=1'b1;bg_ar[bg_at]<=1'b1;
+      b_bg_request[bg_selected]<=0; bg_at<=bg_at+2'd1;
+     end
+     // AR accepted -> that slot enters RD and the AR cursor advances
+     if(bg_ar_active && m_arready)begin bg_ar[bg_ac]<=1'b0; bg_ac<=bg_ac+2'd1; end
+     // R beats fill the receive cursor's slot; RLAST retires it in order
+     if(bg_rx_active && m_rvalid)begin
+      if(bg_err_now)begin r_fatal<=1;r_fatcode<=4;end
+      if(m_rlast)begin b_bg_done[bg_sbuf[bg_rc]]<=1;bg_occ[bg_rc]<=1'b0;bg_rc<=bg_rc+2'd1;end
+      else if(bg_idx[bg_rc]<9'd255)bg_idx[bg_rc]<=bg_idx[bg_rc]+1'b1;
+     end
+    end
     // ---------------- read engine ----------------
     case(r_state)
-     R_IDLE: if(!r_fatal && !b_valid[r_buf] && !b_busy[r_buf]) begin
+     R_IDLE: if(r_fatal)r_state<=R_DONE;else if(!b_valid[r_buf] && !b_busy[r_buf] && !b_pending[r_buf]) begin
       r_beats<=chunk8;
       if(cfg_op==1) begin
        // Solid fill reads nothing: publish the block straight away.
@@ -313,21 +422,24 @@ always @(posedge clk) begin
          r_rows<=r_rows-1; r_remaining<=r_width;
          r_src_row<=r_src_row+cfg_ss; r_dst_row<=r_dst_row+cfg_ds;
          r_src<=r_src_row+cfg_ss; r_dst<=r_dst_row+cfg_ds;
-         r_buf<=~r_buf;
+         r_buf<=r_next;
         end
        end else begin
         r_remaining<=r_remaining-{7'b0,chunk8};
         r_src<=r_src+{21'b0,chunk8,2'b00}; r_dst<=r_dst+{21'b0,chunk8,2'b00};
-        r_buf<=~r_buf;
+        r_buf<=r_next;
        end
       end
-      else if(affine)begin r_index<=0;sample_received<=0;sample_partial<=0;sample_nonzero<=0;r_state<=R_SAMPLE;end
+      else if(affine)begin
+       b_pending[r_buf]<=1;b_sample_done[r_buf]<=0;b_bg_done[r_buf]<=0;b_bg_request[r_buf]<=0;
+       b_beats[r_buf]<=chunk8;b_dst[r_buf]<=r_dst;
+       r_index<=0;sample_received<=0;sample_partial<=0;sample_nonzero<=0;r_state<=R_SAMPLE;
+      end
       else if(cfg_op==2) r_state<=R_SRC_AR;
       else begin r_bg_phase<=1'b1; r_state<=R_BG_AR; end
      end
      R_BG_AR: if(m_arready) begin r_index<=0; r_state<=R_BG_RD; end
      R_BG_RD: if(m_rvalid) begin
-      dfifo[{r_buf,r_index[7:0]}]<=m_rdata[31:0];
       if(bg_err_now) begin r_fatal<=1; r_fatcode<=32'd4; end
       if(m_rlast) begin
        r_index<=0; r_bg_phase<=1'b0;
@@ -349,22 +461,27 @@ always @(posedge clk) begin
 
        sample_received<=sample_received+1'b1;
        if(tint_pixel[31:24]!=0)sample_nonzero<=1;
-       if(tint_pixel[31:24]!=0&&tint_pixel[31:24]!=255)sample_partial<=1;
-       if(sample_received==r_beats-1'b1)begin
-        r_index<=0;
-        if(sample_partial||(tint_pixel[31:24]!=0&&tint_pixel[31:24]!=255))begin r_bg_phase<=1;r_state<=R_BG_AR;end
-        else r_state<=R_PUBLISH;
+       if(tint_pixel[31:24]!=0&&tint_pixel[31:24]!=255)begin
+        sample_partial<=1;
+        if(!sample_partial&&!r_fatal)b_bg_request[r_buf]<=1;
        end
       end
+      // Flag 10 holds the sampler for an identical-pixel serial A/B.
+      // Normal operation prepares later rows while DDR fills earlier ones.
+      if(sample_received==r_beats)begin
+       if(r_fatal)r_state<=R_DONE;
+       else if(!cfg_flags[10]||!sample_partial||b_bg_done[r_buf])r_state<=R_PUBLISH;
+      end
      end
-     R_PUBLISH: begin
+     R_PUBLISH: if(r_fatal)r_state<=R_DONE;else begin
       // Binary-alpha rows need no destination read. Entirely transparent rows
       // issue neither a read nor a write, while preserving ordered completion.
       if(!affine||sample_nonzero)begin
        b_beats[r_buf]<=r_beats; b_dst[r_buf]<=r_dst;b_copy[r_buf]<=affine&&!sample_partial;
        b_last[r_buf]<=((r_remaining<={7'b0,r_beats}) && (r_rows==16'd1));
-       b_valid[r_buf]<=1'b1; rd_blocks<=rd_blocks+1;r_buf<=~r_buf;
-      end
+       if(affine)b_sample_done[r_buf]<=1;else b_valid[r_buf]<=1'b1;
+       rd_blocks<=rd_blocks+1;r_buf<=r_next;
+      end else b_pending[r_buf]<=0;
       if(r_remaining<={7'b0,r_beats}) begin
        if(r_rows==16'd1) r_state<=R_DONE;
        else begin
@@ -387,49 +504,86 @@ always @(posedge clk) begin
 
     // ---------------- write engine (independent, overlaps reads) ----------------
     case(w_state)
-     W_IDLE: if(b_valid[w_buf]) begin
+     W_IDLE: if(r_fatal)begin
+      for(bi=0;bi<4;bi=bi+1)b_valid[bi]<=0;
+     end else if(b_valid[w_buf] && (!wpipe || w_pend<3'd2)) begin
       b_valid[w_buf]<=1'b0; b_busy[w_buf]<=1'b1;
       w_copy<=b_copy[w_buf]; w_beats<=b_beats[w_buf]; w_dst<=b_dst[w_buf]; w_last<=b_last[w_buf];
       w_index<=0; w_state<=W_WA;
      end
-     W_WA: if(m_awready) begin w_index<=0; w_state<=W_WD; end
+     W_WA: if(m_awready) begin w_index<=0; w_state<=m_fill?W_WB:W_WD; end
      W_WD: begin
       if(solid_op) begin
        if(bypass_feed && m_wready) w_index<=w_index+1;
-       if(bypass_last && m_wready) w_state<=W_WB;
+       if(bypass_last && m_wready) begin
+        if(wpipe) begin
+         // Hand the block to the bridge at WLAST; w_pend++ is applied by the single
+         // retirement assignment below (avoids an NBA clash with a retiring B).
+         b_busy[w_buf]<=1'b0; wr_blocks<=wr_blocks+1'b1;
+         pixels<=pixels+w_beats; w_buf<=w_next; w_index<=0; w_state<=W_IDLE;
+        end else w_state<=W_WB;
+       end
       end else begin
        if(op_in_valid && op_in_ready) w_index<=w_index+1;
-       if(op_out_valid && m_wready && op_out_last) w_state<=W_WB;
+       if(op_out_valid && m_wready && op_out_last) begin
+        if(wpipe) begin
+         // Data already lives in the bridge packing store; free the row slot now.
+         // w_pend++ is applied by the single retirement assignment below.
+         b_busy[w_buf]<=1'b0; wr_blocks<=wr_blocks+1'b1;
+         pixels<=pixels+w_beats; w_buf<=w_next; w_index<=0; w_state<=W_IDLE;
+        end else w_state<=W_WB;
+       end
       end
      end
      W_WB: if(m_bvalid) begin
       b_busy[w_buf]<=1'b0;
       if(m_bresp!=0) begin
-       state<=IDLE; done<=1; error<=1; error_code<=3;
-       r_fatal<=1; // stop the read engine at the end of its current burst
+       // No new writes after a failed response. Keep busy until the parallel
+       // read/sampler drains; otherwise the next command could steal its data.
+       write_failed<=1;r_fatal<=1;r_fatcode<=3;w_state<=W_IDLE;w_buf<=w_next;
       end else begin
        pixels<=pixels+w_beats; wr_blocks<=wr_blocks+1;
-       if(w_last) begin state<=IDLE; done<=1; end
-       else if(b_valid[~w_buf]) begin
+       if(w_last&&!r_fatal) begin state<=IDLE; done<=1; end
+       else if(b_valid[w_next]&&!r_fatal) begin
         // fast-chain: the next block is already published, so take it without
         // the W_IDLE detour - the address beat goes out one cycle later.
-        b_valid[~w_buf]<=1'b0; b_busy[~w_buf]<=1'b1;
-        w_copy<=b_copy[~w_buf]; w_beats<=b_beats[~w_buf]; w_dst<=b_dst[~w_buf]; w_last<=b_last[~w_buf];
-        w_buf<=~w_buf; w_index<=0; w_state<=W_WA;
+        b_valid[w_next]<=1'b0; b_busy[w_next]<=1'b1;
+        w_copy<=b_copy[w_next]; w_beats<=b_beats[w_next]; w_dst<=b_dst[w_next]; w_last<=b_last[w_next];
+        w_buf<=w_next; w_index<=0; w_state<=W_WA;
        end else begin
-        w_buf<=~w_buf; w_state<=W_IDLE;
+        w_buf<=w_next; w_state<=W_IDLE;
        end
       end
      end
      default: w_state<=W_IDLE;
     endcase
 
-    if(affine && r_state==R_DONE && w_state==W_IDLE && rd_blocks==wr_blocks &&
-       !b_busy[0]&&!b_busy[1]&&!b_valid[0]&&!b_valid[1])begin state<=IDLE;done<=1;if(r_fatal)begin error<=1;error_code<=r_fatcode;end end
+    // WRP2: single in-flight write accounting. A non-fill block handed off at the
+    // accepted final W beat (w_wd_last) adds one credit; a retired B (fills excluded,
+    // they complete in W_WB) removes one. ++ and -- are merged into ONE assignment
+    // because they can coincide on the same clock (final W of this block while a prior
+    // block's B returns); two separate NBAs would let the later statement win and
+    // silently lose a credit. A bad B latches the write fault; completion below still
+    // drains every outstanding burst, preserving write-error drain and command WAR.
+    if(wpipe)
+      w_pend<=w_pend + (w_wd_last ? 3'd1 : 3'd0)
+                    - ((w_state!=W_WB && m_bvalid && m_bready) ? 3'd1 : 3'd0);
+    if(wpipe && w_state!=W_WB && m_bvalid && m_bready && m_bresp!=2'b00)
+      begin write_failed<=1'b1; r_fatal<=1'b1; r_fatcode<=32'd3; end
+
+    if(affine && bg_drained && !pending_rows && r_state==R_DONE && w_state==W_IDLE && rd_blocks==wr_blocks &&
+       (!wpipe || w_pend==3'd0) &&
+       !b_busy[0]&&!b_busy[1]&&!b_busy[2]&&!b_busy[3]&&!b_valid[0]&&!b_valid[1]&&!b_valid[2]&&!b_valid[3])begin state<=IDLE;done<=1;if(r_fatal)begin error<=1;error_code<=write_failed?32'd3:r_fatcode;end end
+    // WRP2 non-affine commands (terrain COPY, HUD blits) no longer finish from W_WB;
+    // complete once reads are done, every block is handed off (rd==wr) and all B
+    // responses have drained. wpipe=0 keeps the legacy W_WB completion path instead.
+    if(wpipe && !affine && r_state==R_DONE && w_state==W_IDLE && rd_blocks==wr_blocks && w_pend==3'd0 &&
+       !b_busy[0]&&!b_busy[1]&&!b_busy[2]&&!b_busy[3]&&!b_valid[0]&&!b_valid[1]&&!b_valid[2]&&!b_valid[3])
+      begin state<=IDLE;done<=1;if(r_fatal)begin error<=1;error_code<=write_failed?32'd3:r_fatcode;end end
     // A read failure means the blit result is wrong: drain whatever burst the
     // write engine is on, then exit with the read error code.
-    if(r_fatal && (w_state==W_IDLE) && !b_busy[0] && !b_busy[1] && !b_valid[0] && !b_valid[1]) begin
-     state<=IDLE; done<=1; error<=1; error_code<=r_fatcode;
+    if(r_fatal && (!affine||(bg_drained&&!pending_rows)) && r_state==R_DONE && (w_state==W_IDLE) && (!wpipe||w_pend==3'd0) && !b_busy[0] && !b_busy[1] && !b_busy[2] && !b_busy[3] && !b_valid[0] && !b_valid[1] && !b_valid[2] && !b_valid[3]) begin
+     state<=IDLE; done<=1; error<=1; error_code<=write_failed?32'd3:r_fatcode;
     end
    end
    IDLE: ; // start writes land here via the register-write case above

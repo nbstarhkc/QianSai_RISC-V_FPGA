@@ -10,6 +10,7 @@ localparam KEYV=32'h0000ff00;                       // key compares RGB only
 localparam KEYPX=32'hd000ff00;                      // sprite pixel: RGB==KEYV, alpha=0xd0
 
 integer errors=0;
+integer apb_wait_cycles=0;
 
 reg clk=0; always #5 clk=~clk;
 reg reset=1;
@@ -113,6 +114,7 @@ task wr(input [15:0] a, input [31:0] d);
   @(negedge clk); paddr=a; pwdata=d; psel=1; pwrite=1; penable=0;
   @(negedge clk); penable=1;
   @(posedge clk);
+  while(!pready) begin apb_wait_cycles=apb_wait_cycles+1; @(posedge clk); end
   @(negedge clk); psel=0; penable=0; pwrite=0;
  end
 endtask
@@ -305,12 +307,46 @@ initial begin
  rd(16'h64,got); if(got!=96) errors=errors+1;
  rd(16'h60,got); if(got==0) errors=errors+1;
  wr(16'h54,0); rd(16'h54,got); if(got!=0) errors=errors+1;
+ // Back-to-back one-pixel snapshots force APB submit backpressure while the
+ // narrow RAM serializer is busy. Staging may change during that serialization.
+ wr(16'h54,1);wr(16'h0c,1);wr(16'h18,1);wr(16'h1c,1);wr(16'h24,64);
+ for(cy=0;cy<40;cy=cy+1)begin
+  wr(16'h14,BG+cy*4);wr(16'h28,32'hffa00000+cy);wr(16'h5c,1);
+  if(cy==0)begin
+   rd(16'h04,got);if(!got[0]||got[1])$fatal(1,"packing falsely reported complete");
+  end
+ end
+ wait_done;
+ for(cy=0;cy<40;cy=cy+1)if(mem[idx(BG+cy*4)]!==32'hffa00000+cy)$fatal(1,"serialized snapshot/wrap failed");
+ if(apb_wait_cycles==0)$fatal(1,"APB wait not exercised");
+ $display("== serialized snapshots: 40 commands, APB wait cycles=%0d",apb_wait_cycles);
+ wr(16'h54,0);
  // A malformed command latches its error and stops following descriptors.
  wr(16'h54,1); wr(16'h0c,1); wr(16'h18,0); wr(16'h5c,1);
  repeat(80) @(negedge clk);
  rd(16'h58,got); if(!got[9]) errors=errors+1;
  rd(16'h68,got); if(got==0) errors=errors+1;
  $display("== queue ordered/snapshot/wrap/fault: errors=%0d",errors);
+
+ // Reset at each position in the 20-word serializer. No partial descriptor
+ // may survive; the next command must use only its own configuration words.
+ for(cy=0;cy<20;cy=cy+1)begin
+  @(negedge clk);reset=1;repeat(3)@(negedge clk);reset=0;
+  mem[idx(BG)]=32'hff102030;
+  wr(16'h54,1);wr(16'h0c,1);wr(16'h14,BG);wr(16'h18,1);wr(16'h1c,1);
+  wr(16'h24,64);wr(16'h28,32'hffbadbad);wr(16'h5c,1);
+  repeat(cy)@(negedge clk);
+  reset=1;repeat(3)@(negedge clk);reset=0;
+  repeat(30)@(negedge clk);
+  rd(16'h54,got);if(got!=0)$fatal(1,"reset did not disable queue");
+  rd(16'h58,got);if(got!=0)$fatal(1,"reset left a partial descriptor");
+  if(mem[idx(BG)]!==32'hff102030)$fatal(1,"reset descriptor wrote pixels");
+  wr(16'h54,1);wr(16'h0c,1);wr(16'h14,BG);wr(16'h18,1);wr(16'h1c,1);
+  wr(16'h24,64);wr(16'h28,32'hff123400+cy);wr(16'h5c,1);wait_done;
+  if(mem[idx(BG)]!==32'hff123400+cy)$fatal(1,"post-reset snapshot failed");
+  rd(16'h64,got);if(got!=1)$fatal(1,"post-reset completion count");
+ end
+ $display("== serializer reset/restart: 20 positions passed");
 
  if(errors==0) $display("PASS: fill/copy/blend/colorkey all match golden model");
  else $fatal(1,"FAIL: %0d mismatches",errors);
@@ -327,5 +363,7 @@ blit_queue u(
  .m_wdata(wdata),.m_wstrb(wstrb),.m_wlast(wlast),.m_wvalid(wvalid),.m_wready(wready),
  .m_bresp(bresp),.m_bvalid(bvalid),.m_bready(bready),
  .m_araddr(araddr),.m_arlen(arlen),.m_arvalid(arvalid),.m_arready(arready),
- .m_rdata(rdata),.m_rresp(rresp),.m_rlast(rlast),.m_rvalid(rvalid),.m_rready(rready));
+ .m_rdata(rdata),.m_rresp(rresp),.m_rlast(rlast),.m_rvalid(rvalid),.m_rready(rready),
+ .f_araddr(),.f_arlen(),.f_arsize(),.f_arvalid(),.f_arready(1'b0),
+ .f_rdata(128'h0),.f_rresp(2'b0),.f_rlast(1'b0),.f_rvalid(1'b0),.f_rready());
 endmodule

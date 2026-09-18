@@ -23,7 +23,7 @@ def main():
 set capture_status [catch {
  sleep 50
  set front [lindex [read_memory 0xf8100110 32 1] 0]
- if {$front != 0x100000 && $front != 0x200000} {error "Invalid front framebuffer"}
+ if {$front != 0x100000 && $front != 0x200000 && $front != 0x400000} {error "Invalid front framebuffer"}
  echo "Capture front=$front"
  dump_image {%s} $front 921600
 } capture_error]

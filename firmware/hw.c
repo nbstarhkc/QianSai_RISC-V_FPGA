@@ -1,6 +1,7 @@
 /* Hardware services: UART, engine driver, cache control, frame dump.
    Everything here talks to registers; no game logic lives in this file. */
 #include "game.h"
+#include "tile.h"
 
 uint32_t tick(void) { return REG(SYSTEM_CLINT_CTRL+0xbff8u); }
 void barrier(void) { __asm__ volatile("fence iorw,iorw":::"memory"); }
@@ -15,8 +16,8 @@ void sync_cache(void) {
 /* Phase reports are queued and drained while waiting for the next VBlank.
    UART never extends a rendered frame just to print telemetry. Boot diagnostics
    and frame transfers remain synchronous. A whole report has < 1 KiB of text. */
-#define TX_SIZE 2048u
-static char tx_ring[TX_SIZE];
+#define TX_SIZE 4096u
+static char tx_ring[TX_SIZE] KDDR;
 static uint32_t tx_read,tx_write,tx_async;
 void uart_service(void) {
  uint32_t free=(U(4)>>16)&255u;
@@ -44,7 +45,7 @@ void putc_(char c) {
 void puts_(const char *s) { while(*s) putc_(*s++); }
 void hex(uint32_t v) { for(int n=28;n>=0;n-=4) putc_("0123456789abcdef"[(v>>n)&15]); }
 void report(const char *s,uint32_t v) { puts_(s); hex(v); puts_("\r\n"); }
-void fail(uint32_t code) { tx_async=0; uart_drain(); M(0)=0xdead0000u|code; report("FAIL=",code); for(;;) {} }
+__attribute__((section(".text.ddr"))) void fail(uint32_t code) { tx_async=0; uart_drain(); M(0)=0xdead0000u|code; report("FAIL=",code); for(;;) {} }
 /* PC verification link: 'P' streams the presented frame as 160x120 RGB332.
    The host reassembles it (scaled x4) into a BMP so the image can be inspected. */
 /* PC verification link: stream the presented framebuffer at NATIVE resolution
@@ -57,7 +58,7 @@ void fail(uint32_t code) { tx_async=0; uart_drain(); M(0)=0xdead0000u|code; repo
    VERIFICATION tool ('P'), not a live view - normal play runs on the HDMI monitor
    and needs no image uplink at all. */
 #define GRAB_BAND 72u
-void send_frame(void) {
+__attribute__((section(".text.ddr"))) void send_frame(void) {
  uint32_t front=V(0x10);
  /* CRITICAL: the CPU reads the framebuffer through its D-cache while the engine
     writes DDR directly, so without this flush the CPU returns STALE cached lines
@@ -99,16 +100,60 @@ void send_frame(void) {
 
 /* Ordered hardware queue: CPU prepares the next commands while DMA runs. */
 static uint32_t queue_present, queue_batch, queue_cycles;
-uint32_t affine_present,affine_uncached;
-static uint32_t cfg_shadow[37],cfg_valid[2],affine_dirty;
+uint32_t affine_present,affine_uncached,row_pipeline=1;
+uint32_t background_pipeline;
+uint32_t read_pipe2;            /* RDP2: two outstanding affine background reads */
+uint32_t no_midfence=1;         /* 1: non-blocking phase samples keep the 16-deep ordered queue saturated */
+uint32_t write_pipe2;           /* WRP2: two outstanding non-fill write bursts */
+static uint32_t cfg_shadow[37] KDDR,cfg_valid[2] KDDR;   /* legacy APB cfg path only; ring DMA bypasses it */
+static uint32_t affine_dirty;
+/* DDR command ring: descriptors live in cached DDR (.ddr_bss). The fetcher is a
+   continuous circular DMA: software programs 0xb0=base once and raises the
+   absolute producer tail (0xb4) after cleaning; hardware wraps over SLOTS and
+   drains itself with no per-batch kick/join. SLOTS must be a power of two and
+   match RING_SLOTS_HW in blit_queue.v.
+   Sparse layout: each slot occupies a full 4 KiB page (only the first 80 B used)
+   so all 16 slots alias the SAME sets of the 4 KiB 1-way D-cache; the streaming
+   ring then costs just 5 cache lines instead of evicting the game working set.
+   The hardware computes slot addresses as base + slot*4096. */
+#define RING_SLOTS 16u                 /* mask = SLOTS-1; matches RING_SLOTS_HW */
+static uint32_t ring_buf[RING_SLOTS][1024]
+ __attribute__((section(".ddr_bss"),aligned(4096)));
+/* Ring bookkeeping and the command counter are read-modify-written once per
+   submitted command, so they live in on-chip .bss rather than .ddr_bss: the
+   ring publishes a whole-D-cache flush every RING_SLOTS commands, and a dirty
+   DDR line here was written back and then re-fetched from DDR every round.
+   blit_queue_init/ring_toggle set them (nothing relies on a static value). */
+static uint32_t ring_present,ring_on;
+static uint32_t r_submitted;  /* abs produced */
+static uint32_t r_reclaimed;  /* abs completed (rel r_base) */
+static uint32_t r_cleaned;    /* abs cleaned+pushed tail */
+static uint32_t r_base;
+static void ring_flush_all(void);     /* forward: used by blit_fence above */
+/* Command count only (no per-command timing: mtime reads perturbed the hot
+   submit path by several ms). */
+uint32_t blit_cmds;
 static void config(unsigned address,uint32_t value){
  unsigned i=address>>2,bit=1u<<(i&31u);
  if(!queue_present || !(cfg_valid[i>>5]&bit) || cfg_shadow[i]!=value){
-  B(address)=value;cfg_shadow[i]=value;cfg_valid[i>>5]|=bit;
+  B(address)=value;
+  cfg_shadow[i]=value;cfg_valid[i>>5]|=bit;
+ }
+}
+/* Inlined, identical dedup as config(): the nine affine matrix registers are
+   written on every sprite, so eliminating the call/ret pipeline flushes is a
+   strict-equivalent speedup (same shadow compare, same MMIO stores). */
+static inline void cfg(unsigned address,uint32_t value){
+ unsigned i=address>>2,bit=1u<<(i&31u);
+ if(!queue_present || !(cfg_valid[i>>5]&bit) || cfg_shadow[i]!=value){
+  B(address)=value;
+  cfg_shadow[i]=value;cfg_valid[i>>5]|=bit;
  }
 }
 void blit_fence(void) {
+ if(tile_recording)return;
  if(!queue_present) return;
+ if(ring_present&&ring_on){ ring_flush_all(); return; }
  uint32_t t=tick();
  while(B(0x58)&0x11fu) {
   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
@@ -117,31 +162,166 @@ void blit_fence(void) {
  if(B(0x58)&0x200u) fail(0x200u|B(0x68));
  uint32_t c=B(0x60); eng_cycles+=c-queue_cycles; queue_cycles=c;
 }
-void blit_queue_init(void) {
+/* Non-blocking phase bookkeeping: settle the cumulative engine-cycle counter up
+   to the commands already completed, without draining the ordered queue. The
+   queue executes descriptors serially (a descriptor pops only after the prior
+   one reports done), so cross-command WAR ordering still holds without a fence.
+   In-flight tail commands are accounted to the next phase; blit_batch_end's fence
+   settles the exact frame total. */
+void blit_sample(void) {
+ if(tile_recording)return;
+ if(!queue_present) return;
+ uint32_t c=B(0x60); eng_cycles+=c-queue_cycles; queue_cycles=c;
+}
+__attribute__((section(".text.ddr"))) void blit_queue_init(void) {
+ tile_present=B(0xa4)==0x54494c31u;
+ background_pipeline=B(0xa0)==0x42475031u;
+ read_pipe2=B(0xa8)==0x52445032u;   /* RDP2 present: default to two-in-flight */
+ write_pipe2=B(0xac)==0x57525032u;  /* WRP2 present: default to two outstanding writes */
+ row_pipeline=B(0x9c)==0x50495034u;
  affine_present=B(0x4c)==0x41464631u;affine_dirty=1;cfg_valid[0]=cfg_valid[1]=0;
  queue_present=B(0x50)==0x51424c31u;
- if(queue_present){ B(0x54)=1;queue_cycles=B(0x60); }
- report("queue=",queue_present);report("affine=",affine_present);
+ if(queue_present){
+  B(0x54)=1;queue_cycles=B(0x60);
+  ring_present=B(0xbc)==0x46455431u;     /* "FET1": DDR command fetch available */
+  ring_on=ring_present;                  /* default to ring; ';' toggles A/B at runtime */
+  if(ring_present){
+   B(0xb0)=(uint32_t)(uintptr_t)&ring_buf[0][0]; barrier();
+   /* f_tail/f_got are absolute fetch counts that survive a CPU reset (they only
+      clear on FPGA reconfigure). On a warm reboot they hold large prior values,
+      so drain any published-but-unfetched descriptors, then realign the software
+      counters to the hardware's absolute position instead of assuming zero. */
+   uint32_t wt=tick();
+   while((B(0xb4)&0xffu)!=0u){ if(B(0x58)&0x200u)break; if(tick()-wt>100000000u)break; }
+   uint32_t g=B(0xb8);
+   r_submitted=r_cleaned=r_reclaimed=g;
+   r_base=B(0x64)-g;
+   B(0xb4)=g; barrier();                 /* tail==got, quiescent; grows from here */
+  } else { r_submitted=r_reclaimed=r_cleaned=0; r_base=B(0x64); }
+ }
+ report("queue=",queue_present);report("ring=",ring_present);report("affine=",affine_present);
 }
 void blit_batch_begin(void){queue_batch=1;}
 void blit_batch_end(void){blit_fence();queue_batch=0;}
+
+/* ============================ DDR command ring ============================
+   The Sapphire CPU exposes the blit engine over a single non-bursting APB slave,
+   so the old path paid ~10 register stores plus a doorbell (and a status read)
+   per command - roughly 1432 cycles just to submit one, which on its own capped
+   the frame rate near 34 FPS while the engine can sustain ~53. When the hardware
+   exposes a command FETCH unit (signature "FET1" at 0xbc), the firmware instead
+   lays each 20-word (80-byte) descriptor contiguously in cached DDR, then sends
+   one doorbell per batch; a dedicated 128-bit AXI read master bursts them into
+   the same command FIFO. Descriptor word indices match cfg_addr()/FIFO pack.
+   The ring is producer/consumer indexed: a slot is reusable only once the engine
+   has completed the command, so a descriptor can never be overwritten in flight. */
+/* All ring machinery lives in DDR text: it is a sequential submit path that stays
+   warm in I-cache, while keeping the on-chip hot section free for the render loop. */
+/* This core only implements the whole-D-cache flush custom instruction
+   (0x500f with rs1=0); the addressed-line variant is NOT decoded in the netlist,
+   so there is no cheap per-descriptor clean. The sparse ring makes the whole-cache
+   flush cheap anyway: the descriptors alias 5 cache lines and the game working set
+   owns the other ~96%, so writeback/invalidate touches little ring data and the
+   hot state is reloaded from a small, non-conflicting set of lines. */
+/* Reserve the next slot, applying back-pressure against the 16-slot ring. A slot
+   is reusable only once the engine has completed the command, so a descriptor is
+   never overwritten while in flight. This wait overlaps engine execution. */
+__attribute__((section(".text.ddr")))
+static uint32_t* ring_slot(void){
+ if(r_submitted-r_reclaimed >= RING_SLOTS){
+  uint32_t t=tick();
+  while(r_submitted-r_reclaimed >= RING_SLOTS){
+   uint32_t done=B(0x64)-r_base;
+   if(done>r_reclaimed)r_reclaimed=done;
+   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
+   if(tick()-t>200000000u) fail(8);
+  }
+  stage_eng[0]+=tick()-t;   /* diag: cycles stalled waiting for a free ring slot */
+ }
+ return &ring_buf[r_submitted & (RING_SLOTS-1u)][0];
+}
+/* Finish one descriptor. Once a full round of 16 is built, write D-cache back to
+   DDR (the sparse slots alias only 5 lines) and publish the absolute tail; the
+   continuous fetcher drains those 16 while the CPU builds the next round. */
+__attribute__((section(".text.ddr")))
+static void ring_commit(void){
+ r_submitted++;
+ if((r_submitted & (RING_SLOTS-1u))==0u){
+  sync_cache(); barrier();
+  B(0xb4)=r_submitted; barrier();
+  r_cleaned=r_submitted;
+ }
+}
+/* Frame fence: the tail is already current; wait for the engine to finish every
+   command produced this frame (matches the legacy APB blit_fence ordering). */
+__attribute__((section(".text.ddr")))
+static void ring_flush_all(void){
+ if(r_cleaned!=r_submitted){ sync_cache(); barrier(); B(0xb4)=r_submitted; barrier(); r_cleaned=r_submitted; }
+ uint32_t target=r_base+r_submitted,t=tick();
+ while(B(0x64)!=target){
+  if(B(0x58)&0x200u) fail(0x200u|B(0x68));
+  if(tick()-t>200000000u){
+   report(" f_tg=",target);report(" f_cp=",B(0x64));report(" f_st=",B(0x58));
+   report(" f_b4=",B(0xb4));report(" f_b8=",B(0xb8));
+   report(" f_sub=",r_submitted);report(" f_cln=",r_cleaned);report(" f_rec=",r_reclaimed);
+   fail(9);
+  }
+ }
+ r_reclaimed=r_submitted; r_cleaned=r_submitted;
+ uint32_t c=B(0x60); eng_cycles+=c-queue_cycles; queue_cycles=c;
+}
+/* Descriptor builders (cold, DDR text). The hot blit()/blit_affine() reduce to one call. */
+__attribute__((section(".text.ddr")))
+static void ring_emit_blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
+                           uint32_t ss,uint32_t ds,uint32_t color,uint32_t key,uint32_t flags){
+ uint32_t* s=ring_slot();
+ s[0]=op;s[1]=src;s[2]=dst;s[3]=w;s[4]=h;s[5]=ss;s[6]=ds;
+ s[7]=color;s[8]=key;s[9]=flags;s[10]=burst_cap;
+ s[11]=0;s[12]=0;s[13]=0;s[14]=0;s[15]=0;s[16]=0;s[17]=0;s[18]=0;s[19]=0;
+ ring_commit(); blit_cmds++;
+ if(!queue_batch)blit_fence();
+}
+__attribute__((section(".text.ddr")))
+static void ring_emit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t add){
+ uint32_t stride=fb==TILE_BASE?TILE_STRIDE:STRIDE;
+ uint32_t flags=(affine_uncached||affine_dirty)?256u:0u;
+ flags|=row_pipeline?0u:512u;
+ flags|=background_pipeline?0u:1024u;
+ flags|=read_pipe2?2048u:0u;
+ flags|=write_pipe2?4096u:0u;
+ uint32_t* s=ring_slot();
+ s[0]=4u;s[1]=src;s[2]=fb+a->y*stride+a->x*4u;s[3]=a->w;s[4]=a->h;
+ s[5]=0u;s[6]=stride;s[7]=0u;s[8]=0u;s[9]=flags;s[10]=burst_cap;
+ s[11]=((uint32_t)a->th<<16)|(uint32_t)a->tw;
+ s[12]=(uint32_t)a->u;s[13]=(uint32_t)a->v;s[14]=(uint32_t)a->du;s[15]=(uint32_t)a->dv;
+ s[16]=(uint32_t)a->ru;s[17]=(uint32_t)a->rv;s[18]=tint;s[19]=add;
+ ring_commit(); blit_cmds++; affine_dirty=0;
+ if(!queue_batch)blit_fence();
+}
 
 uint32_t eng_cycles;                           /* engine-busy clock total */
 volatile uint32_t grab_req;                    /* host frame-dump request */
 void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
           uint32_t ss,uint32_t ds,uint32_t color,uint32_t key,uint32_t flags) {
+ if(tile_recording&&tile_record_blit(op,src,dst,w,h,ss,ds,color,key,flags))return;
+ flags|=row_pipeline?0u:512u;
+ flags|=background_pipeline?0u:1024u;
+ flags|=read_pipe2?2048u:0u;       /* bit11 positive-enable: two outstanding bg reads */
+ flags|=write_pipe2?4096u:0u;      /* bit12 positive-enable: two outstanding writes */
+ if(queue_present&&ring_present&&ring_on){
+  ring_emit_blit(op,src,dst,w,h,ss,ds,color,key,flags);   /* DDR descriptor ring */
+  return;
+ }
  if(!queue_present) B(8)=2;
  config(0x0c,op);config(0x10,src);config(0x14,dst);config(0x18,w);config(0x1c,h);
  config(0x20,ss);config(0x24,ds);config(0x28,color);config(0x40,key);config(0x44,flags);
  barrier();
  if(queue_present) {
-  uint32_t start=tick();
-  while((B(0x58)&31u)==16u) {
-   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
-   if(tick()-start>200000000u)fail(6);
-  }
-  if(B(0x58)&0x200u) fail(0x200u|B(0x68));
+  uint32_t qs;
+  while(((qs=B(0x58))&31u)==16u){ if(qs&0x200u) fail(0x200u|B(0x68)); }
+  if(qs&0x200u) fail(0x200u|B(0x68));
   B(0x5c)=1;
+  blit_cmds++;
   if(!queue_batch)blit_fence();
   return;
  }
@@ -172,18 +352,62 @@ void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
 void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t c) {
  blit(OP_FILL,TILES,fb+y*STRIDE+x*4,w,h,4,STRIDE,c,0,0);
 }
-/* swap the presented frame at the next VBlank and verify the swap took */
-void present(uint32_t fb) {
+uint32_t triple_buffer;
+static uint32_t present_target,present_active;
+void present_wait(void){
+ uint32_t t=tick();uart_service();
+ while(V(4)&2){uart_service();if(tick()-t>100000000u)fail(4);}
+ if(present_active&&V(0x10)!=present_target)fail(5);
+ present_active=0;
+}
+/* At most one completed frame is queued. With three DDR buffers the returned
+   buffer is owned solely by the renderer, even if this flip occurs immediately.
+   Older bitstreams keep the blocking, two-buffer protocol. */
+__attribute__((section(".text.ddr")))
+uint32_t present(uint32_t fb) {
  blit_fence();
+ present_wait();
+ uint32_t front=V(0x10),next=FB0;
+ if(triple_buffer){
+  const uint32_t buffers[3]={FB0,FB1,FB2};next=0;
+  for(unsigned i=0;i<3;i++)if(buffers[i]!=front&&buffers[i]!=fb)next=buffers[i];
+  if(!next||front==fb)fail(0x501);
+ }
+ present_target=fb;present_active=1;
  V(8)=fb; barrier(); V(0x0c)=1;
- uint32_t t=tick();
- while(V(4)&2) { uart_service(); if((uint32_t)(tick()-t)>100000000u) fail(4); }
- if(V(0x10)!=fb) fail(5);
+ if(!triple_buffer){present_wait();next=fb==FB0?FB1:FB0;}
+ return next;
 }
 
 void blit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t add){
- config(0x70,((uint32_t)a->th<<16)|a->tw);config(0x74,(uint32_t)a->u);config(0x78,(uint32_t)a->v);
- config(0x7c,(uint32_t)a->du);config(0x80,(uint32_t)a->dv);config(0x84,(uint32_t)a->ru);config(0x88,(uint32_t)a->rv);
- config(0x8c,tint);config(0x90,add);
- blit(4,src,fb+a->y*STRIDE+a->x*4u,a->w,a->h,0,STRIDE,0,0,(affine_uncached||affine_dirty)?256u:0u);affine_dirty=0;
+ if(tile_recording&&tile_record_affine(src,fb,a,tint,add))return;
+ uint32_t stride=fb==TILE_BASE?TILE_STRIDE:STRIDE;
+ if(queue_present&&ring_present&&ring_on){
+  ring_emit_affine(src,fb,a,tint,add);   /* single self-contained affine descriptor */
+  return;
+ }
+ cfg(0x70,((uint32_t)a->th<<16)|a->tw);cfg(0x74,(uint32_t)a->u);cfg(0x78,(uint32_t)a->v);
+ cfg(0x7c,(uint32_t)a->du);cfg(0x80,(uint32_t)a->dv);cfg(0x84,(uint32_t)a->ru);cfg(0x88,(uint32_t)a->rv);
+ cfg(0x8c,tint);cfg(0x90,add);
+ blit(4,src,fb+a->y*stride+a->x*4u,a->w,a->h,0,stride,0,0,(affine_uncached||affine_dirty)?256u:0u);affine_dirty=0;
+}
+/* Runtime A/B switch for the DDR command ring. Drains the active path and
+   re-bases the producer/consumer indices so the two submit paths never mix. */
+__attribute__((section(".text.ddr")))
+void ring_toggle(void){
+ if(!ring_present)return;
+ if(ring_on){ ring_flush_all(); ring_on=0; }
+ else{
+  ring_on=0; blit_fence();          /* drain any APB-path commands */
+  /* Realign absolute counters with the continuous fetcher (tail/got are
+     monotonic and cannot be reset without an FPGA reset). After flush_all every
+     fetched command has completed, so f_got ring commands are in 0x64; base the
+     completion window so in-flight is zero at the aligned slot phase. */
+  uint32_t g=B(0xb8);
+  r_submitted=r_cleaned=g; r_reclaimed=g; r_base=B(0x64)-g;
+  B(0xb0)=(uint32_t)(uintptr_t)&ring_buf[0][0];
+  B(0xb4)=g; barrier();             /* tail == got: fetcher idle and aligned */
+  ring_on=1;
+ }
+ report("ring=",ring_on);
 }

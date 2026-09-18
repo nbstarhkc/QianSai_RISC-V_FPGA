@@ -7,14 +7,16 @@
    by the engine. Pressing 's' switches to a pure-software renderer for a live FPS
    compare, and 'P' (host tool) dumps the presented frame over UART for inspection. */
 #include "game.h"
+#include "tile.h"
 #include "sprites.h"
+#include "realtime.h"
 #define SPR 32
 #define TILE_ENEMY_A TILES
+#define MAX_LOGIC_STEPS 8u
 
-/* Measured per-frame work (top of frame -> pre-present cache flush), peak-held. This
-   is the spawn-gate signal; see the comment at its update site for why the gate must
-   watch total work rather than engine-busy cycles. */
-uint32_t work_peak;
+/* Work excludes presentation wait. Keep this separate from engine busy time:
+   command preparation overlaps DMA; neither alone measures frame throughput. */
+uint32_t work_peak,trail_ticks;
 
 void main(void) {
  M(0)=0x12340001u;
@@ -172,13 +174,25 @@ void main(void) {
    }
  }
  blit_queue_init();
+ vid_fast=1;   /* .ddr_bss is NOLOAD (cleared, never initialised), so enable explicitly */
+ sort_kc=1;
+ identity_fast=1;
  kit_upload();
+ text_gpu_init();
  reset_game();
 
- uint32_t back=FB0, hw_fps=0, sw_fps=0, frames=0, phase=0, last=tick();
+ triple_buffer=V(0x24)==0x42554633u;report("triple_buffer=",triple_buffer);
+ uint32_t back=V(0x10)==FB0?FB1:FB0, hw_fps=0, sw_fps=0, frames=0, phase=0, last=tick();
+ Realtime realtime;
+ uint32_t logic_last=tick();
+ realtime_reset(&realtime,FRAME_CYCLES,MAX_LOGIC_STEPS);
  sw_mode=0u;
  uint32_t drops=0, scan_prev=V(0x14), scan_phase=scan_prev;
  work_peak=0;
+ const unsigned perf_available=REG(IO_APB_SLAVE_0_INPUT+0x200u)==0x50455231u;
+ if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=1;
+ uint32_t sim_ticks=0,world_ticks=0,hud_ticks=0,flush_ticks=0,wait_ticks=0;
+ uint32_t logic_ticks=0,logic_clamps=0;
  uint32_t elems=(uint32_t)(MAX_ENEMY+MAX_BULLET+MAX_XP+1u);
  fill_rect(FB0,0,0,W,H,BGCOL); fill_rect(FB1,0,0,W,H,BGCOL);
 
@@ -187,46 +201,63 @@ void main(void) {
 
  for(;;) {
   uint32_t work_start=tick();
+  uint8_t scene_before_input=kg.scene;
+  uint32_t frame_before_input=kg.frame;
   handle_input();
+  uint32_t logic_now=tick();
+  uint32_t elapsed=logic_now-logic_last;
+  if(logic_rebase||kg.scene!=scene_before_input||kg.frame!=frame_before_input){
+   /* Consume exactly one initial tick on start/resume/restart. Menu time
+      must never enter the newly running simulation. */
+   realtime_reset(&realtime,FRAME_CYCLES,MAX_LOGIC_STEPS);elapsed=0;logic_rebase=0;
+  }
+  uint8_t logic_steps=realtime_add(&realtime,elapsed);
+  logic_clamps+=realtime.clamped_frames;realtime.clamped_frames=0;
+  logic_last=logic_now;
   /* Autopilot is OFF by default so the operator drives; 'O' turns it back on for an
      unattended booth, where it is the only thing keeping the player alive. */
   if(auto_dodge_on && !game_over && !menu_open) auto_dodge();
-  step_game();
+  for(uint8_t step=0;step<logic_steps;step++) {
+   uint8_t scene=kg.scene;
+   step_game();
+   logic_ticks++;
+   if(kg.scene!=scene){realtime.remainder=0;break;}
+  }
+  uint32_t stage=tick();sim_ticks+=stage-work_start;
   if(sw_mode) draw_world(back,1); else draw_world(back,0);
+  uint32_t end=tick();world_ticks+=end-stage;stage=end;
   draw_hud(back,hw_fps,sw_fps,sw_mode,live_count());
+  end=tick();hud_ticks+=end-stage;stage=end;
   { /* Engine-busy cycles for THIS frame, for the cost report. */
    uint32_t used=eng_cycles-eng_mark; eng_mark=eng_cycles;
    load_avg=(load_avg*3u+used)/4u;
   }
   sync_cache();
   barrier();
-  /* THE SPAWN GATE SIGNAL: work done since the top of this frame, up to (and
-     including) the cache flush the present path needs. present() then blocks until
-     the next vsync, so this measured work is exactly what must fit in one frame
-     period. Gating on it - rather than on engine-busy cycles - is what catches the
-     400+ blocking blit commands the CPU issues at high population: measured, the
-     engine is only ~1.2M cycles of a 2.9M-cycle frame once the crowd is large, so an
-     engine-only gate never closes and the rate collapses. Peak-hold rises at once and
-     decays slowly, so the gate shuts the frame a surge breaks the deadline and
-     reopens only after the crowd has really thinned. */
+  end=tick();flush_ticks+=end-stage;
+  /* Measure all frame work through the cache flush, before any VBlank wait.
+     This telemetry does not reduce waves or the active enemy population. */
   { uint32_t work=tick()-work_start;
    if(work>work_peak) work_peak=work; else work_peak=(work_peak*7u+work)/8u;
   }
-  present(back);
-  back=(back==FB0)?FB1:FB0;
+  stage=tick();back=present(back);wait_ticks+=tick()-stage;
   /* Count all missed VBlanks, including telemetry overhead. No excluded frame. */
   { uint32_t sc=V(0x14), d=sc-scan_prev; scan_prev=sc;
     if(d>1u && d<1000u) drops+=d-1u; }
   frames++; phase++;
   if(grab_req) {
    grab_req=0;
+   present_wait(); /* audit/capture must match the most recently drawn state */
    /* read true DDR: a fence alone does NOT clean the D-cache, so the flush is
       what actually makes these reads see the engine's writes. */
    sync_cache(); barrier();
    send_frame();
+   /* A diagnostic capture deliberately freezes the simulation. */
+   logic_last=tick();realtime.remainder=0;
   }
 
   if(phase>=PHASE_FRAMES && telemetry_begin()) {
+   if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=0;
    uint32_t now=tick();
    uint32_t cpf=(now-last)/PHASE_FRAMES;
    uint32_t fps=cpf?100000000u/cpf:999u;
@@ -239,6 +270,23 @@ void main(void) {
     report(" eng=",eng_cycles/PHASE_FRAMES);
    }
    report(" cpf=",cpf);
+   report(" sim_ticks=",sim_ticks/phase);report(" world_ticks=",world_ticks/phase);
+   report(" logic_ticks=",logic_ticks);report(" logic_clamps=",logic_clamps);
+   for(unsigned i=0;i<8;i++){puts_(" c");putc_((char)('0'+i));putc_('=');hex(kit_cpu_cycles[i]/phase);puts_("\r\n");kit_cpu_cycles[i]=0;}
+   report(" hud_ticks=",hud_ticks/phase);report(" flush_ticks=",flush_ticks/phase);
+   report(" wait_ticks=",wait_ticks/phase);report(" trail_ticks=",trail_ticks/phase);
+   report(" ncmd=",blit_cmds/phase);
+   report(" glyph=",hud_glyphs/phase);
+   report(" wterr=",cpu_terrain/phase);report(" wsort=",cpu_sort/phase);report(" scull=",sort_cull/phase);report(" sp0=",sort_p0/phase);report(" sp1=",sort_p1/phase);report(" ce=",cull_e/phase);report(" cd=",cull_d/phase);
+   report(" wshad=",cpu_shadow/phase);report(" wbody=",cpu_body/phase);
+   report(" wproj=",cpu_projfx/phase);report(" wfence=",cpu_fence/phase);
+   report(" wmake=",make_ticks/phase);report(" wsub=",submit_ticks/phase);
+   for(unsigned i=0;i<7;i++){puts_(" se");putc_((char)('0'+(int)i));putc_('=');hex(stage_eng[i]/phase);puts_("\r\n");stage_eng[i]=0;}
+   report(" idf=",identity_fast);
+   report(" vid=",vid_fast);
+   report(" skc=",sort_kc);
+   report(" prof=",prof_cmd);
+   report(" chit=",B(0x94));report(" cmiss=",B(0x98));
    report(" alive=",live_count());
    report("  enemies=",count_enemies());
    report("  bullets=",count_bullets());
@@ -250,14 +298,27 @@ void main(void) {
    report(" score=",score); report(" kills=",kills); report(" level=",level);
    report(" upg=",kit_owned(0)+kit_owned(1));
    report(" scene=",kg.scene); report(" game_frame=",kg.frame);
+   report(" enemy_tier=",kg.enemy_tier+1);report(" endless=",kg.frame>=kg.endless_start);
+   report(" endless_pending=",kg.endless_pending);report(" chests=",kg.chests_spawned);
+   report(" supplies=",kg.supplies_spawned);report(" props=",kg.props_spawned);
    { unsigned started=0,pending=0;
      for(unsigned i=0;i<KIT_WAVES;i++){started+=kg.wave_started[i]!=0;pending+=kg.wave_pending[i];}
      report(" waves=",started);report(" pending=",pending);
    }
    report(" cap=",burst_cap);
    report(" affine_uncached=",affine_uncached);
+   report(" triple_buffer=",triple_buffer);report(" gpu_text=",gpu_text);report(" row_pipe=",row_pipeline);report(" bolt_slice=",lightning_slices);
+   report(" gem_cache=",gem_cache);
+   report(" bg_pipe=",background_pipeline);
+   report(" rdp2=",read_pipe2);
+   report(" noMidFence=",no_midfence);
+   report(" wrp2=",write_pipe2);
+   report(" tile=",tile_present&&tile_enabled);report(" tile_cmds=",tile_commands);
+   report(" tile_refs=",tile_references);report(" tile_fallbacks=",tile_fallbacks);
+   report(" tile_build=",tile_build_ticks);report(" tile_play=",tile_play_ticks);
    if(affine_present){report(" tex_hits=",B(0x94));report(" tex_misses=",B(0x98));}
    report(" underflow=",V(0x18)); report(" axi_errors=",V(0x1c));
+   report(" scan_banks=",V(0x2c));report(" scan_max=",V(0x28));
    /* Exact timing: sc_delta is how many scanout vsyncs this phase's 60 iterations
       really spanned, so the true frame rate is 60/(sc_delta/60) = 3600/sc_delta - not
       a rounded average. fdrop counts iterations that spanned more than one vsync. */
@@ -265,10 +326,27 @@ void main(void) {
    report(" fdrop=",drops);
    report(" px=",(uint32_t)player_x); report(" py=",(uint32_t)player_y);
    report(" rx=",rx_count);
+   if(perf_available){
+    report(" perf_ticks=",REG(IO_APB_SLAVE_0_INPUT+0x208u));
+    for(unsigned i=0;i<32;i++){
+     puts_(" p");putc_("0123456789abcdef"[i>>4]);putc_("0123456789abcdef"[i&15]);putc_('=');
+     hex(REG(IO_APB_SLAVE_0_INPUT+0x210u+i*4u));puts_("\r\n");
+    }
+   }
+   /* Legacy residual includes presentation wait; use the stage timings above
+      to diagnose CPU costs. It is not a CPU utilization measurement. */
    report(" cpu=",(cpf>load_avg)?(cpf-load_avg):0u);
    last=now; phase=0; eng_cycles=0; eng_mark=0;   /* both, or the delta wraps */
    drops=0; telemetry_end();
+   sim_ticks=world_ticks=hud_ticks=flush_ticks=wait_ticks=trail_ticks=0;
+   logic_ticks=logic_clamps=0;
    cost_bg=0; cost_enemy=0; cost_copy=0; calls_bg=0; calls_enemy=0; calls_copy=0;
+   blit_cmds=0;
+   hud_glyphs=0;
+   cpu_terrain=cpu_sort=cpu_shadow=cpu_body=cpu_projfx=cpu_fence=0;
+   sort_cull=sort_p0=sort_p1=cull_e=cull_d=0;
+   make_ticks=submit_ticks=0;
+   if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=1;
   }
   M(0)=0x600dc0deu; M(4)=frames; M(8)=hw_fps; M(12)=sw_fps;
   M(16)=score; M(20)=health; M(24)=V(0x18); M(28)=V(0x1c);

@@ -89,7 +89,7 @@ reg tron=0; reg [31:0] tc=0;
 always @(posedge clk) if(tron) begin
  tc<=tc+1;
  if(tc<30) $display("  t=%0t wst=%0d awv=%b awr=%b awd=%b wv=%b wr=%b recv=%0d nbeats=%0d grp=%0d sent=%0d lane=%0d",
-  $time,dut.wst,s_awvalid,s_awready,dut.w_awdone,s_wvalid,s_wready,dut.w_recv,dut.w_nbeats,dut.w_groups,dut.w_sent,dut.w_lane);
+  $time,dut.wst,s_awvalid,s_awready,dut.w_awdone,s_wvalid,s_wready,dut.w_recv,dut.w_nbeats,dut.w_groups,dut.w_read_index,dut.w_lane);
 end
 
 task drive_write(input integer off, input integer n);

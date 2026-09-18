@@ -38,8 +38,30 @@ static void geometry(void){
   double diff=fabs(actual-expected);if(diff>128)diff=256-diff;assert(diff<1.3);
  }
 }
+static void slices(void){
+ for(unsigned scale=64;scale<=768;scale+=37)for(int cy=-180;cy<480;cy+=47){
+  Affine a,b;int valid=affine_make(&a,64,64,31*256+113,cy*256+51,164*scale,392*scale,0,0,0);
+  if(!valid)continue;
+  unsigned covered[360]={0};
+  for(unsigned band=0;band<16;band++)if(affine_slice(&b,&a,0,band*4,64,band*4+4)){
+   for(unsigned y=0;y<b.h;y++){
+    covered[b.y+y]++;
+    for(unsigned x=0;x<b.w;x++){
+     int dx=b.x+x-a.x,dy=b.y+y-a.y;
+     assert(b.u+(int)x*b.du==a.u+dx*a.du);
+     assert(b.v+(int)y*b.rv==a.v+dy*a.rv);
+     int v=(b.v+(int)y*b.rv)>>16;assert(v>=(int)band*4&&v<(int)band*4+4);
+    }
+   }
+  }
+  for(unsigned y=0;y<a.h;y++){
+   int v=a.v+(int)y*a.rv;
+   if(v>=0&&v<64*65536)assert(covered[a.y+y]==1);else assert(!covered[a.y+y]);
+  }
+ }
+}
 int main(void){
- geometry();for(unsigned x=0;x<256;x++)for(unsigned t=0;t<256;t++){
+ geometry();slices();for(unsigned x=0;x<256;x++)for(unsigned t=0;t<256;t++){
   uint32_t p=x*0x01010101u,c=t*0x01010101u;unsigned v=x*t/255;
   assert(affine_shade(p,c,0)==v*0x01010101u);
   unsigned z=v+77;if(z>255)z=255;assert(affine_shade(p,c,0x4d4d4d)==(v<<24|z*0x010101u));

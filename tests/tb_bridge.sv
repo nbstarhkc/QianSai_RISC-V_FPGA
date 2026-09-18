@@ -158,6 +158,7 @@ initial begin
    // AR: assert, carry it on one rising edge (arready is high while idle), drop.
    @(negedge clk); e_araddr=32'h00000100+off_k; e_arlen=len_k-1; e_arvalid=1;
    @(posedge clk);
+   while(!e_arready)@(posedge clk);
    @(negedge clk); e_arvalid=0;
    for(i=0;i<len_k;i=i+1) begin
     @(negedge clk); e_rready=1;
@@ -168,7 +169,6 @@ initial begin
               off_k, len_k, i, e_rdata, 32'ha0000000+i);
      errors=errors+1;
     end
-    @(posedge clk);
    end
    @(negedge clk); e_rready=0;
    repeat(4) @(posedge clk);

@@ -11,6 +11,7 @@
 //1.initial
 //***************************************************************/
 `include "ddr3_controller/ddr3_parameter.vh"
+`include "rtl/perf_monitor.v"
 
 `define Efinity_Debug
 `timescale 1ps/1ps
@@ -386,7 +387,8 @@ wire [31:0] dma_awaddr;
 wire [7:0] dma_awlen;
 wire dma_awvalid;
 wire dma_awready;
-wire [31:0] dma_wdata;
+wire [31:0] dma_wdata,dma_fill_color;
+wire dma_fill;
 wire [3:0] dma_wstrb;
 wire dma_wlast;
 wire dma_wvalid;
@@ -435,12 +437,61 @@ wire [2:0] shared_arsize, video_arsize;
 wire shared_arvalid, shared_arready, shared_rvalid, shared_rready, shared_rlast;
 wire video_arvalid, video_arready, video_rvalid, video_rready, video_rlast;
 wire [1:0] shared_rresp, video_rresp;
-wire [31:0] blit_prdata, video_prdata;
-wire blit_error, video_error;
+// Third read client: blit_queue DDR command-ring fetch (128-bit, 16 B beats).
+wire [31:0] fq_araddr;
+wire [7:0]  fq_arlen;
+wire [2:0]  fq_arsize;
+wire        fq_arvalid, fq_arready, fq_rlast, fq_rvalid, fq_rready;
+wire [127:0] fq_rdata;
+wire [1:0]  fq_rresp;
+wire [31:0] blit_prdata, video_prdata, perf_prdata;
+wire perf_ready;
+wire blit_error, video_error, perf_error;
 wire video_select=apb_paddr[15:8]==8'h01;
-assign apb_prdata=video_select ? video_prdata : blit_prdata;
-assign apb_pslverror=video_select ? video_error : blit_error;
-assign apb_pready=1'b1;
+wire perf_select=apb_paddr[15:8]==8'h02;
+assign apb_prdata=perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
+assign apb_pslverror=perf_select ? perf_error : video_select ? video_error : blit_error;
+wire blit_ready;
+assign apb_pready=video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
+wire [31:0] perf_events;
+reg [2:0] perf_read_out; reg perf_write_pending,perf_response_pending;
+always @(posedge user_clk)begin
+ if(soc_reset)begin perf_read_out<=0;perf_write_pending<=0;perf_response_pending<=0;end
+ else begin
+  // Four outstanding bursts require three bits, including the value four.
+  // track an outstanding count rather than one pending bit: a single bit was
+  // cleared by the first RLAST even while the second burst was still returning,
+  // under-counting shared_read_gap. Same-cycle issue+retire nets to no change.
+  case({shared_arvalid&&shared_arready,shared_rvalid&&shared_rready&&shared_rlast})
+   2'b10: perf_read_out<=perf_read_out+3'd1;
+   2'b01: perf_read_out<=perf_read_out-3'd1;
+   default: perf_read_out<=perf_read_out;
+  endcase
+  if(br_awvalid&&br_awready)perf_write_pending<=1;
+  if(br_wvalid&&br_wready&&br_wlast)begin perf_write_pending<=0;perf_response_pending<=1;end
+  if(br_bvalid&&br_bready)perf_response_pending<=0;
+ end
+end
+assign perf_events[16]=shared_rvalid&&shared_rready;
+assign perf_events[17]=video_rvalid&&video_rready;
+assign perf_events[18]=br_rvalid&&br_rready;
+assign perf_events[19]=br_arvalid&&!br_arready;
+assign perf_events[20]=shared_arvalid&&!shared_arready;
+assign perf_events[21]=(perf_read_out!=3'd0)&&!shared_rvalid;
+assign perf_events[22]=shared_rvalid&&!shared_rready;
+assign perf_events[23]=br_awvalid&&br_awready;
+assign perf_events[24]=br_wvalid&&br_wready;
+assign perf_events[25]=br_wvalid&&!br_wready;
+assign perf_events[26]=perf_write_pending&&!br_wvalid;
+assign perf_events[27]=perf_response_pending&&!br_bvalid;
+assign perf_events[28]=shared_arvalid&&shared_arready;
+assign perf_events[29]=video_arvalid&&!video_arready;
+assign perf_events[30]=br_awvalid&&!br_awready;
+assign perf_events[31]=br_bvalid&&br_bready;
+perf_monitor u_perf(
+ .clk(user_clk),.reset(soc_reset),.events(perf_events),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel&&perf_select),.penable(apb_penable),.pwrite(apb_pwrite),
+ .pwdata(apb_pwdata),.prdata(perf_prdata),.pready(perf_ready),.pslverror(perf_error));
 
 soc u_sapphire_soc(
     .userInterruptA(dma_irq),
@@ -578,10 +629,12 @@ soc u_sapphire_soc(
 );
 
 
-blit_queue u_blit_dma(
+blit_queue #(.FAST_FILL(1),.TILE_BUFFER(0)) u_blit_dma( // tile path disabled at run time (tile=0); its range checks + private render target were still synthesised
+    .m_fill(dma_fill),.m_fill_color(dma_fill_color),
+    .perf_events(perf_events[15:0]),
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
-    .paddr(apb_paddr), .psel(apb_psel && !video_select), .penable(apb_penable), .pwrite(apb_pwrite),
-    .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(), .pslverror(blit_error),
+    .paddr(apb_paddr), .psel(apb_psel && !video_select && !perf_select), .penable(apb_penable), .pwrite(apb_pwrite),
+    .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(blit_ready), .pslverror(blit_error),
     .m_awaddr(dma_awaddr),
     .m_awlen(dma_awlen),
     .m_awvalid(dma_awvalid),
@@ -602,15 +655,20 @@ blit_queue u_blit_dma(
     .m_rresp(dma_rresp),
     .m_rlast(dma_rlast),
     .m_rvalid(dma_rvalid),
-    .m_rready(dma_rready)
-);    
+    .m_rready(dma_rready),
+    .f_araddr(fq_araddr),.f_arlen(fq_arlen),.f_arsize(fq_arsize),
+    .f_arvalid(fq_arvalid),.f_arready(fq_arready),
+    .f_rdata(fq_rdata),.f_rresp(fq_rresp),.f_rlast(fq_rlast),
+    .f_rvalid(fq_rvalid),.f_rready(fq_rready)
+);
 
 //***************************************************************************
 
 
 //***************************************************************************
 
-axi_bridge_128 u_axi_bridge(
+axi_render_target #(.FAST_FILL(1),.TILE_BUFFER(0)) u_axi_bridge(
+ .e_fill(dma_fill),.e_fill_color(dma_fill_color),
  .clk(user_clk), .reset(soc_reset),
  .e_awaddr(dma_awaddr), .e_awlen(dma_awlen), .e_awvalid(dma_awvalid), .e_awready(dma_awready),
  .e_wdata(dma_wdata), .e_wstrb(dma_wstrb), .e_wlast(dma_wlast), .e_wvalid(dma_wvalid), .e_wready(dma_wready),
@@ -630,6 +688,8 @@ axi_read_mux u_read_mux(
  .a_data(br_rdata),.a_resp(br_rresp),.a_last(br_rlast),.a_rvalid(br_rvalid),.a_rready(br_rready),
  .b_addr(video_araddr),.b_len(video_arlen),.b_size(video_arsize),.b_valid(video_arvalid),.b_ready(video_arready),
  .b_data(video_rdata),.b_resp(video_rresp),.b_last(video_rlast),.b_rvalid(video_rvalid),.b_rready(video_rready),
+ .c_addr(fq_araddr),.c_len(fq_arlen),.c_size(fq_arsize),.c_valid(fq_arvalid),.c_ready(fq_arready),
+ .c_data(fq_rdata),.c_resp(fq_rresp),.c_last(fq_rlast),.c_rvalid(fq_rvalid),.c_rready(fq_rready),
  .m_addr(shared_araddr),.m_len(shared_arlen),.m_size(shared_arsize),.m_valid(shared_arvalid),.m_ready(shared_arready),
  .m_data(shared_rdata),.m_resp(shared_rresp),.m_last(shared_rlast),.m_rvalid(shared_rvalid),.m_rready(shared_rready)
 );

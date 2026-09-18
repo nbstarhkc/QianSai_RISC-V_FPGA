@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 // 1280x720@60 RGB scanout with a 2x integer upscale from a 640x360 framebuffer.
-// Two line banks cross clock domains only after the completed-line toggle has
+// Prefetched line banks cross clock domains only after the completed-line toggle has
 // synchronized. Present/base uses a held-data mailbox.
 //
 // Why 720p60 rather than 1080p60: the TMDS serial link runs at 10x the pixel
@@ -19,7 +19,7 @@
 //   H: 1280 active, 110 front, 40 sync, 220 back -> 1650
 //   V:  720 active,   5 front,  5 sync,  20 back ->  750
 //   pixel clock 74.25 MHz -> exactly 60.000 Hz, TMDS 742.5 Mbps
-module video_scanout(
+module video_scanout #(parameter LINE_BANKS=4)(
  input wire clk, reset, ddr_ready,
  input wire pixel_clk, video_locked,
  input wire [7:0] paddr,
@@ -39,14 +39,15 @@ module video_scanout(
  output wire [23:0] rgb,
  output reg hs, vs, de
 );
-localparam FB0=32'h00100000, FB1=32'h00200000;
+localparam FB0=32'h00100000, FB1=32'h00200000, FB2=32'h00400000;
 // Output (TMDS) timing
 localparam H_ACTIVE=1280, H_FP=110, H_SYNC=40, H_TOTAL=1650;
 localparam V_ACTIVE=720, V_FP=5, V_SYNC=5, V_TOTAL=750;
 // Internal framebuffer: exactly half the output in each axis.
 localparam SRC_W=640, SRC_H=360;
-localparam BEATS_PER_BURST=16;          // 16 * 16 B = 256 B
-localparam BURSTS_PER_ROW=10;           // 10 * 256 B = 2560 B = 640 px
+localparam BANK_BITS=$clog2(LINE_BANKS), LOOKAHEAD=LINE_BANKS-1;
+localparam BEATS_PER_BURST=32;          // 32 * 16 B = 512 B
+localparam BURSTS_PER_ROW=5;            // 5 * 512 B = 2560 B = 640 px
 reg [31:0] next_base;
 reg present_toggle;
 reg ack_pixel;
@@ -60,7 +61,7 @@ always @(posedge pixel_clk or posedge reset or negedge video_locked)
 wire pending=present_toggle!=ack_sync;
 wire access=psel && penable;
 assign pslverror=access && (paddr[1:0]!=0 || (pwrite && pending) ||
- (pwrite && paddr==8'h08 && pwdata!=FB0 && pwdata!=FB1));
+ (pwrite && paddr==8'h08 && pwdata!=FB0 && pwdata!=FB1 && pwdata!=FB2));
 reg [31:0] front_base;
 reg enabled;
 (* async_reg = "true" *) reg enabled_meta, enabled_sync;
@@ -72,7 +73,7 @@ always @(posedge pixel_clk) begin
  else begin frames_gray<=frames^(frames>>1); underflows_gray<=underflows^(underflows>>1); end
 end
 (* async_reg = "true" *) reg [31:0] frames_meta, frames_sync, uf_meta, uf_sync;
-reg [31:0] errors, lines;
+reg [31:0] errors, lines, max_fetch_cycles;
 function [31:0] ungray;
  input [31:0] x;
  integer k;
@@ -88,6 +89,9 @@ always @* begin
   8'h18: prdata=ungray(uf_sync);
   8'h1c: prdata=errors;
   8'h20: prdata=lines;
+  8'h24: prdata=32'h42554633; // BUF3: accepts three DDR framebuffer bases
+  8'h28: prdata=max_fetch_cycles; // request arrival to completed line, core cycles
+  8'h2c: prdata=LINE_BANKS;
   default: prdata=0;
  endcase
 end
@@ -119,25 +123,28 @@ reg [15:0] request_epoch;
 reg [31:0] request_base;
 (* async_reg = "true" *) reg request_meta, request_sync;
 reg request_seen;
-reg complete_toggle, complete_bank, complete_ok;
+reg complete_toggle, complete_ok;
+reg [BANK_BITS-1:0] complete_bank;
 reg [9:0] complete_row;
 reg [15:0] complete_epoch;
 (* async_reg = "true" *) reg complete_meta, complete_sync;
 reg complete_seen;
-reg [9:0] ready_row0, ready_row1;
-reg [15:0] ready_epoch0, ready_epoch1;
-reg ready0, ready1, line_good, pixel_good;
+reg [9:0] ready_row[0:LINE_BANKS-1];
+reg [15:0] ready_epoch[0:LINE_BANKS-1];
+reg [LINE_BANKS-1:0] ready;
+reg line_good, pixel_good;
+integer bank;
 // Source row/column of the output pixel being emitted (the 2x upscale).
 wire [9:0] src_row=y[10:1];
 wire [9:0] src_col=x[10:1];
 wire [7:0] src_beat=src_col[9:2];       // 0..159
 reg  [1:0] src_lane;                    // delayed to match line_word's latency
-wire bank_good=src_row[0] ? (ready1 && ready_row1==src_row && ready_epoch1==epoch) :
-                           (ready0 && ready_row0==src_row && ready_epoch0==epoch);
-reg [127:0] line_ram[0:511];            // {bank,beat[7:0]}: 2 banks x 160 beats
+wire [BANK_BITS-1:0] src_bank=src_row[BANK_BITS-1:0];
+wire bank_good=ready[src_bank] && ready_row[src_bank]==src_row && ready_epoch[src_bank]==epoch;
+reg [127:0] line_ram[0:LINE_BANKS*256-1]; // {bank,beat[7:0]}: 160 beats per line
 reg [127:0] line_word;
 wire [31:0] pixel_sel=line_word>>{src_lane,5'b0};
-always @(posedge pixel_clk) line_word<=line_ram[{src_row[0],src_beat}];
+always @(posedge pixel_clk) line_word<=line_ram[{src_bank,src_beat}];
 assign rgb=de ? (pixel_good ? pixel_sel[23:0] : (enabled ? 24'hff00ff : 24'h000000)) : 24'h000000;
 always @(posedge pixel_clk) begin
  if(pixel_reset) begin
@@ -145,8 +152,9 @@ always @(posedge pixel_clk) begin
   present_meta<=0; present_sync<=0; ack_pixel<=0;
   request_toggle<=0; request_row<=0; request_epoch<=0; request_base<=FB0;
   complete_meta<=0; complete_sync<=0; complete_seen<=0;
-  ready0<=0; ready1<=0; ready_row0<=0; ready_row1<=0;
-  ready_epoch0<=0; ready_epoch1<=0; line_good<=0; pixel_good<=0; src_lane<=0;
+  ready<=0;
+  for(bank=0;bank<LINE_BANKS;bank=bank+1)begin ready_row[bank]<=0;ready_epoch[bank]<=0;end
+  line_good<=0; pixel_good<=0; src_lane<=0;
   frames<=0; underflows<=0; hs<=1; vs<=1; de<=0;
  end else begin
   // line_word appears one cycle after its address, so the byte lane must be
@@ -156,8 +164,7 @@ always @(posedge pixel_clk) begin
   complete_meta<=complete_toggle; complete_sync<=complete_meta;
   if(complete_sync!=complete_seen) begin
    complete_seen<=complete_sync;
-   if(complete_bank) begin ready1<=complete_ok; ready_row1<=complete_row; ready_epoch1<=complete_epoch; end
-   else begin ready0<=complete_ok; ready_row0<=complete_row; ready_epoch0<=complete_epoch; end
+   ready[complete_bank]<=complete_ok; ready_row[complete_bank]<=complete_row; ready_epoch[complete_bank]<=complete_epoch;
   end
   // Positive-polarity CEA syncs: the pulse sits after the front porch.
   hs<=(x>=H_ACTIVE+H_FP && x<H_ACTIVE+H_FP+H_SYNC);
@@ -174,14 +181,13 @@ always @(posedge pixel_clk) begin
     front_base<=next_base; ack_pixel<=present_sync; enabled<=1;
    end
   end
-  // One source row serves two output rows, so a new row is needed every even
-  // output line. Prefetch it two lines early: rows 1..SRC_H-1 during active
-  // video, then row 0 during vblank for the next frame. The row-0 request is
-  // deliberately later than the epoch bump at y==V_ACTIVE so it carries the new
-  // frame's epoch and matches again at display time.
-  if(x==0 && enabled && y[0]==1'b0 && (y<V_ACTIVE-2 || y>V_ACTIVE)) begin
-   if(y<V_ACTIVE-2) request_row<=y[10:1]+10'd1;   // 1..SRC_H-1
-   else request_row<=10'd0;                       // vblank: row 0, next frame
+  // Prime LOOKAHEAD rows after the VBlank flip, then request one new row
+  // every two output lines. Its bank was released by the previous source row.
+  // Four banks give three source-row periods (~133 us) to absorb DDR jitter.
+  if(x==0 && enabled && y[0]==1'b0 &&
+     (y<V_ACTIVE-2*LOOKAHEAD || (y>=V_ACTIVE+2 && y<=V_ACTIVE+2*LOOKAHEAD))) begin
+   if(y<V_ACTIVE) request_row<=y[10:1]+LOOKAHEAD;
+   else request_row<=(y-V_ACTIVE-2)/2;
    request_epoch<=epoch; request_base<=front_base;
    request_toggle<=!request_toggle;
   end
@@ -191,45 +197,74 @@ always @(posedge pixel_clk) begin
 end
 
 reg [1:0] state;
-reg [3:0] beat_in_burst;
+reg [4:0] beat_in_burst;
 reg [7:0] beat_idx;                     // 0..159 within the row
 reg line_error;
 reg [9:0] fetching_row;
 reg [15:0] fetching_epoch;
-assign arlen=8'd15;                    // 16 beats
+assign arlen=8'd31;                    // 32 beats
 assign arsize=3'd4;                    // 16 bytes = full port width
 assign arvalid=state==1;
 assign rready=state==2;
-// 64-byte bursts: a source row is 2560 B (10 x 256 B) and every line base is
-// 256-byte aligned, so no burst straddles a 4 KiB page.
-wire [31:0] row_off = {21'b0,request_row,11'b0} + {23'b0,request_row,9'b0};  // row*2560
+// 512-byte bursts: every 2560-byte row is 512-byte aligned, so no burst
+// straddles a 4 KiB page. The scan client still has priority at burst boundaries.
+// Capture every synchronized request even while a previous line is waiting
+// for DDR. A single toggle checked only when idle can silently lose requests.
+reg [31:0] req_base[0:3],req_stamp[0:3];
+reg [9:0] req_row[0:3];
+reg [15:0] req_epoch[0:3];
+reg [1:0] req_head,req_tail;
+reg [2:0] req_count;
+reg [31:0] core_cycles,fetch_stamp;
+wire req_pop=state==0 && req_count!=0 && ddr_ready;
+wire req_arrived=request_sync!=request_seen;
+wire req_push=req_arrived && (req_count<4 || req_pop);
+wire req_overflow=req_arrived && !req_push;
+wire [9:0] next_row=req_row[req_head];
+wire [31:0] row_off={21'b0,next_row,11'b0}+{23'b0,next_row,9'b0};
+wire line_done=state==2 && rvalid && beat_idx==159 && beat_in_burst==31;
+wire finish_error=line_done && (line_error || rresp!=0 || !rlast);
 always @(posedge clk) begin
- if(state==2 && rvalid) line_ram[{fetching_row[0],beat_idx}]<=rdata;
+ if(state==2 && rvalid) line_ram[{fetching_row[BANK_BITS-1:0],beat_idx}]<=rdata;
  if(reset) begin
   state<=0; araddr<=0; beat_in_burst<=0; beat_idx<=0; line_error<=0;
   request_meta<=0; request_sync<=0; request_seen<=0;
   complete_toggle<=0; complete_bank<=0; complete_row<=0; complete_epoch<=0; complete_ok<=0;
   fetching_row<=0; fetching_epoch<=0; errors<=0; lines<=0;
+  req_head<=0;req_tail<=0;req_count<=0;core_cycles<=0;fetch_stamp<=0;max_fetch_cycles<=0;
  end else begin
   request_meta<=request_toggle; request_sync<=request_meta;
+  core_cycles<=core_cycles+1;
+  if(req_arrived)request_seen<=request_sync;
+  if(req_push)begin
+   req_base[req_tail]<=request_base;req_row[req_tail]<=request_row;
+   req_epoch[req_tail]<=request_epoch;req_stamp[req_tail]<=core_cycles;req_tail<=req_tail+1'b1;
+  end
+  if(req_pop)req_head<=req_head+1'b1;
+  case({req_push,req_pop})
+   2'b10:req_count<=req_count+1'b1;
+   2'b01:req_count<=req_count-1'b1;
+   default:;
+  endcase
+  if(req_overflow || finish_error)errors<=errors+{31'b0,req_overflow}+{31'b0,finish_error};
+  if(line_done && core_cycles-fetch_stamp>max_fetch_cycles)max_fetch_cycles<=core_cycles-fetch_stamp;
   case(state)
-   0: if(request_sync!=request_seen && ddr_ready) begin
-    request_seen<=request_sync; fetching_row<=request_row; fetching_epoch<=request_epoch;
-    araddr<=request_base+row_off;
+   0: if(req_pop) begin
+    fetching_row<=next_row; fetching_epoch<=req_epoch[req_head];fetch_stamp<=req_stamp[req_head];
+    araddr<=req_base[req_head]+row_off;
     beat_idx<=0; beat_in_burst<=0; line_error<=0; state<=1;
    end
    1: if(arready) state<=2;
    2: if(rvalid) begin
-    if(rresp!=0 || rlast!=(beat_in_burst==4'd15)) line_error<=1;
-    if(beat_in_burst==4'd15) begin
-     beat_in_burst<=4'd0; beat_idx<=beat_idx+8'd1;
+    if(rresp!=0 || rlast!=(beat_in_burst==5'd31)) line_error<=1;
+    if(beat_in_burst==5'd31) begin
+     beat_in_burst<=5'd0; beat_idx<=beat_idx+8'd1;
      if(beat_idx==(BEATS_PER_BURST*BURSTS_PER_ROW-1)) begin
-      complete_bank<=fetching_row[0]; complete_row<=fetching_row; complete_epoch<=fetching_epoch;
-      complete_ok<=!line_error && rresp==0;
+      complete_bank<=fetching_row[BANK_BITS-1:0]; complete_row<=fetching_row; complete_epoch<=fetching_epoch;
+      complete_ok<=!line_error && rresp==0 && rlast;
       complete_toggle<=!complete_toggle; state<=0; lines<=lines+1;
-      if(line_error || rresp!=0) errors<=errors+1;
      end else begin
-      araddr<=araddr+32'd256; state<=1;
+      araddr<=araddr+32'd512; state<=1;
      end
     end else begin beat_in_burst<=beat_in_burst+4'd1; beat_idx<=beat_idx+8'd1; end
    end

@@ -18,6 +18,7 @@
 
 #define FB0 0x00100000u
 #define FB1 0x00200000u
+#define FB2 0x00400000u
 /* 640x360 ARGB8888. The scanout doubles this to a true 1280x720@60 TMDS signal
    (742.5 Mbps - the rate the official HDMI reference design runs at), so 32x32
    sprites appear as 64x64. The frame is 921600 B (0xE1000), so the framebuffers
@@ -48,6 +49,15 @@ extern int32_t player_x,player_y,cam_x,cam_y;
 extern uint32_t god_mode,sw_mode,auto_dodge_on,burst_cap,rx_count;
 extern uint32_t load_avg,load_peak,eng_mark,work_peak;
 extern uint32_t cost_bg,cost_enemy,cost_copy,calls_bg,calls_enemy,calls_copy;
+extern uint32_t cpu_terrain,cpu_sort,cpu_shadow,cpu_body,cpu_projfx,cpu_fence;
+extern uint32_t sort_cull,sort_p0,sort_p1,cull_e,cull_d;
+extern uint32_t make_ticks,submit_ticks;
+extern uint32_t vid_fast;
+extern uint32_t sort_kc;
+extern uint32_t prof_cmd;
+extern uint32_t hud_glyphs;
+extern uint32_t hud_skiptext;
+extern uint32_t stage_eng[8];
 extern uint32_t eng_cycles;
 extern volatile uint32_t grab_req;
 /* --- hw.c --- */
@@ -67,15 +77,28 @@ void send_frame(void);
 void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
           uint32_t ss,uint32_t ds,uint32_t color,uint32_t key,uint32_t flags);
 void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t c);
-void present(uint32_t fb);
-extern uint32_t affine_present,affine_uncached;
+uint32_t present(uint32_t fb);
+void present_wait(void);
+extern uint32_t triple_buffer;
+extern uint32_t affine_present,affine_uncached,row_pipeline;
+extern uint32_t background_pipeline;
+extern uint32_t read_pipe2;
+extern uint32_t no_midfence;          /* 1: keep the ordered queue full across world phase boundaries */
+extern uint32_t write_pipe2;          /* 1: two outstanding non-fill write bursts (WRP2) */
+extern uint32_t blit_cmds; /* per-frame command count */
+extern uint32_t logic_rebase;
+void kit_benchmark(void);
 void blit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t add);
 void blit_fence(void);
+void blit_sample(void);
 void blit_queue_init(void);
 void blit_batch_begin(void);
 void blit_batch_end(void);
+void ring_toggle(void);          /* runtime A/B: DDR command ring vs per-cmd APB */
 
 /* --- render.c --- */
+extern uint32_t gpu_text,lightning_slices,gem_cache;
+void text_gpu_init(void);
 void draw_text(uint32_t fb,uint32_t x,uint32_t y,const char *s,uint32_t color);
 void draw_num(uint32_t fb,uint32_t x,uint32_t y,uint32_t v,uint32_t color);
 void draw_world(uint32_t fb,int software);

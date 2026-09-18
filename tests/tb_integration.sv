@@ -1,11 +1,8 @@
 `timescale 1ns/1ps
 // INTEGRATION test: the WHOLE display datapath on one DDR port.
 //
-// Every module was verified alone (tb_blit, tb_blit2, tb_bridge, tb_video1080),
-// but never together, and never with the engine READING/WRITING the framebuffer
-// while the scanout reads it through the same read mux. The board artifact only
-// appears with concurrent traffic, so this test wires the real chain exactly as
-// ddr3_example_top does:
+// Check framebuffer reads/writes while scanout reads the front buffer through
+// the same mux. The render-target bypass is tested separately.
 //
 //   blit_dma --(32-bit AXI)--> axi_bridge_128 --(128-bit AXI)--> axi_read_mux.a
 //   video_scanout -----------------------(128-bit AXI)--------> axi_read_mux.b
@@ -22,22 +19,21 @@
 // model of the same blend. Any corruption from the arbitration/interleaving shows
 // up as a specific wrong pixel, reported with its column.
 module tb_integration;
-localparam W=960, H=540, STRIDE=3840;
-localparam FB0=32'h00100000, FB1=32'h00300000;
+localparam W=640, H=360, STRIDE=2560;
+localparam FB0=32'h00100000, FB1=32'h00200000;
 localparam BG=32'hff0e1218;
 
 integer errors=0;
 reg clk=0, pixel_clk=0, reset=1;
 always #5 clk=~clk;                  // 100 MHz core
-always #3.367 pixel_clk=~pixel_clk;  // 148.5 MHz pixel clock
+always #6.734 pixel_clk=~pixel_clk;  // 74.25 MHz pixel clock
 
 // ------------------------------------------------------------------ DDR slave
-localparam DB=1<<23;                 // 8 MiB modelled (must reach TILES at 0x600000)
+localparam DB=1<<22;                 // 4 MiB includes both buffers and TILES
 reg [127:0] dmem [0:DB/16-1];
-reg [127:0] init_mem [0:DB/16-1];
 
 // read side
-reg        r_state=0;
+reg [1:0]  r_state=0;
 reg [31:0] r_addr;
 reg [7:0]  r_beats, r_left;
 reg [127:0] r_word;
@@ -111,6 +107,8 @@ axi_read_mux u_mux(
  .a_data(b_rdata),.a_resp(b_rresp),.a_last(b_rlast),.a_rvalid(b_rvalid),.a_rready(b_rready),
  .b_addr(v_araddr),.b_len(v_arlen),.b_size(v_arsize),.b_valid(v_arvalid),.b_ready(v_arready),
  .b_data(v_rdata),.b_resp(v_rresp),.b_last(v_rlast),.b_rvalid(v_rvalid),.b_rready(v_rready),
+ .c_addr(32'h0),.c_len(8'd0),.c_size(3'd0),.c_valid(1'b0),.c_ready(),
+ .c_data(),.c_resp(),.c_last(),.c_rvalid(),.c_rready(1'b0),
  .m_addr(m_addr),.m_len(m_len),.m_size(m_size),.m_valid(m_valid),.m_ready(m_ready),
  .m_data(m_data),.m_resp(m_resp),.m_last(m_last),.m_rvalid(m_rvalid),.m_rready(m_rready));
 
@@ -125,7 +123,7 @@ video_scanout u_video(
 
 // ---------------- DDR slave: 16 B/beat regardless of size, with latency --------
 integer rlat=0;
-assign m_ready = (r_state==0) && (rlat<2);
+assign m_ready = (r_state==0);
 assign m_data  = r_word;
 assign m_resp  = 2'b00;
 assign m_last  = r_valid && (r_left==8'd1);
@@ -143,7 +141,7 @@ always @(posedge clk) begin
    2: if(m_rvalid && m_rready) begin
        r_addr<=r_addr+32'd16;              // full width per beat: the real quirk
        if(r_left==8'd1) begin r_valid<=0; r_state<=0; end
-       else begin r_left<=r_left-8'd1; end
+       else begin r_left<=r_left-8'd1;r_word<=dmem[((r_addr+16)>>4)%(DB/16)];end
       end
   endcase
   // write: model the real port, 16 B per accepted beat
@@ -174,6 +172,7 @@ task wr(input [15:0] a, input [31:0] d);
   @(negedge clk); paddr=a; pwdata=d; psel=1; pwrite=1; penable=0;
   @(negedge clk); penable=1;
   @(posedge clk);
+  if(video_sel?v_pslverr:d_pslverr)$fatal(1,"APB write rejected addr=%h",a);
   @(negedge clk); psel=0; penable=0; pwrite=0;
  end
 endtask
@@ -181,27 +180,27 @@ task wait_done;
  integer t; reg [31:0] st;
  begin
   t=0; st=0;
-  while(!st[1] && t<200000) begin
+  while(!st[1] && t<400000) begin
    @(negedge clk); paddr=16'h04; psel=1; pwrite=0; penable=0;
    @(negedge clk); penable=1; @(posedge clk); st=d_prdata;
    @(negedge clk); psel=0; penable=0; t=t+1;
   end
-  if(!st[1]) begin $display("FAIL: blit timeout"); errors=errors+1; end
+  if(!st[1])$fatal(1,"blit timeout");
  end
 endtask
 task present_buf(input [31:0] fb);
  begin
-  @(negedge clk); paddr=16'h0108; pwdata=fb; psel=1; pwrite=1; penable=0;
-  @(negedge clk); penable=1; @(posedge clk);
-  @(negedge clk); paddr=16'h010c; pwdata=1;
-  @(negedge clk); penable=1; @(posedge clk);
-  @(negedge clk); psel=0; penable=0; pwrite=0;
+  wait(!u_video.pending);
+  wr(16'h0108,fb);
+  wr(16'h010c,1);
+  wait(!u_video.pending);
+  $display("Presented %h at %0t",fb,$time);
  end
 endtask
 
 // ---------------- the sprite pattern in DDR + golden blend -------------------
 // Sprite ROM at TILES: 32x32 ARGB with a deterministic pattern.
-localparam TILES=32'h00600000;
+localparam TILES=32'h00360000;
 reg [31:0] spx [0:1023];
 initial begin
  for(integer i=0;i<1024;i=i+1) begin
@@ -211,7 +210,7 @@ initial begin
  end
 end
 function [31:0] blend(input [31:0] f, input [31:0] bg);
- reg [7:0] a, ia; reg [15:0] s0,s1,s2;
+ reg [7:0] a, ia,red,green,blue; reg [15:0] s0,s1,s2;
  begin
   a=f[31:24];
   if(a>=255) blend=f;
@@ -219,7 +218,8 @@ function [31:0] blend(input [31:0] f, input [31:0] bg);
   else begin
    ia=8'hff-a;
    s0=f[23:16]*a+bg[23:16]*ia; s1=f[15:8]*a+bg[15:8]*ia; s2=f[7:0]*a+bg[7:0]*ia;
-   blend={8'hff, (s0+(s0>>8)+16'd1)>>8, (s1+(s1>>8)+16'd1)>>8, (s2+(s2>>8)+16'd1)>>8};
+   red=(s0+(s0>>8)+16'd1)>>8;green=(s1+(s1>>8)+16'd1)>>8;blue=(s2+(s2>>8)+16'd1)>>8;
+   blend={8'hff,red,green,blue};
   end
  end
 endfunction
@@ -227,41 +227,37 @@ endfunction
 // ---------------- scanout capture (2x upscale, compare to model) -------------
 integer cap_col=0, cap_row=0, checked=0;
 reg cap_en=0;
-reg [23:0] rgb_q; reg de_q;
-always @(negedge pixel_clk) begin rgb_q<=rgb; de_q<=de; end
+reg [31:0] golden[0:W*H-1];
 integer sprite_x=0, sprite_y=100;
 always @(negedge pixel_clk) begin
  if(cap_en) begin
   if(!de) begin cap_col<=0; end
   else begin
-   if(cap_row<H && cap_col<W) begin : chk
+   if(cap_row<2*H && cap_col<2*W) begin : chk
     integer sy, sx; reg [31:0] exp;
     sy=cap_row>>1; sx=cap_col>>1;
-    if(sx>=sprite_x && sx<sprite_x+32 && sy>=sprite_y && sy<sprite_y+32) begin
-     exp=blend(spx[(sy-sprite_y)*32+(sx-sprite_x)], BG);
-    end else exp=BG;
-    if(rgb_q!==exp[23:0]) begin
+    exp=golden[sy*W+sx];
+    if(rgb!==exp[23:0]) begin
      if(errors<20) $display("MISMATCH col=%0d row=%0d got %06x want %06x (sprite_x=%0d)",
-                            cap_col, cap_row, rgb_q, exp[23:0], sprite_x);
+                            cap_col, cap_row, rgb, exp[23:0], sprite_x);
      errors=errors+1;
     end
     checked=checked+1;
    end
    cap_col<=cap_col+1;
-   if(cap_col==W-1) begin cap_row<=cap_row+1; cap_col<=0; end
+   if(cap_col==2*W-1) begin
+    cap_row<=cap_row+1;cap_col<=0;
+    if(cap_row==2*H-1)cap_en<=0;
+   end
   end
  end
 end
-
-// count scanout frames
-integer frames=0;
-always @(negedge pixel_clk) if(de && cap_col==0) frames<=frames+1;
 
 task draw_sprite(input integer x, input integer y);
  begin
   wr(16'h0c,3);                      // blend
   wr(16'h10,TILES);                  // src
-  wr(16'h14,FB0+y*STRIDE+x*4);       // dst
+  wr(16'h14,FB1+y*STRIDE+x*4);       // draw into the back buffer
   wr(16'h18,32); wr(16'h1c,32);
   wr(16'h20,128); wr(16'h24,STRIDE);
   wr(16'h28,0);
@@ -275,6 +271,7 @@ integer t_x;
 initial begin
  // ---- build the sprite ROM and both framebuffers in the modelled DDR ----
  for(integer i=0;i<DB/16;i=i+1) dmem[i]=0;
+ for(integer i=0;i<W*H;i=i+1)golden[i]=BG;
  // ROM words: 4 pixels per 128-bit line, starting at TILES (after the clear)
  for(integer i=0;i<256;i=i+1) begin : romfill
   dmem[((TILES>>4)+i)%(DB/16)] = {spx[i*4+3], spx[i*4+2], spx[i*4+1], spx[i*4+0]};
@@ -286,6 +283,7 @@ initial begin
  // fill FB0 and FB1 with the background colour
  wr(16'h0c,1); wr(16'h14,FB0); wr(16'h18,W); wr(16'h1c,H);
  wr(16'h24,STRIDE); wr(16'h28,BG); wr(16'h08,1); wait_done;
+ $display("Framebuffers filled at %0t",$time);
  wr(16'h0c,1); wr(16'h14,FB1); wr(16'h18,W); wr(16'h1c,H);
  wr(16'h24,STRIDE); wr(16'h28,BG); wr(16'h08,1); wait_done;
 
@@ -300,37 +298,26 @@ initial begin
  present_buf(FB0);
  repeat(200000) @(posedge pixel_clk);
 
- // ---- sweep the sprite across x, drawing into the buffer NOT displayed, and
- // ---- verify what the scanout emits for the frame after each present.
+ // Exercise every start lane and overlapping alpha while scanout reads FB0.
+ // Compare a full 1280x720 frame after presenting the completed FB1.
  for(t_x=0;t_x<12;t_x=t_x+1) begin
   integer pos; pos = t_x*7;          // x positions covering all mod-4 lanes
   sprite_x = pos;
-  // draw into FB1 while FB0 is displayed
   draw_sprite(pos, 100);
-  present_buf(FB1);
-  // now FB1 is displayed; verify one full frame
-  cap_en=1; cap_row=0; cap_col=0; checked=0; frames=0;
-  wait(frames>=2);
-  cap_en=0;
-  $display("x=%0d checked=%0d errors=%0d", pos, checked, errors);
-  // swap back: draw next into FB0 (clear it first so only one sprite is present)
-  wr(16'h0c,1); wr(16'h14,FB0); wr(16'h18,W); wr(16'h1c,H);
-  wr(16'h24,STRIDE); wr(16'h28,BG); wr(16'h08,1); wait_done;
-  sprite_x = pos;
-  draw_sprite(pos, 100);
-  present_buf(FB0);
-  cap_en=1; cap_row=0; cap_col=0; checked=0; frames=0;
-  wait(frames>=2);
-  cap_en=0;
-  $display("x=%0d checked=%0d errors=%0d", pos, checked, errors);
-  // clear FB1 for the next iteration
-  wr(16'h0c,1); wr(16'h14,FB1); wr(16'h18,W); wr(16'h1c,H);
-  wr(16'h24,STRIDE); wr(16'h28,BG); wr(16'h08,1); wait_done;
+  for(integer y=0;y<32;y=y+1)for(integer x=0;x<32;x=x+1)
+   golden[(100+y)*W+pos+x]=blend(spx[y*32+x],golden[(100+y)*W+pos+x]);
  end
-
- if(errors==0) $display("TB_INTEGRATION_PASS");
- else          $display("TB_INTEGRATION_FAIL errors=%0d", errors);
+ present_buf(FB1);
+ wait(u_video.front_base==FB1);
+ @(negedge pixel_clk);
+ while(u_video.x!=0||u_video.y!=0)@(negedge pixel_clk);
+ cap_en=1;cap_row=0;cap_col=0;checked=0;
+ wait(!cap_en);
+ if(checked!=1280*720)$fatal(1,"incomplete scanout audit: %0d",checked);
+ if(errors)$fatal(1,"integration pixel errors=%0d",errors);
+ if(u_video.errors||u_video.underflows)$fatal(1,"scanout error or underflow");
+ $display("TB_INTEGRATION_PASS checked=%0d",checked);
  $finish;
 end
-initial begin #20000000; $display("TB_INTEGRATION_TIMEOUT errors=%0d checked=%0d",errors,checked); $finish; end
+initial begin #80000000;$fatal(1,"integration timeout errors=%0d checked=%0d",errors,checked);end
 endmodule

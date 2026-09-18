@@ -11,6 +11,13 @@
 #define KQ 256
 #define KVIEW_W 640
 #define KVIEW_H 360
+#define KPLAY_TOP 40
+#define KPLAY_BOTTOM (KVIEW_H-36)
+#define K_GROWTH_FRAMES (30u*60u)
+#define K_CHEST_KILLS 100u
+#define K_CHEST_PITY_FRAMES (45u*60u)
+#define K_SUPPLY_KILLS 35u
+#define K_PROP_FRAMES (8u*60u)
 #ifdef KIT_HOST
 #define KDDR
 #else
@@ -18,11 +25,13 @@
 #endif
 enum {K_MAIN,K_CHARACTER,K_STAGE,K_POWER,K_RUN,K_DRAFT,K_CHEST,K_PAUSE,K_DEAD,K_WIN,K_QUIT};
 typedef struct {
- int32_t x,y;int16_t vx,vy,hp;uint16_t age,cd,burn,slow,freeze,hit;
+ int32_t x,y;uint64_t hp;int16_t vx,vy;uint16_t age,cd;
+ uint8_t burn,slow,freeze,hit;
  uint16_t generation;uint8_t alive,type;
 } KEnemy;
+_Static_assert(sizeof(KEnemy)==32,"Enemy state must remain 12 KiB in OCR");
 typedef struct {
- int32_t x,y;int16_t vx,vy,target;uint16_t life,age,damage,radius,angle,speed,sprite;
+ int32_t x,y;uint32_t damage;int16_t vx,vy,target;uint16_t life,age,radius,angle,speed,sprite;
  uint8_t alive,skill,hops,buff,evolved;uint16_t visual_scale;uint32_t inside[(KE_MAX+31)/32];
 } KProjectile;
 typedef struct {int32_t x,y;uint32_t value;uint8_t alive,type,pull;} KDrop;
@@ -37,6 +46,8 @@ typedef struct {
  uint8_t offers[5],offer_count,return_scene,player_hit;uint16_t notice_timer;
  const char *notice;uint32_t wave_budget[KIT_WAVES];uint16_t wave_pending[KIT_WAVES];
  uint8_t wave_started[KIT_WAVES];uint32_t level,alive_enemies,alive_shots,alive_drops;
+ uint32_t enemy_tier,endless_start,endless_pending,chest_kills,chest_frame,chests_spawned;
+ uint32_t supplies_spawned,props_spawned,supply_kills;
 } KState;
 extern KState kg;
 extern KSave ksave;
@@ -45,6 +56,9 @@ extern KProjectile kprojectiles[KP_MAX];
 extern KDrop kdrops[KD_MAX];
 extern KEffect keffects[KFX_MAX];
 extern KProp kprops[KPROP_MAX];
+/* Per-stage cycle totals; the host clock is inert, the board adapter supplies
+   CLINT time. Stages: visual/move, spawn, enemies, grid, casts, shots, drops, FX. */
+extern uint32_t kit_cpu_cycles[8];
 void kit_init(uint32_t seed);
 void kit_start(uint8_t character,uint8_t stage);
 void kit_step(void);
@@ -55,6 +69,9 @@ void kit_open_draft(void);
 void kit_open_chest(void);
 void kit_collect(unsigned i);
 int kit_spawn(unsigned type,int32_t x,int32_t y);
+int kit_in_view(int32_t x,int32_t y);
+uint64_t kit_enemy_health(unsigned type,uint32_t frame);
+uint32_t kit_enemy_damage(unsigned type,uint32_t frame);
 void kit_damage_enemy(unsigned i,unsigned damage,unsigned buff);
 void kit_damage_player(unsigned damage);
 unsigned kit_owned(unsigned passive);

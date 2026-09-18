@@ -17,6 +17,8 @@ def main():
     ap.add_argument('--configuration', action='store_true')
     ap.add_argument('--port', default='COM22')
     ap.add_argument('--baud', type=int, default=230400)
+    ap.add_argument('--jtag-clock', type=int, choices=(1000000,3000000,6000000), default=6000000)
+    ap.add_argument('--unchanged-status-guard', action='store_true')
     args = ap.parse_args()
     stop, data, failures = threading.Event(), bytearray(), []
     with serial.Serial(args.port, args.baud, timeout=.2) as port:
@@ -30,9 +32,12 @@ def main():
         worker = threading.Thread(target=capture)
         worker.start()
         try:
-            command = [sys.executable, str(ROOT/'scripts/flash_image.py')]
+            command = [sys.executable, str(ROOT/'scripts/flash_image.py'),
+                       '--jtag-clock', str(args.jtag_clock)]
             if args.configuration:
                 command.append('--configuration')
+            if args.unchanged_status_guard:
+                command.append('--unchanged-status-guard')
             subprocess.run(command, cwd=ROOT, check=True)
             deadline = time.monotonic() + max(45, 20 + (BUILD/'blit.bin').stat().st_size / 80000)
             while time.monotonic() < deadline:
@@ -45,8 +50,10 @@ def main():
         finally:
             stop.set()
             worker.join()
+            # Preserve startup/failure evidence even if the programmer raises.
+            (ROOT/'logs/flash_boot_uart.log').write_text(
+                data.decode('ascii', errors='replace'), encoding='utf-8')
     text = data.decode('ascii', errors='replace')
-    (ROOT/'logs/flash_boot_uart.log').write_text(text, encoding='utf-8')
     boot = text[text.rfind('FLASH TO DDR bytes='):]
     expected = (BUILD/'blit.bin').stat().st_size
     match = re.search(r'FLASH TO DDR bytes=([0-9a-fA-F]{8})', boot)

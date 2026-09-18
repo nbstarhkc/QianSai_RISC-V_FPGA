@@ -56,12 +56,12 @@ static void source_wave_timeline(void){
  fresh();kg.invincible=1;kg.autopilot=1;
  for(unsigned f=0;f<13u*60u*60u;f++){
   if(kg.scene==K_DRAFT||kg.scene==K_CHEST)kit_input('f');
-  if(kg.scene==K_WIN)break;
+  assert(kg.scene!=K_WIN);
   kit_step();if(f%60==0)invariants();
  }
  for(unsigned i=0;i<KIT_WAVES;i++)assert(kg.wave_started[i]);
  printf("timeline: frame=%u spawned=%u kills=%u pending=",kg.frame,kg.spawned,kg.kills);
  unsigned pending=0;for(unsigned i=0;i<KIT_WAVES;i++)pending+=kg.wave_pending[i];printf("%u\n",pending);
- assert(kg.spawned>100);invariants();
+ assert(kg.spawned>100&&kg.frame>=kg.endless_start&&kg.enemy_tier>=24);invariants();
 }
 int main(void){progression();world_coordinates();all_weapons();source_wave_timeline();puts("Kit runtime PASS");return 0;}

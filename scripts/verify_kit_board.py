@@ -14,18 +14,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--port', default='COM22')
     ap.add_argument('--seconds', type=float, default=1200)
-    ap.add_argument('--require-victory', action='store_true', help='fail unless the complete stage ends in victory')
+    ap.add_argument('--require-endless', action='store_true', help='fail unless source waves transition into endless survival')
+    ap.add_argument('--late-game', action='store_true', help='N diagnostic: level-96 build at eight minutes, test autopilot/invincibility')
     ap.add_argument('--restart', action='store_true', help='restart the current character directly; also exits visual diagnostics')
     ap.add_argument('--out', type=Path, default=None, help='UART log destination')
     args = ap.parse_args()
     root = Path(__file__).resolve().parent.parent
     log = args.out or root/'logs/kit_full_stage_uart.log'
     log.parent.mkdir(parents=True,exist_ok=True)
-    samples, pending, won, last_action = [], '', False, 0.
+    samples, pending, reached_endless, last_action = [], '', False, 0.
     discarded_transition = False
     with serial.Serial(args.port, 230400, timeout=.2) as port, log.open('wb') as output:
         port.reset_input_buffer()
-        for key in (b'RGO' if args.restart else b'FDFFGO'):
+        for key in (b'N' if args.late_game else b'RGO' if args.restart else b'FDFFGO'):
             port.write(bytes([key]))
             time.sleep(.18)
         start = time.monotonic()
@@ -40,7 +41,7 @@ def main():
                 if end < 0:
                     break
                 block, pending = pending[:end], pending[end:]
-                record = {k:int(v,16) for k,v in re.findall(r'([a-z_]+)=([0-9a-f]{8})',block)}
+                record = {k:int(v,16) for k,v in re.findall(r'([a-z][a-z0-9_]*)=([0-9a-f]{8})',block)}
                 if 'game_frame' not in record or 'fps' not in record:
                     continue
                 if record.get('underflow') or record.get('axi_errors'):
@@ -56,17 +57,18 @@ def main():
                           f"scene={record['scene']} enemies={record.get('enemies')} "
                           f"waves={record.get('waves')} pending={record.get('pending')} "
                           f"sc_delta={record.get('sc_delta')}", flush=True)
-                if record['scene'] == 9:
-                    won = True
+                if record.get('endless') and record['scene']==4:
+                    reached_endless = True
+                if reached_endless and args.require_endless:
                     break
                 if record['scene'] in (5,6) and time.monotonic()-last_action > .8:
                     port.write(b'F')
                     last_action = time.monotonic()
-            if won:
+            if reached_endless and args.require_endless:
                 break
-        if not won:
+        if samples and samples[-1]['scene']==4:
             port.write(b'Q')
-    summary = {'won':won, 'reports':len(samples), 'excluded_initial_transition_reports':int(discarded_transition), 'last':samples[-1] if samples else {},
+    summary = {'reached_endless':reached_endless, 'reports':len(samples), 'excluded_initial_transition_reports':int(discarded_transition), 'last':samples[-1] if samples else {},
                'max_enemies':max((s.get('enemies',0) for s in samples),default=0),
                'max_visible':max((s.get('alive',0) for s in samples),default=0),
                'dropped_vsyncs':sum(s.get('fdrop',0) for s in samples),
@@ -75,8 +77,8 @@ def main():
     print(json.dumps(summary,indent=2))
     if not samples:
         raise SystemExit('No complete gameplay reports; observation did not verify the board.')
-    if args.require_victory and not won:
-        raise SystemExit('Stage victory not reached within the observation limit.')
+    if args.require_endless and not reached_endless:
+        raise SystemExit('Endless phase not reached within the observation limit.')
 
 
 if __name__ == '__main__':

@@ -42,6 +42,12 @@ def load_ddr(image=BUILD/'blit.bin', base=APP_BASE, log_path=ROOT/'logs/fwload.l
     trampoline=BUILD/'reload.bin'
     if not trampoline.exists(): raise RuntimeError('Build firmware first (reload.bin missing)')
     script='''
+proc reload_video {stage} {
+ set uf [lindex [read_memory 0xf8100118 32 1] 0]
+ set ae [lindex [read_memory 0xf810011c 32 1] 0]
+ echo "RELOAD_VIDEO $stage underflow=$uf axi_errors=$ae"
+}
+reload_video before_drain
 set qid [lindex [read_memory 0xf8100050 32 1] 0]
 for {set i 0} {$i < 100} {incr i} {
  set st [lindex [read_memory 0xf8100004 32 1] 0]
@@ -50,6 +56,7 @@ for {set i 0} {$i < 100} {incr i} {
 }
 if {($st & 1) != 0} {error "Blit engine did not drain before reload"}
 if {$qid == 0x51424c31} {write_memory 0xf8100054 32 {0}}
+reload_video after_drain
 load_image {%s} 0xf9001000 bin
 resume 0xf9001000
 sleep 10
@@ -59,8 +66,11 @@ if {$marker != 0xcac40001} { error "Cache flush trampoline did not complete" }
 set video [lindex [read_memory 0xf8100104 32 1] 0]
 set engine [lindex [read_memory 0xf8100004 32 1] 0]
 if {($video & 4) == 0 || ($engine & 8) == 0} { error "DDR/video not ready; configure FPGA first" }
+reload_video after_cache_flush
 load_image {%s} 0x00800000 bin
+reload_video after_ddr_write
 dump_image {%s} 0x00800000 %d
+reload_video after_ddr_readback
 shutdown
 ''' % (trampoline.as_posix(),image.as_posix(),(ROOT/'logs/ddr_readback.bin').as_posix(),image.stat().st_size)
     t=time.monotonic();log=execute(script,log_path,timeout=max(120,30+image.stat().st_size/25000))

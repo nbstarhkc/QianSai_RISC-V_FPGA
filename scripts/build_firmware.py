@@ -29,7 +29,7 @@ def build(init=False):
     opts = ['-march=rv32im_zicsr_zifencei','-mabi=ilp32','-Os','-ffreestanding',
             '-fno-builtin','-fno-pic','-msmall-data-limit=0','-ffunction-sections',
             '-fdata-sections','-finput-charset=UTF-8','-fexec-charset=UTF-8','-Wall','-Wextra','-Werror','-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include']
-    sources = ['start.S','hw.c','render.c','game.c','main.c','memory.c','affine.c','kit/visual.c','kit/demo.c','kit/runtime.c','kit/save.c','kit/data.c','kit/atlas.S','kit/player_frames.S','kit/effects.c','kit/effects_pixels.S','locale/font_zh.c']
+    sources = ['start.S','hw.c','render.c','game.c','main.c','realtime.c','tile.c','memory.c','affine.c','kit/visual.c','kit/demo.c','kit/benchmark.c','kit/runtime.c','kit/math.c','kit/save.c','kit/data.c','kit/atlas.S','kit/ground.S','kit/player_frames.S','kit/effects.c','kit/effects_pixels.S','locale/font_zh.c']
     objs=[]
     for source in sources:
         obj=BUILD/(Path(source).stem+'.o')

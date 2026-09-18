@@ -113,6 +113,7 @@ task wr(input [15:0] a, input [31:0] d);
   @(negedge clk); paddr=a; pwdata=d; psel=1; pwrite=1; penable=0;
   @(negedge clk); penable=1;
   @(posedge clk);
+  while(!pready) @(posedge clk);
   @(negedge clk); psel=0; penable=0; pwrite=0;
  end
 endtask

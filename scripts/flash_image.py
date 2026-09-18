@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import zlib
 import struct
@@ -23,9 +24,20 @@ def validate_app(data):
     if zlib.crc32(data[:28])!=h[7] or zlib.crc32(data[32:])!=h[5]:
         raise ValueError('Application CRC mismatch')
 
+def validate_programmer_result(returncode, output, required=None):
+    # Some Efinity failures print ERROR/aborting but still exit with code zero.
+    if returncode or re.search(r'\b(?:ERROR|aborting)\b|Command timeout', output, re.I):
+        raise RuntimeError(output[-3000:])
+    if required and required not in output:
+        raise RuntimeError('Programmer did not confirm '+required+'\n'+output[-3000:])
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--configuration',action='store_true',help='also store FPGA+OCR bootloader at Flash address zero')
+    ap.add_argument('--jtag-clock',type=int,choices=(1000000,3000000,6000000),default=6000000,
+                    help='JTAG clock in Hz; use 3000000 for a slower programming retry')
+    ap.add_argument('--unchanged-status-guard',action='store_true',
+                    help='verify and skip redundant EF6017 status writes (Efinity WEL timeout workaround)')
     args=ap.parse_args()
     ef=Path(os.environ['EFINITY_HOME']);pgm=ef/'pgm/bin/ftdi_pgm.bat'
     bit=ROOT/'outflow/riscv_hdmi.bit';config=ROOT/'outflow/riscv_hdmi.hex'
@@ -35,15 +47,17 @@ def main():
     if FLASH_OFFSET+len(app)>8*1024*1024:raise ValueError('Application exceeds physical 8 MiB Flash')
     logdir=ROOT/'logs'/time.strftime('flash_%Y%m%d_%H%M%S');logdir.mkdir(parents=True)
     app_hex=logdir/'app.hex';app_hex.write_text(''.join(f'{b:02X}\n' for b in app))
-    def run(params,name):
-        r=subprocess.run(['cmd.exe','/d','/c',str(pgm),*map(str,params)],cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=180)
+    def run(params,name,required=None):
+        launcher=([sys.executable,str(ROOT/'scripts/flash_programmer_guard.py')]
+                  if args.unchanged_status_guard else ['cmd.exe','/d','/c',str(pgm)])
+        r=subprocess.run([*launcher,*map(str,params)],cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=180)
         text=r.stdout+r.stderr;(logdir/name).write_text(text,encoding='utf-8')
-        if r.returncode:raise RuntimeError(text[-3000:])
+        validate_programmer_result(r.returncode,text,required)
         return text
     targets=run(['--list_usb'],'usb.log')
     urls=re.findall(r'url\[1\]:\s*(ftdi://0x0403:0x6011:[^\s]+/2)',targets)
     if len(urls)!=1:raise RuntimeError('Expected one FT4232H JTAG interface')
-    common=['--url',urls[0],'--board_profile','Generic Board Profile Using FT4232H','--jtag_clock_freq','6000000']
+    common=['--url',urls[0],'--board_profile','Generic Board Profile Using FT4232H','--jtag_clock_freq',str(args.jtag_clock)]
     run([ef/'pgm/fli/titanium/u10660A79.bit','-m','jtag',*common],'bridge.log')
     writes=[(FLASH_OFFSET,app_hex,app,'app')]
     if args.configuration:writes.append((0,config,config_data,'configuration'))
@@ -52,7 +66,7 @@ def main():
             # Preserve the complete sectors touched by erase/write for recovery.
             n=(len(expected)+65535)//65536*65536
             run(['-m','jtag_bridge','--jtag_bridge_mode','read','--address',addr,'--num_bytes',n,'-o',logdir/(name+'_before.hex'),*common],name+'_backup.log')
-            run([path,'-m','jtag_bridge','--jtag_bridge_mode','all','--verify_method','hostx1','--address',addr,*common],name+'_write.log')
+            run([path,'-m','jtag_bridge','--jtag_bridge_mode','all','--verify_method','hostx1','--address',addr,*common],name+'_write.log','Flash verify successful')
             readback=logdir/(name+'_readback.hex')
             run(['-m','jtag_bridge','--jtag_bridge_mode','read','--address',addr,'--num_bytes',len(expected),'-o',readback,*common],name+'_read.log')
             if decode_hex(readback)!=expected:raise RuntimeError(name+' Flash readback mismatch')

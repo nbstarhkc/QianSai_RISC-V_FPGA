@@ -15,6 +15,7 @@ SECTIONS {
   . = ALIGN(4); __hot_start = .;
   *hw.o(.text .text.*) *game.o(.text .text.*) *render.o(.text .text.*)
   *runtime.o(.text .text.*)
+  /* tile.o moved to DDR to free hot SRAM: *tile.o(.text .text.*) */
   *(.text.hot .text.hot.*)
   . = ALIGN(4); __hot_end = .;
  } >hot AT>ddr

@@ -1,8 +1,16 @@
 # RISC-V / FPGA 幸存者游戏
 
-Ti60F225 上的 Sapphire RV32IM 软核运行裸机 C 游戏，自定义 FPGA 引擎完成 Fill、Copy、Alpha Blend、颜色键控和缓存式旋转/缩放绘图，HDMI 输出 1280×720@60 Hz。内部画面 640×360，双缓冲，2 倍整数放大。
+Ti60F225 上的 Sapphire RV32IM 软核运行裸机 C 游戏，自定义 FPGA 引擎完成 Fill、Copy、Alpha Blend、颜色键控和缓存式旋转/缩放绘图，HDMI 输出 1280×720@60 Hz。内部画面 640×360，DDR 三帧缓冲，2 倍整数放大；始终在消隐期显示完整帧。
 
-游戏按用户提供的 **Survivors Roguelike Kit 1.7** 移植，现已支持简体中文。当前版本实现了主菜单、角色选择与购买、选关、永久强化、战斗、升级三选一、宝箱与进化、暂停及结算。技能旋转/范围缩放、六层双向飞刃、拖尾、进化染色、敌人摆动、受击闪光、脚底柔边阴影、减速光圈和死亡溶解已接入；部分 Shader 使用定点/低分辨率近似，详见 `docs/kit-port-status.md` 和 `docs/affine-engine.md`。
+游戏按用户提供的 **Survivors Roguelike Kit 1.7** 移植，现已支持简体中文。当前版本实现了主菜单、角色选择与购买、选关、永久强化、战斗、升级三选一、宝箱与进化、暂停及结算。技能旋转/范围缩放、六层双向飞刃、拖尾、进化染色、均匀稳定的环绕法书、图案残影、敌人整像素起伏、受击闪光、脚底柔边阴影、减速光圈和死亡溶解已接入；部分 Shader 使用定点/低分辨率近似，详见 `docs/kit-port-status.md` 和 `docs/affine-engine.md`。
+
+**本轮状态（2026-09-18）：** 修复渲染目标包装器阻断读流水线的问题，同固件固定384敌人场景
+**44.37→51.72FPS（+16.6%）**；同时修复计数器读取、AXI地址保持和软件参考误发DMA。
+修复诊断开关吞掉F确认键的问题，诊断现用 `!`，F继续用于菜单/奖励确认。
+桥存储改为同步RAM并去掉禁用tile资源，综合FF33209→16203、LUT32351→19060，
+布局XLR占用48.37%、RAM235/256，CPU100MHz和OCR64KiB不变。已实际JTAG下载并读回版本
+`0x26091801`，Flash保留旧版本。验证、限制及板子最终状态见
+[本轮审计](docs/performance-audit-20260918.md) 和 [交接](HANDOFF.md)，仍非后期全程60FPS。
 
 ## 玩游戏
 
@@ -20,9 +28,20 @@ Ti60F225 上的 Sapphire RV32IM 软核运行裸机 C 游戏，自定义 FPGA 引
 | O | 开关测试用自动移动，默认关闭 |
 | ESC | 关闭电脑控制窗口 |
 
-战斗中 **Q 打开暂停菜单**，WASD 选择“继续游戏”或“返回主菜单”，F 确认；结束本局另有确认，并保存已获得金币。升级和宝箱界面须先确认奖励，Q 不会丢弃这一局。板载三键对应左、右、确认；战斗中第三键为暂停。诊断串口另支持 G（无敌，默认关闭）、C（burst 128/32 切换）、P（抓帧并逐像素审计，会暂停运行约 11 秒）。
+战斗中 **Q 打开暂停菜单**，WASD 选择“继续游戏”或“返回主菜单”，F 确认；结束本局另有确认，并保存已获得金币。升级和宝箱界面须先确认奖励，Q 不会丢弃这一局。板载三键对应左、右、确认；战斗中第三键为暂停。诊断串口另支持 Z（背景读取/后续行采样并行对比）、J（三帧缓冲/阻塞呈现对比）、G（无敌，默认关闭）、C（burst 128/32 切换）、H（FPGA/CPU文字对比）、P（抓帧并逐像素审计，会暂停运行约 11 秒）。
 
 初始金币 5000、默认解锁战士；刺客和法师各 500 金币，来自原作配置。购买和结算自动保存到 Flash 独立存档区。初始金币只在没有有效存档时使用。
+
+## 当前战斗规则
+
+根据用户反馈，在原作数据基础上追加以下规则：
+
+- **全局敌人成长从开局起生效**：每30游戏秒，普通怪、精英、Boss及已生成/视野外敌人一起提升生命和攻击力，新敌人直接使用当前强度。令n为经过的30秒段数，生命倍率为(100+25n+5n²)/100，攻击倍率为(100+8n)/100，向上取整；已有敌人保留已受伤害量。无玩法成长封顶，HP使用64位。
+- 保留原31波，12分钟后继续无尽刷怪；敌人槽满384时积累待刷数量。角色原技能、被动和永久强化上限不变。
+- 技能只索敌/伤害中心位于游戏视口内的敌人，灼烧和连锁也遵守；敌人仍可从屏幕外移动进来。游戏视口为640×360源画面中x∈[0,640)、y∈[40,324)，不含上下HUD。
+- Boss宝箱保留，另有100击杀保底，或45游戏秒且至少10击杀的时间保底；每35击杀额外补给。附近可破坏物开局6件，每8游戏秒补1件，可见最多6件；满经验池可合并经验为奖励腾位。
+
+上一轮成长版180秒后期诊断从8分钟、96级满技能组合及512掉落开始，稳定战斗60条报告平均 **30.47 FPS**（23.38～46.75），最多360活敌人，欠载/AXI错误为0。世界绘制22.42ms（含拖尾5.71ms）、逻辑6.64ms、HUD3.70ms，重负载仍未达到60FPS。新增成长与视口规则改变了战斗负载，不能与旧随机实玩直接计算性能增益。该轮证据见`docs/history/handoff-growth-20260915.md`；当前验证见`HANDOFF.md`。
 
 ## 64 KiB RAM 如何运行大程序
 
@@ -37,8 +56,10 @@ flowchart LR
     CPU -->|有序命令队列| BLIT[FPGA 绘图引擎]
     DDR --> TEX[48 KiB 纹理缓存]
     TEX -->|旋转/缩放/着色| BLIT
-    BLIT --> FB[DDR 双帧缓冲]
-    FB --> HDMI[720p60 HDMI]
+    BLIT --> PACK[片上收齐像素 / 128位连续写出]
+    PACK --> FB[DDR 三帧缓冲]
+    FB --> LINES[四行片上预取缓存]
+    LINES --> HDMI[720p60 HDMI]
 ```
 
 应用无需全部塞进片上 RAM。普通代码、只读图集、动画、中文字库和大实体数组留在 DDR；热点函数及少量状态放在 OCR。链接器为热点和 DDR 总容量分别做越界检查。CPU 的 4 KiB 指令缓存自动处理 DDR 取指未命中，OCR 本身是固定地址的快速存储区，不是自动换页缓存。
@@ -56,7 +77,7 @@ flowchart LR
 | OCR | `0xf900d000..0xf900fdff` | 应用栈，栈顶 `0xf900fdc0` |
 | OCR | `0xf900fe00..0xf900ffff` | 调试邮箱 |
 
-DDR 显示区：FB0=`0x100000`，FB1=`0x200000`，每帧 `0xe1000` B，stride=2560；静态图集及必要镜像位于 `0x300000..0x38deff`，角色动画和特效直接从 DDR 应用区采样，不再逐帧复制到片上/流式缓冲。普通 Copy/Blend 访问 `[0x100000,0x400000)`；新增 op4 还可读取 `[0x800000,0xd00000)`，写入仍限于显示区。
+DDR 显示区：FB0=`0x100000`，FB1=`0x200000`，FB2=`0x400000`，每帧 `0xe1000` B，stride=2560；静态图集及必要镜像位于 `0x300000..0x38deff`，角色动画和特效直接从 DDR 应用区采样，不再逐帧复制到片上/流式缓冲。普通 Copy/Blend 访问 `[0x100000,0x500000)`；新增 op4 还可读取 `[0x800000,0xd00000)`，写入仍限于显示区。
 
 ## 改 C 后快速上板：不综合布线
 
@@ -86,7 +107,7 @@ rem 只控制/观察当前程序，不编译、不下载；抓图在发送按键
 "%EFINITY_HOME%\python311\bin\python.exe" scripts\dev.py --attach --observe 2 --grab --out logs\frames\current.bmp
 ```
 
-当前应用 **4,429,212 B**，含完整离线溶解帧、技能层级、角色动画和中文字库。编译约 4～6 秒；4.43 MB 的 DDR 下载与完整读回约两分钟。旧 60 KB 程序约 1.9 秒，下载耗时随镜像大小增长。以上命令均不综合、不布线、不写 Flash。UART 为 **COM22 / 230400 / 8N1**；运行验证脚本前关闭键盘窗口，避免串口被占用。
+当前应用 **约4.50 MB**，含完整离线溶解帧、技能层级、角色动画和中文字库。编译约 4～6 秒；4.43 MB 的 DDR 下载与完整读回约两分钟。旧 60 KB 程序约 1.9 秒，下载耗时随镜像大小增长。以上命令均不综合、不布线、不写 Flash。UART 为 **COM22 / 230400 / 8N1**；运行验证脚本前关闭键盘窗口，避免串口被占用。
 
 构建产物：`firmware/build/blit.elf`、`blit.bin`、`app.flash.bin`、`boot.bin`、`reload.bin` 和 `layout.json`。应用最大 5 MiB，超过后需重新规划容量；当前并非无限分页方案。
 
@@ -96,15 +117,17 @@ rem 只控制/观察当前程序，不编译、不下载；抓图在发送按键
 
 ```bat
 rem 只更新应用分区，备份、写入、完整读回，再捕获 Flash 启动日志
-"%EFINITY_HOME%\python311\bin\python.exe" scripts\verify_flash_boot.py
+"%EFINITY_HOME%\python311\bin\python.exe" scripts\verify_flash_boot.py --unchanged-status-guard
 
 rem 仅在 FPGA 硬件 / OCR 启动器也改变时，连同配置分区一起更新
-"%EFINITY_HOME%\python311\bin\python.exe" scripts\verify_flash_boot.py --configuration
+"%EFINITY_HOME%\python311\bin\python.exe" scripts\verify_flash_boot.py --configuration --unchanged-status-guard
 ```
 
 板上 Flash 实测为 Winbond 8 MiB，JEDEC **EF6017**。通过 Efinity 的 JTAG-to-SPI Bridge 写入，不能使用未接线的 FTDI 直连 SPI 模式。脚本按分区备份、写后独立读回，再 JTAG 恢复游戏配置；不会覆盖末尾存档区。
 
-**最终固化（2026-09-14）已完成**：4,429,212 B应用（含头4,429,244 B）在0x200000、806,900 B FPGA配置在0，两者备份后写入并独立读回完全一致。恢复游戏配置后，Flash→DDR→OCR启动通过，8项自检全0、至少10报告无欠载/AXI错误。日志 `logs/flash_20260914_183844/`、`logs/shadow_flash_boot_uart.log`；保留现有存档。物理断电启动仍未验证。
+若厂商工具在“Unlock all sectors”处报告 `Command timeout`，可加 `--unchanged-status-guard`。本板曾在SR1/SR2均0、已经无写保护时出现重复状态写超时；该选项复核状态后跳过重复写入，仍执行镜像擦写与完整校验，不修改Efinity安装文件。脚本同时检查工具输出，避免“打印ERROR却返回退出码0”被误判成功；失败启动日志也会保存。`--jtag-clock 3000000`可用于降低JTAG速率，但本次单独降速未解决状态写超时。
+
+Flash现有版本（2026-09-15 15:23验证；早于本轮宝石/队列优化）：配置918,672B写于0，应用4,502,532B（含头4,502,564B，CRC32=606545785）写于0x200000；两分区均备份、写入并独立读回一致，末尾8KiB存档未写。`logs/flash_20260915_151822/`、`logs/orbit2_scan4_flash_boot_uart.log`、`logs/orbit2_scan4_flash_result.json`：Flash→DDR→OCR、CRC、8项自检、10组完整报告通过，欠载/AXI均0。中文主菜单scene0/frame0/rx0、60FPS，BUF3/GPU文字/四组绘图行块/四行扫描启用，诊断关闭，COM22已释放。存档金币20157、解锁7（3角色）；boot1584B未改。使用`--unchanged-status-guard`，SHA256见`logs/orbit2_verified_images.json`，独立读回SHA见`logs/orbit2_scan4_flash_readback.json`。物理断电冷启动未测。
 
 **验证边界**：恢复 FPGA 配置后，由 OCR 启动器读取 Flash 应用并运行可以自动检查；物理断电再上电仍需实测。板上 CRESET 没接 FTDI，软件无法代替按键或断电。
 
@@ -116,7 +139,10 @@ rem 仅在 FPGA 硬件 / OCR 启动器也改变时，连同配置分区一起更
 scripts\build_fpga.cmd
 ```
 
-此命令更新启动器 RAM 初值并执行 map/interface/pnr/pgm。改应用 C、翻译或素材时使用 `dev.py`。若重新 Generate IP 覆盖了 RAM 初始化文件，再运行 `scripts\build_firmware.cmd --init`，然后编译硬件。
+此命令更新启动器 RAM 初值并执行 map/interface/pnr/pgm，**只生成 bitstream，不下载 FPGA**。
+实际下载另运行 `python scripts\run_on_board.py --seconds 12 --expected-revision 0x26091801`，随后用
+`dev.py --boot` 下载当前应用。改应用 C、翻译或素材时仅使用 `dev.py`。若重新 Generate IP
+覆盖了 RAM 初始化文件，再运行 `scripts\build_firmware.cmd --init`，然后编译硬件。
 
 现有硬件包含 16 项有序绘图命令队列、48 KiB 纹理缓存、逆矩阵采样和 RGBA 乘色/RGB 加亮流水线、32→128 位 AXI 桥及扫描输出优先仲裁。实测 SoC 的 128 位 DDR 主口不支持 4 字节窄传输，因此宽度桥必须保留。720p 下默认 burst cap=128；1080p 的旧结论不能套用。
 
@@ -124,25 +150,80 @@ scripts\build_fpga.cmd
 
 - `scripts/export_kit.py`：从原 ZIP 的 GUID / sprite rect / YAML 导出 9 技能、14 属性、28 敌人、31 刷怪组、3 角色和永久强化表。
 - `scripts/bake_kit_player.py`：烘焙三角色 Idle / Run 骨骼动画，各动作 8 帧。需要 Pillow、PyYAML、psd-tools。
-- `firmware/locale/zh_CN.json`：102 条简体中文翻译。修改后运行 `python scripts/build_font.py` 再编译 C；需 Pillow。
-- 字库为文泉驿微米黑 16×16，只打包实际使用的 216 字、6912 B 位图，留在 DDR。许可证在 `art/fonts/`。
+- `firmware/locale/zh_CN.json`：105 条简体中文翻译。修改后运行 `python scripts/build_font.py` 再编译 C；需 Pillow。
+- 字库为文泉驿微米黑 16×16，只打包实际使用的 218 字、6976 B 位图，留在 DDR。许可证在 `art/fonts/`。
 - 原作 MIT 声明与素材追溯：`art/kit/LICENSE`、`art/kit/manifest.json`。旧 Demo 素材不参与本版本渲染。
 - 特效导出：`scripts/export_kit_effects.py`（需要 Pillow、PyYAML、numpy），柔边阴影烘焙在 `scripts/kit_shadows.py`；新增素材/参数清单在 `art/kit/effects/manifest.json`。
-- 主机回归：`python3 scripts/test_kit.py`（ASan/UBSan）及 `tests/test_memory_image.py`。板测工具：`scripts/verify_kit_board.py`（测试无敌/自动移动，运行完整波次）、`scripts/verify_flash_boot.py`。
+- 主机回归：`python3 scripts/test_kit.py`（ASan/UBSan）及 `tests/test_memory_image.py`。板测工具：`scripts/verify_kit_board.py`（测试无敌/自动移动，`--require-endless` 验证无尽衔接，`--late-game` 运行后期压力场景）、`scripts/verify_flash_boot.py`。
 
-本轮新增 AFF1 的仿真已覆盖矩阵采样、颜色混合、缓存一致性与长 AXI 读；主机 ASan/UBSan 覆盖视觉生命周期和全部31组刷怪。板上逐技能全帧审计及高人口性能结果见 `HANDOFF.md`。缓存收益以同一个冻结384敌人场景对比，模式切换后第一条混合统计被剔除；普通战斗与抓帧造成的阻塞分开报告，不能将短时60FPS外推为全场景表现。
+当前默认 RTL 回归17项，包含 mux、桥、队列、仿射黄金帧、PER1、包装器多在途和完整720p集成检查；
+另测长延迟、扫描竞争、反压及错误恢复。修正后的历史桥/集成测试在原始和新版RTL均通过。
+B/L/I与九技能12张板图通过32位像素审计；主机ASan/UBSan覆盖渲染、视觉、游戏规则及实际UART输入分发。
+180秒N后期测试无欠载/AXI错误/追赶限幅，连续战斗绘制28.79FPS、逻辑59.99Hz。
 
-最终柔边阴影版本在固定384敌人场景中，纹理缓存开启为 **20 FPS**，每命令强制重读纹理为 **15 FPS**；引擎周期减少约 **27.6%**、工作峰值减少约 **16.7%**，两者欠载/AXI均0。这不是全场景60FPS。详见 `logs/shadow_final_benchmark.json`。
+当前功能差异见 `docs/kit-port-status.md`；实机性能、Flash最终状态和验证边界见 `HANDOFF.md`。历史地址/镜像记录在 `docs/history/`，不要与当前构建混用。
 
-最终180秒实战测试max300敌人/max325可见，欠载/AXI均0；低负载60FPS、高负载主要30FPS，有真实掉帧，未通关。
-
-地面阴影预览（实际DDR前帧，RGB888）：`logs/frames/shadow_rgb.png`；九技能总览：`logs/frames/shadow_all_skills.png`。
-
-当前功能差异、长测与 Flash 最终结果见 `docs/kit-port-status.md` 和 `HANDOFF.md`；老地址与老玩法记录归档在 `docs/history/`，不可作为当前操作步骤。
-
-新增 AFF1 配置的 map/interface/pnr/pgm 全部通过：RAM **244/256**，最小 setup slack **+0.300 ns**、hold **+0.026 ns**。CPU 片上 RAM 仍为 64 KiB。完整板测、缓存性能对比和 Flash 状态见 HANDOFF。
-
+最新硬件 map/interface/pnr/pgm 全PASS，RAM **235/256**、LUT **19,060**、FF **16,203**，
+布局XLR **29,408/60,800（48.37%）**；最小setup **+0.460ns**、hold **+0.026ns**，
+CPU100MHz setup **+2.029ns**。桥读写缓冲用同步RAM，CPU OCR保持64KiB。
 
 ## 云端与已验证镜像
 
-源码同步到私有仓库 `nbstarhkc/QianSai_RISC-V_FPGA` 的 `main`。本版预编译镜像与验证记录见 [v2026.09.14-affine](https://github.com/nbstarhkc/QianSai_RISC-V_FPGA/releases/tag/v2026.09.14-affine)。下载发布附件，按包内说明将 `outflow/` 与 `firmware/build/` 放回同版本源码目录，即可使用现有下载/Flash工具，无需重新综合。压缩包附 SHA256 清单、完整色深阴影截图、九技能审计、性能与 Flash 启动记录；不包含个人存档或旧Flash备份。
+上一轮源码59a688c已同步到私有仓库 `nbstarhkc/QianSai_RISC-V_FPGA` 的 `main`；当前BUF3、DDR/行缓冲优化及游戏改动仍在本地。上一轮 AFF1 预编译镜像与验证记录见 [v2026.09.14-affine](https://github.com/nbstarhkc/QianSai_RISC-V_FPGA/releases/tag/v2026.09.14-affine)。下载发布附件，按包内说明将 `outflow/` 与 `firmware/build/` 放回同版本源码目录，即可使用现有下载/Flash工具，无需重新综合。压缩包附 SHA256 清单、完整色深阴影截图、九技能审计、性能与 Flash 启动记录；不包含个人存档或旧Flash备份。
+
+## DDR 与 FPGA 性能优化
+
+固定384敌人场景测出：主要耗时来自短小背景读请求的延迟，以及32位像素逐拍供给DDR时的空拍。新增硬件计数器 `PER1`（APB `0xf8100200`）可以分别查看采样、读写等待、请求数量和外部DMA/HDMI流量；它不包含CPU内部DDR访问，不能直接代表整条DDR总线利用率。
+
+FPGA现在会并行执行背景预读和纹理采样，将完整像素突发先收进片上缓冲，再连续128位写DDR。纯色填充直接一拍生成四像素。HDMI使用四行片上缓存并提前三源行预取，每帧360行、每行5个512B请求；中文/数字也由FPGA绘制，CPU保留软件参考。
+
+上一轮 DDR 优化固件（4,431,856 B）同一固件分步验证，固定384敌人由25.798→33.520FPS，**+29.93%**，引擎耗时减少**37.26%**。加入GPU文字后的最终固件/硬件实测 **33.028FPS**，相对本轮基线约 **+28.02%**，完整帧审计0差异；不同固件的百分比不能相加。详细分步数据与事件含义见 `docs/ddr-profile.md`，180秒正常战斗最大384敌人，高人口53条报告平均 **52.58FPS**、范围39.13～60FPS，欠载/AXI均0；详细结果见 `docs/history/handoff-ddr-20260915.md`。没有保证全程60FPS，也没有减少敌人、波次或透明效果。
+
+用户实玩后期另测（2026-09-15）：96级、512地面掉落、约80～100投射物，13条稳定报告平均 **42.28FPS**，范围39.13～48，欠载/AXI均0。世界绘制16.62ms（含拖尾5.94ms）、逻辑4.49ms、HUD2.49ms，说明后期多技能仍有明显开销；不能用前述180秒测试代表全程。原始数据与抓图见`docs/history/handoff-ddr-20260915.md`的用户实玩状态。
+
+CPU OCR依旧64KiB，热点/状态余量以当前layout/map及HANDOFF为准。最终帧仍在DDR；约900KiB的完整ARGB帧装不进片上RAM。片上完成采样/着色/混色与突发整理，减少等待DDR的时间；C/素材改动仍可直接下载DDR，不跑综合布线。
+
+第三个DDR帧缓冲继续保留，最多一个完整帧排队、仅在消隐期切换，所有DMA仍等待真实DDR写回应。协议和数字链路证据见 `docs/triple-buffer.md`。未复现未完成帧被提交；另外已定位切场景时偶发的读行超时，扫描缓存改为四行并对读行请求排队。板图审计和数字流测试不能替代显示器动态实拍。
+
+“旋转火球”已改称“放射火球”，仍向外发射，方向按实际数量均分整圆。“环绕法书”现在持续维持同一组、按数量均分角度，重放更新数据；避免旧圈与新圈相位不同而出现数量和夹角交替。拖尾为真实技能图案的缩小残影，跟随实际尺寸/历史朝向并透明渐隐，最长0.2秒、最多三张，画在实体下面。背景为预先合成的草地纹理、土斑、石子和花簇，运行时由FPGA整块复制。
+
+雷击按实际非透明区域分段提交，保留完整采样/混色效果；FPGA使用四组前景/背景行块，让读取和采样能提前准备后面的行，与前面的混色及写入并行。详见`docs/render-pipeline.md`；L固定雷击、E切换雷击分段，Y切换四/两组行块。最终实测和Flash状态以`HANDOFF.md`为准。
+
+
+上一轮四行扫描版实测：相同256敌人＋12雷击场景，精确分段从34.55提升到38.69FPS（约12%）；单独增加绘图行块的FPS收益约0.4%～0.7%。HDMI四行预取解决了本轮复现的短时取行超时，20次场景切换和180秒后期测试欠载/AXI均0。后期诊断平均31.73FPS（26.47～46.15），仍未全程60FPS。九技能和雷击完整像素审计0差异，详细证据和边界见HANDOFF。
+
+## 上一轮：宝石缓存与队列压缩（2026-09-15）
+
+XP 宝石改用现有纹理缓存和二值 alpha 免背景读，直接生成整数平移矩阵；I 固定 256 敌人＋512 宝石，K 切换缓存，默认开启。最终硬件同帧开关 27.6923→34.2857 FPS（+23.8095%）；1248 个实际渲染器全帧主机对比和板图审计通过。
+
+16 项命令队列改为 512×32 位同步 RAM，快照 20 字后逐字写入，连续提交遵守 APB PREADY，顶层已接通；完成仍等待全部命令和真实 DDR B。队列 RAM32→2，整板 RAM255→225 / 256，LUT25867、FF25167、DSP23；map/interface/pnr/pgm 全 PASS，最小 setup +0.292ns / hold +0.026ns，core_clk setup +2.292ns。B/L/I 三种同固件新旧硬件 FPS 变化均不到 0.05%。
+
+新硬件 20 次场景切换（45 报告）和 180 秒 N 压力测试通过，完整 B/L/I 板图审计为零，欠载/AXI 为零。N 有72条连续战斗报告，30.4333 FPS（26.2774～46.7532）、最多278敌人/512掉落；世界22.381ms、逻辑6.524ms、HUD3.881ms，动态负载不能与旧 N 算严格 A/B，仍非全程60FPS。
+
+应用 4,503,272 B、CRC32=3198529626，hot_end=f9008988、bss_end=f900c8e0、ddr_bss_end=00c9adc0，热点/状态余1824B，OCR仍64KiB。该轮完成时 JTAG/DDR 运行上述两项优化后的版本，主菜单60FPS、COM22释放；该轮未写Flash，掉电后仍启动15:23旧版本。当前版本与运行状态以最新节及HANDOFF为准。未提交/推送。分步证据 `docs/performance-steps.md`、`logs/perf_step2_result.json`；镜像哈希 `logs/perf_step2_images.json`，可回退验证包 `logs/perf_step2_verified.tar.gz`。
+
+## DDR 行流水线与逻辑解耦（2026-09-15 最新）
+
+在宝石缓存/紧凑队列基础上，新增独立的仿射采样器与背景读行调度，复用四组行块；0xa0=BGP1、flags[10] 串行对照，Z 切换，`bg_pipe` 报告。正常默认开启，旧硬件能力探测后保持兼容。单个AXI读突发仍有序排空，所有绘制完成仍等真实 B，不跨命令缓存可变背景。
+
+逻辑使用 CLINT 的60Hz固定时间步，每次绘制前推进0..8步，保留余数；开始/恢复/重开重建基准，暂停/升级/宝箱不追赶游戏时间，字符方向脉冲只消耗一次。`logic_ticks` 与 `logic_clamps` 分别记录调用和133ms追赶窗口限幅；持续极慢绘制仍有此上限。最终新硬件/新固件180秒N验证通过：83报告，28个相邻RUN区间绘制23.10FPS时逻辑59.97Hz，全部报告限幅0、欠载/AXI0；最多334敌人/512掉落/106投射物。每绘制帧逻辑16.53ms、世界22.95ms、HUD3.74ms；现在每绘制帧执行多个逻辑步，动态N不能与旧版一步一帧记录直接算A/B。固定 B/L/I 的冻结规则保留。
+
+同板同固件Z对照：B 33.2717→34.6471FPS（+4.1338%），L 37.5000→38.7097（+3.2258%），I 32.7571→33.6449（+2.7103%）。12张B/L/I/九技能完整ARGB审计均0。主机与RTL长读延迟、共享仲裁、反压、错误排空/恢复验证通过。计数重叠不能相加，读请求仍短小，仍非全程60FPS。
+
+最终硬件RAM225/256、LUT26495、FF25204，最小setup+0.286ns/hold+0.026ns，core_clk100MHz setup+2.186ns，map/interface/pnr/pgm全PASS。应用4503960B、CRC32=3180441557；hot_end=f9008a28、bss_end=f900c988、ddr_bss_end=00c9b080，OCR热点/状态余1656B，仍64KiB；纹理小槽已恢复8个。镜像/读回哈希 `logs/latency_images.json`、`logs/latency_readback.json`；细节 `docs/ddr-latency-realtime.md`。新硬件及新固件已经JTAG/DDR上板；首次组合测试串口中断，独立重测完整180秒通过，采用logs/latency_final_N_retry_*结果。已恢复正常主菜单60FPS，8项自检/14报告通过，scene0/frame0/rx0、限幅/欠载/AXI0，COM22释放。最终状态以HANDOFF为准。本轮未写Flash，掉电仍启动15:23旧版本；未提交/推送。
+
+### 两在途读流水线 RDP2（2026-09-16）
+
+读通道由「单在途突发」改为最多两笔在途：`axi_read_mux DEPTH=2`、`axi_bridge_128 NCTX=2`（第二占用槽用 `ctx2=qh^1`）、`blit_dma` 仿射背景读 2 槽 FIFO，cfg_flags bit11=2048 正向门控，能力寄存器 0xa8='RDP2'，`-` 键同板 A/B。能力寄存器地址必须 4 字节对齐——本轮挂死即因误用非对齐 0xa5 触发 APB SLVERROR 使 CPU 总线级卡死，改 0xa8 后恢复（详见 HANDOFF）。同板 A/B：B@384 敌人 35→36FPS（+2.9%）、I@256 无差异；`p0a producer_buffer_wait` 降约 22% 但 `p15 shared_read_gap` 不变，说明物理共享 DDR 通道串行饱和、收益只来自引擎内部填充，场景相关且不相加。120 秒持续 B 欠载/AXI/限幅全 0；B、I 暂停态 ON/OFF 32 位帧逐字节 0 差异，仿真 50 黄金帧零差异。Memory 252/256、XLR 75.87%、最差 setup +0.338ns，CPU 仍 100MHz。未写 Flash、未提交；L 与九技能完整 12 板矩阵未跑，详见 `HANDOFF.md`。
+
+### 世界渲染去除中途 fence（noMidFence，2026-09-16，纯固件）
+
+`draw_world` 地形后、实体后原本各有一次 `blit_fence()` 强制排空 16 项有序命令队列；队列严格串行保序（仅 Q_IDLE 才 pop 下一条），跨命令 WAR 由命令顺序天然保证，中途 fence 非必需。新增非阻塞 `blit_sample()`（只结算引擎周期账、不排空），全局 `no_midfence=1` 默认开，`.` 键同板切换、报告 `noMidFence=`。同板三段 A/B（RDP2 ON、B@384，`logs/ab_mf3.log`）：FPS 中位 36.03→**37.00**、cpf 27.08→26.49ms、world 24.98→24.39、cpu 9.07→8.47，p00/p05/p15/p03/p0a 等硬件计数全部不变（纯 CPU 调度收益，硬件命令序列与 DDR 访问不变）。暂停态抓帧世界区 y≥44 共 230,400 像素逐像素 0 差异，仅 HUD 帧率数字字形 15 像素（36/37 读数）。切换键勿用 `,`（被 dev.py `--keys` 逗号分隔吞掉），且 `--keys` 只在 `--observe` 窗口发送。alpha 阈值化对 demo B 的 kit 32×32/48×48 敌人无效（每行真半透明），零差异+立即模式+不做 tile 下背景读/写请求数是几何硬下限、p15 短读往返延迟为物理墙；破墙只剩硬件 tile/band 合成（RAM 紧张、需授权）或有损减读（不建议）。详见 `HANDOFF.md`、`docs/ddr-profile.md`。未写 Flash、未提交。
+
+### 命令提交热路径搬到片上 + 几何缓存命中路径（2026-09-17 深夜，纯固件）
+
+ring 每 16 条命令发布尾指针前必须 `sync_cache()`，而本核只译出**整 cache** 冲刷的 `0x500f`——所以任何**每条命令都读改写**的状态放在 `.ddr_bss`，都会每轮被写回 DDR、失效后又重取。本轮把 `r_submitted/r_reclaimed/r_cleaned/r_base/blit_cmds/make_ticks/submit_ticks` 搬到片上 `.bss`；并让 `visual_identity` 把 `cx/cy/offset` 一并存进 `VidGeom`、把 `kit_visual_sprites` 的读取＋校验整体挪进未命中分支（命中只碰 vidcache 一行）。同板同固件冻结 B@384（各 8 稳态块平均）：cpf 24.102→**22.703 ms（−5.8%）**、fps 41.49→**44.05（+6.2%）**，其中搬片上＋命中不回读 **−1.238 ms**（wshad −0.593、wbody −0.648）、每命令计时探针 −0.161 ms。**WORLD 与跨版本逐像素 0 差异**（`logs/audit/ocr_*.bgra`，世界区 230,400 像素），host 世界渲染回归的 commands/pixels 计数逐项不变。per-command 计时探针现由 `prof_cmd`（`~` 键）控制，**默认 0，故 `wmake`/`wsub` 默认报 0**，要这两项先按一次 `~`。详见 `HANDOFF.md`、`docs/ddr-profile.md`。未写 Flash、未提交。
+
+### 排序键缓存（sort_kc，2026-09-17 晚，纯固件）
+
+世界实体排序的两趟 9 位基数排序原先每趟都用 `entity_y()` 重取深度（每元素每帧 4 次大跨步读，敌人落在 OCR、死亡落在 DDR，分发阶段 id 已乱序故命中率极差）。改为在剔除阶段把 18 位键算一次、随 id 用乒乓数组搬过两趟，另去掉剔除循环里对全局 `keys[n]` 的「写后回读」。`]` 键同板切换、报告 `skc=`。同板同固件冻结 demo B@384（各 8 稳态块平均，`logs/ab3_skc_{off,on}.log`）：wsort 2.017→**1.515 ms（−24.9%）**、cpf 24.539→**24.102 ms**、fps 40.75→**41.49（+1.8%）**；wshad/wbody/wmake/wsub/wproj 逐项不变，纯 CPU 收益。暂停冻结态抓帧 **WORLD 0 差异**（`logs/audit/skc3_on2.bgra` vs `skc3_off.bgra`；同态连续两帧 total 0 作对照），仅 HUD 帧率数字字形 25 像素（读数 41/40）。**开关 A/B 必须先读报告里的 `skc=` 再分段采样**——曾出现杂散 UART RX 字节命中 `]` 分支，使开机默认态被翻转。同轮还修掉 `render.c`/`affine.c` 两处**负数左移 UB**，并恢复了自 noMidFence 轮起链不上的主机 `test_world_render`（此前它失败会中断整轮 `test_kit.py`）；WSL 下 `scripts/test_kit.py` ASan+UBSan 严格模式已 EXIT=0 全过。另记录两条被否的路：黑色阴影提前提交填排序空隙**不逐位等价**（`pixel_operator.v` 用无舍入的嵌套 `floor(n/255)`，不同 alpha 叠加次序可差 ±1）；`draw_hud` 并不存在可删的「重复 CPU 文字 pass」（`draw_text` 需 `ui_text=1`，pass1 只画 DMA 几何、pass2 只画文字）。详见 `HANDOFF.md`、`docs/ddr-profile.md`。未写 Flash、未提交。

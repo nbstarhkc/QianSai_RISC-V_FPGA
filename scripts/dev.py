@@ -31,6 +31,7 @@ ap.add_argument('--baud', type=int, default=230400)
 ap.add_argument('--base', default='0x00800000')
 ap.add_argument('--observe', type=float, default=8.0, help='seconds of UART to show')
 ap.add_argument('--attach', action='store_true', help='observe/control the running application; do not build or reload')
+ap.add_argument('--log', type=Path, help='retain UART in this file instead of overwriting logs/dev_uart.log')
 ap.add_argument('--no-build', action='store_true', help='skip gcc, reload the existing .bin')
 ap.add_argument('--grab', action='store_true', help='also request and save a frame')
 ap.add_argument('--out', default=None, help='BMP path for --grab')
@@ -110,6 +111,8 @@ def read_frame(port, deadline):
             match=re.search(r'AUDIT total=([0-9a-f]{8})',diag)
             if match: print('pixel audit mismatches:',int(match.group(1),16))
             s.close()
+            if not match or int(match.group(1),16):
+                raise RuntimeError('Frame pixel audit failed; capture and audit log retained: '+str(out))
             return out, w, h
     s.close()
     print('no complete frame in %.0fs (%d/%s bands)' % (deadline, len(bands), hdr[2] if hdr else '?'))
@@ -201,7 +204,9 @@ if args.observe > 0:
             buf += d
     s.close()
     txt = buf.decode('ascii', errors='replace')
-    (root / 'logs' / 'dev_uart.log').write_text(txt, encoding='utf-8')
+    log_path = args.log if args.log else root / 'logs' / 'dev_uart.log'
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text(txt, encoding='utf-8')
     fps = [int(v, 16) for v in re.findall(r'HW fps=([0-9a-f]{8})', txt)]
     uf = [int(v, 16) for v in re.findall(r'underflow=([0-9a-f]{8})', txt)]
     ax = [int(v, 16) for v in re.findall(r'axi_errors=([0-9a-f]{8})', txt)]
@@ -254,8 +259,9 @@ if args.observe > 0:
 
 if args.grab:
     p, w, h = read_frame(args.port, 25)
-    if p:
-        print('frame %dx%d -> %s' % (w, h, p))
+    if not p:
+        raise RuntimeError('No complete diagnostic frame received')
+    print('frame %dx%d -> %s' % (w, h, p))
 
 
 print('total %.1fs' % (time.time() - t_all))
