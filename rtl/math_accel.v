@@ -6,7 +6,7 @@
    used by the RV32 software fallback; no floating point or inferred RAM.
 
    APB page 0x0300:
-     0x300 signature "VEC1"; 0x304 packed {y,x}; 0x308 speed (starts op).
+     0x300 signature "VEC1"; 0x304 packed {y,x}; 0x30c speed (starts op).
      0x310 status[0]; 0x314 packed {vy,vx}.  A result read stalls APB until
      done and also returns the FSM to idle, so one call is two writes plus one read.
 */
@@ -123,7 +123,12 @@ module math_accel (
                         state<=S_DONE;
                     end else step<=step-1'b1;
                 end
-                S_DONE: ;
+                S_DONE: begin
+                    if(access && pwrite && paddr==8'h04) begin
+                        packed_in<=pwdata;
+                        state<=S_IDLE;
+                    end
+                end
             endcase
             if(access && !pwrite && paddr==8'h14 && state==S_DONE) state<=S_IDLE;
         end

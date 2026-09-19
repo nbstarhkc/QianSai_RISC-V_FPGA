@@ -25,6 +25,7 @@ static void progression(void){
  for(unsigned j=0;j<20;j++)for(unsigned i=0;i<23;i++)kit_upgrade(i);
  kit_open_draft();for(unsigned i=0;i<3;i++)assert(kg.offers[i]==K_MONEY);
  unsigned gold=kg.gold;kit_input('f');assert(kg.gold==gold+50);invariants();
+ kg.attribute[KA_GREED]=150;gold=kg.gold;kit_upgrade(K_MONEY);assert(kg.gold==gold+75);
  fresh();kg.xp=400;kit_step();assert(kg.scene==K_DRAFT&&kg.level==2&&kg.xp==300&&kg.xp_need==150);
  unsigned frame=kg.frame;for(unsigned i=0;i<300;i++)kit_step();assert(kg.frame==frame);
  kit_input('q');assert(kg.scene==K_DRAFT&&kg.frame==frame&&kg.xp==300);
@@ -67,6 +68,38 @@ static void slot_partition(void){
   if(i<KP_PLAYER_MAX)player++;else enemy++;
  }
  assert(player>=2&&enemy==0);invariants();
+ /* Reverse check: full player pool must not block enemy spells in [KP_PLAYER_MAX,KP_MAX). */
+ fresh();
+ for(unsigned i=0;i<KP_PLAYER_MAX;i++){
+  kprojectiles[i].alive=1;kprojectiles[i].skill=KS_BOTHSIDE;kprojectiles[i].life=10;
+  kprojectiles[i].x=kg.x;kprojectiles[i].y=kg.y;kg.alive_shots++;
+ }
+ /* Spawn an enemy that casts skill 9 */
+ int e=kit_spawn(4,kg.x+30*KQ,kg.y);assert(e>=0);
+ kenemies[e].cd=0;kenemies[e].age=10;
+ kit_step();
+ unsigned enemy_casts=0;
+ for(unsigned i=KP_PLAYER_MAX;i<KP_MAX;i++)if(kprojectiles[i].alive&&kprojectiles[i].skill==9)enemy_casts++;
+ assert(enemy_casts>0);
+}
+static void enemy_cursor_regression(void){
+ fresh();
+ /* Fill slots 0..49 */
+ int slots[50];
+ for(unsigned i=0;i<50;i++){slots[i]=kit_spawn(0,kg.x+100*KQ,kg.y);assert(slots[i]==(int)i);}
+ /* Release 27, 12, 5 in arbitrary order */
+ kit_enemy_release(27);kenemies[27].alive=0;
+ kit_enemy_release(12);kenemies[12].alive=0;
+ kit_enemy_release(5);kenemies[5].alive=0;
+ /* Lowest released slot 5 must be reused next */
+ int s1=kit_spawn(0,kg.x+100*KQ,kg.y);assert(s1==5);
+ int s2=kit_spawn(0,kg.x+100*KQ,kg.y);assert(s2==12);
+ int s3=kit_spawn(0,kg.x+100*KQ,kg.y);assert(s3==27);
+ /* Test wrap-around fallback: zero slot 0 directly without release */
+ kenemies[0].alive=0;
+ for(unsigned i=50;i<KE_MAX;i++){int s=kit_spawn(0,kg.x+100*KQ,kg.y);assert(s==(int)i);}
+ /* Tail is saturated, cursor must wrap to find slot 0 */
+ int swrap=kit_spawn(0,kg.x+100*KQ,kg.y);assert(swrap==0);
 }
 static void source_wave_timeline(void){
  fresh();kg.invincible=1;kg.autopilot=1;
@@ -80,4 +113,4 @@ static void source_wave_timeline(void){
  unsigned pending=0;for(unsigned i=0;i<KIT_WAVES;i++)pending+=kg.wave_pending[i];printf("%u\n",pending);
  assert(kg.spawned>100&&kg.frame>=kg.endless_start&&kg.enemy_tier>=24);invariants();
 }
-int main(void){progression();world_coordinates();all_weapons();slot_partition();source_wave_timeline();puts("Kit runtime PASS");return 0;}
+int main(void){progression();world_coordinates();all_weapons();slot_partition();enemy_cursor_regression();source_wave_timeline();puts("Kit runtime PASS");return 0;}

@@ -276,7 +276,7 @@ static void shadow_sprite(uint32_t fb,unsigned type,int32_t x,int32_t y,unsigned
    identity branch of affine_make_cropped: same shifts, clip and source origin. */
 __attribute__((noinline,section(".text.ddr"))) static void enemy_identity(uint32_t fb,const EnemyHot *h,int32_t x,int32_t y,
  unsigned flip,int32_t shear,uint32_t tint,uint32_t add){
- if(software||!affine_present||!identity_fast||!h->w||!h->h||h->w>64||h->h>64){
+ if(software||!affine_present||!identity_fast||!h->w||!h->h||h->w>64||h->h>64||shear!=0){
   transformed(fb,kit_atlas+h->offset/4,h->w,h->h,x,y,h->w*KQ,h->h*KQ,0,flip,shear,tint,add,h->crop);
   return;
  }
@@ -568,7 +568,7 @@ __attribute__((section(".text.ddr"))) static void interface(uint32_t fb,unsigned
  }else if(kg.scene==K_POWER){panel(fb,23,46,594,286);label(fb,196,58,"PERMANENT POWER UPS");label(fb,411,77,"GOLD");num(fb,466,77,ksave.gold);
   for(unsigned i=0;i<14;i++){int cx=40+(int)(i%2)*294,y=102+(int)(i/2)*28;if(i==kg.selection)rect(fb,cx-3,y-4,280,25,0xff354356u);label(fb,cx,y,kit_attributes[i].name);num(fb,cx+150,y,ksave.level[i]);if(ksave.level[i]<kit_powers[i].max_level)num(fb,cx+205,y,kit_powers[i].cost[ksave.level[i]]);else label(fb,cx+205,y,"MAX");}
  }else if(kg.scene==K_DRAFT){panel(fb,24,88,592,200);label(fb,227,102,"CHOOSE AN UPGRADE");
-  for(unsigned i=0;i<3;i++){int cx=40+(int)i*195;if(i==kg.selection)rect(fb,cx,130,178,135,0xff354356u);sprite(fb,kit_offer_icon(kg.offers[i]),cx+69,145,0,0);label(fb,cx+9,192,kit_offer_name(kg.offers[i]));label(fb,cx+18,223,"LEVEL");num(fb,cx+81,223,kit_offer_level(kg.offers[i])+1);}
+  for(unsigned i=0;i<3;i++){int cx=40+(int)i*195;if(i==kg.selection)rect(fb,cx,130,178,135,0xff354356u);sprite(fb,kit_offer_icon(kg.offers[i]),cx+69,145,0,0);label(fb,cx+9,192,kit_offer_name(kg.offers[i]));if(kg.offers[i]<23){label(fb,cx+18,223,"LEVEL");num(fb,cx+81,223,kit_offer_level(kg.offers[i])+1);}}
  }else if(kg.scene==K_CHEST){panel(fb,92,76,456,224);label(fb,231,92,"TREASURE");for(unsigned i=0;i<kg.offer_count;i++){unsigned id=kg.offers[i];int y=119+(int)i*30;sprite(fb,kit_offer_icon(id),116,y-7,0,0);label(fb,160,y,kit_offer_name(id));if(id<9&&kg.active_level[id]==11)label(fb,365,y,"EVOLVE");}label(fb,195,282,"F CLAIM ALL REWARDS");
  }else if(kg.scene==K_PAUSE||kg.scene==K_QUIT){panel(fb,142,92,356,178);label(fb,245,108,kg.scene==K_PAUSE?"PAUSED":"END THIS RUN");
   const char *items[2]={kg.scene==K_PAUSE?"RESUME RUN":"CANCEL",kg.scene==K_PAUSE?"RETURN TO MAIN MENU":"CONFIRM END RUN"};

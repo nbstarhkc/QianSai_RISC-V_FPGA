@@ -73,6 +73,16 @@ module tb_math_accel;
         reset=1; repeat(4) @(negedge clk); reset=0;
         apb_read(8'h00,raw);
         if(raw!==32'h56454331) begin $display("FAIL signature %08x",raw); errors=errors+1; end
+        /* Check unaligned access triggers pslverr */
+        @(negedge clk); psel=1; penable=0; paddr=8'h01; pwrite=0;
+        @(negedge clk); penable=1;
+        @(posedge clk); #1;
+        if(!pslverr) begin $display("FAIL pslverr not asserted on unaligned addr"); errors=errors+1; end
+        @(negedge clk); psel=0; penable=0;
+        /* Check recovery from unread 0x14 in S_DONE */
+        apb_write(8'h04,{16'd0,16'd100}); apb_write(8'h0c,32'd50);
+        repeat(60) @(posedge clk); /* Wait for S_DONE without reading 0x14 */
+        check(100,0,50); /* Overwrite in S_DONE, must recover and succeed */
         check(0,0,1); check(32767,0,32767); check(0,-32768,32767);
         check(32767,32767,32767); check(-32767,-32767,12345); check(16,0,32767);
         for(i=0;i<5000;i=i+1) begin

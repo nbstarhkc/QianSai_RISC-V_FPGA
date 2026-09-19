@@ -76,6 +76,7 @@ void kit_open_draft(void);
 void kit_open_chest(void);
 void kit_collect(unsigned i);
 int kit_spawn(unsigned type,int32_t x,int32_t y);
+void kit_enemy_release(unsigned i);
 int kit_in_view(int32_t x,int32_t y);
 uint64_t kit_enemy_health(unsigned type,uint32_t frame);
 uint32_t kit_enemy_damage(unsigned type,uint32_t frame);

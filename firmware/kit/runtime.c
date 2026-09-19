@@ -174,16 +174,16 @@ static unsigned drop_new(unsigned type,int32_t x,int32_t y,unsigned value){
  }
  kg.saturation++;return KD_MAX;
 }
-unsigned kit_owned(unsigned passive){unsigned n=0;for(unsigned i=0;i<(passive?14u:9u);i++)n+=(passive?kg.passive_level[i]:kg.active_level[i])!=0;return n;}
-unsigned kit_offer_level(unsigned id){return id<9?kg.active_level[id]:id<23?kg.passive_level[id-9]:0;}
-const char *kit_offer_name(unsigned id){return id<9?kit_attacks[id].name:id<23?kit_attributes[id-9].name:"50 COINS";}
-uint16_t kit_offer_icon(unsigned id){return id<9?kit_attacks[id].icon:id<23?kit_attributes[id-9].icon:kit_pickup_sprites[6];}
-static int available(unsigned id,int owned){
+__attribute__((section(".text.ddr"))) unsigned kit_owned(unsigned passive){unsigned n=0;for(unsigned i=0;i<(passive?14u:9u);i++)n+=(passive?kg.passive_level[i]:kg.active_level[i])!=0;return n;}
+__attribute__((section(".text.ddr"))) unsigned kit_offer_level(unsigned id){return id<9?kg.active_level[id]:id<23?kg.passive_level[id-9]:0;}
+__attribute__((section(".text.ddr"))) const char *kit_offer_name(unsigned id){return id<9?kit_attacks[id].name:id<23?kit_attributes[id-9].name:"50 COINS";}
+__attribute__((section(".text.ddr"))) uint16_t kit_offer_icon(unsigned id){return id<9?kit_attacks[id].icon:id<23?kit_attributes[id-9].icon:kit_pickup_sprites[6];}
+__attribute__((section(".text.ddr"))) static int available(unsigned id,int owned){
  unsigned lv=kit_offer_level(id),cap=id<9?11u:kit_attributes[id-9].count;
  if(lv>=cap || (owned&&!lv))return 0;
  return lv || kit_owned(id>=9)<6;
 }
-static void finish(unsigned scene){kg.scene=(uint8_t)scene;kg.keys=0;ksave.gold+=kg.gold;}
+__attribute__((section(".text.ddr"))) static void finish(unsigned scene){kg.scene=(uint8_t)scene;kg.keys=0;ksave.gold+=kg.gold;}
 void kit_damage_player(unsigned damage){
  if(kg.scene!=K_RUN || kg.invincible)return;
  uint64_t scaled=(uint64_t)damage*(unsigned)max32(kg.attribute[KA_ARMOR],1)/100u;
@@ -211,7 +211,7 @@ void kit_damage_enemy(unsigned i,unsigned damage,unsigned buff){
  }else{e->hp-=damage;if(buff==1)e->burn=186;else if(buff==2)e->slow=180;else if(buff==3)e->freeze=120;}
 }
 __attribute__((section(".text.ddr"))) int kit_upgrade(unsigned id){
- if(id==K_MONEY){kg.gold+=50;return 1;}
+ if(id==K_MONEY){kg.gold+=(50u*(unsigned)max32(1,kg.attribute[KA_GREED])+50u)/100u;return 1;}
  if(id>=23)return 0;
  if(kg.active_level[KS_CIRCULARMOTION])kg.cooldown[KS_CIRCULARMOTION]=1;
  if(id<9 && kg.active_level[id]==11 && !kg.evolved[id] && kg.passive_level[kit_attacks[id].mix]){
@@ -250,7 +250,7 @@ void kit_collect(unsigned i){
  else if(d.type==2)kg.hp=(int16_t)min32(kg.maxhp,kg.hp+20);
  else if(d.type==3)kit_open_chest();
  else if(d.type==4){for(unsigned j=0;j<KD_MAX;j++)if(kdrops[j].alive&&kdrops[j].type<2)kdrops[j].pull=1;}
- else kg.gold+=50;
+ else kg.gold+=(50u*(unsigned)max32(1,kg.attribute[KA_GREED])+50u)/100u;
 }
 int kit_spawn(unsigned type,int32_t x,int32_t y){
  if(type>=KIT_ENEMIES)return -1;

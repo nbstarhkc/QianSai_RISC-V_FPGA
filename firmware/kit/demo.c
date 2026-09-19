@@ -95,13 +95,13 @@ void kit_demo_begin(unsigned mode){
   kg.alive_drops=KD_MAX;
  }else if(mode==5){
   /* Frozen mixed XP field for identical-frame legacy/cached rendering A/B. */
-  kg.frame=10000;
+  kg.frame=10000;kg.enemy_tier=kg.frame/K_GROWTH_FRAMES;
   for(unsigned i=0;i<256;i++)kit_spawn(21+i%3,(kg.cam_x+20+(int)(i%16)*40)*KQ,(kg.cam_y+52+(int)(i/16)*17)*KQ);
   for(unsigned i=0;i<KD_MAX;i++)kdrops[i]=(KDrop){(kg.cam_x+(int)(i%32)*21)*KQ+73,
    (kg.cam_y-4+(int)(i/32)*24)*KQ+121,40,1,(uint8_t)(i&1),0};
   kg.alive_drops=KD_MAX;
  }else if(mode==4){
-  kg.frame=10000;kg.active_level[KS_RANDOM]=11;kg.evolved[KS_RANDOM]=1;
+  kg.frame=10000;kg.enemy_tier=kg.frame/K_GROWTH_FRAMES;kg.active_level[KS_RANDOM]=11;kg.evolved[KS_RANDOM]=1;
   for(unsigned i=0;i<256;i++)kit_spawn(21+i%3,(kg.cam_x+20+(int)(i%16)*40)*KQ,(kg.cam_y+52+(int)(i/16)*17)*KQ);
   for(unsigned i=0;i<12;i++){
    KProjectile *p=&kprojectiles[i];p->alive=1;p->skill=KS_RANDOM;p->life=18;
@@ -119,7 +119,7 @@ void kit_demo_begin(unsigned mode){
    kit_visual_shot(i);
   }
  }else{
-  kg.frame=10000;
+  kg.frame=10000;kg.enemy_tier=kg.frame/K_GROWTH_FRAMES;
   for(unsigned i=0;i<KE_MAX;i++){
    int e=kit_spawn(21+i%3,(kg.cam_x+18+(int)(i%24)*26)*KQ,(kg.cam_y+55+(int)(i/24)*17)*KQ);
    if(e>=0){kenemies[e].vx=i&1?-1:1;kenemy_phase[e]=(uint16_t)(i*237);}

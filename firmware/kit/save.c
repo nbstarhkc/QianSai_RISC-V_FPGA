@@ -36,7 +36,7 @@ int kit_save_load(void){
  flash_ok=1;last_slot=-1;last_sequence=0;
  uint8_t b[SAVE_BYTES];
  for(unsigned slot=0;slot<SAVE_RECORDS;slot++){
-  if(!read_record(slot,b))return -1;
+  if(!read_record(slot,b))continue;
   if(!valid(b))continue;
   uint32_t seq=get32(b+8);
   if(last_slot<0||(int32_t)(seq-last_sequence)>0){last_slot=(int)slot;last_sequence=seq;ksave.gold=get32(b+12);ksave.unlocked=b[16];for(unsigned i=0;i<14;i++)ksave.level[i]=b[17+i];}
