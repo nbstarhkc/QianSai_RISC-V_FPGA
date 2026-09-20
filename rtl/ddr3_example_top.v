@@ -46,6 +46,11 @@ parameter                       AXI_DATA_WIDTH     = `AXI_DATA_WIDTH
    // Clock and reset ports
    input                              axi_clk,      
    input                              core_clk,     // CORE CLK @ 100MHz
+   input                              usb_clk48,
+   input                              usb_locked,
+   input                              usb_dp_in, usb_dm_in,
+   output                             usb_dp_out, usb_dm_out,
+   output                             usb_dp_oe, usb_dm_oe,
    input                              sdram_clk,    // SDRAM CK @ 400MHz
    input                              rx_cal_clk,   // SDRAM CK @ 400MHz
    input                              tx_cal_clk,   // SDRAM CK @ 400MHz
@@ -420,9 +425,21 @@ wire [1:0] shared_rresp, video_rresp;
 wire [31:0] blit_prdata, video_prdata;
 wire blit_error, video_error;
 wire video_select=apb_paddr[15:8]==8'h01;
-assign apb_prdata=video_select ? video_prdata : blit_prdata;
-assign apb_pslverror=video_select ? video_error : blit_error;
-assign apb_pready=1'b1;
+wire usb_select=apb_paddr[15:8]==8'h02;
+wire [31:0] usb_prdata;
+wire usb_pready, usb_error, usb_oe;
+assign apb_prdata=usb_select ? usb_prdata : video_select ? video_prdata : blit_prdata;
+assign apb_pslverror=usb_select ? usb_error : video_select ? video_error : blit_error;
+assign apb_pready=usb_select ? usb_pready : 1'b1;
+assign usb_dp_oe=usb_oe;
+assign usb_dm_oe=usb_oe;
+usb_gamepad_host usb_host (
+ .pclk(core_clk),.uclk(usb_clk48),.reset(soc_reset),.locked(usb_locked),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel && usb_select),.penable(apb_penable),
+ .pwrite(apb_pwrite),.pwdata(apb_pwdata),.prdata(usb_prdata),
+ .pready(usb_pready),.pslverror(usb_error),.dp_in(usb_dp_in),.dm_in(usb_dm_in),
+ .dp_out(usb_dp_out),.dm_out(usb_dm_out),.oe(usb_oe)
+);
 
 soc u_sapphire_soc(
     .userInterruptA(dma_irq),
@@ -562,7 +579,7 @@ soc u_sapphire_soc(
 
 blit_dma_v2 u_blit_dma(
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
-    .paddr(apb_paddr), .psel(apb_psel && !video_select), .penable(apb_penable), .pwrite(apb_pwrite),
+    .paddr(apb_paddr), .psel(apb_psel && !video_select && !usb_select), .penable(apb_penable), .pwrite(apb_pwrite),
     .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(), .pslverror(blit_error),
     // 应用中心：镜像选择/重配置触发（寄存器 0xb4）接到配置控制器
     .o_boot_cbsel(cfg_CBSEL), .o_boot_config(cfg_CONFIG), .i_cfg_error_n(cfg_ERROR),

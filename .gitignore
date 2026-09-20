@@ -9,6 +9,10 @@
 /work_syn/
 /work_pnr/
 /work_dbg/
+/work_usb/
+/interface_check/
+/logs_usb_*.txt
+/logs_tb_*.txt
 /work_pt/
 /ooc/
 
