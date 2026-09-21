@@ -22,7 +22,9 @@ APB 页从 8'h02 改到 8'h04（8'h02 是 PER1、8'h03 是向量加速器）。
 板端 `usb_pad=1`、大厅报告带 `pad`/`pst`，但当前接收器未在线
 （USB 状态机停在 ATTACH 重试、D+/D- 无设备上拉、报告数 0），需要现场确认接线。
 细节与许可说明见 [USB 手柄接入记录](game_center/docs/usb-gamepad-20260920.md)。
-本轮未写应用/配置 Flash。
+本轮已写 Flash（配置 899 585 B @0、应用 4 854 508 B @0x200000，均读回一致，
+Flash 启动自检与 35 份报告全过），并已提交推送：`c53d16d` 在 `origin/main`
+与 `origin/feature/game-center`。
 
 **硬件浮点 + 32 KiB 片上 RAM 已上板（2026-09-20 前一段）。** CPU 为 RV32IMFD 100 MHz，
 16 KiB 四路指令缓存。rRootage 同关持续开火 35 秒的战斗帧率中位数从 15 提升到 43 FPS，

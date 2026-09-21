@@ -2,6 +2,15 @@
 
 ## 2026-09-21：手柄按键补全 + 板载按键移除 + 操作说明（最新）
 
+**收尾：Flash 已写、已推送。** 应用 4 854 508 B @0x200000、配置 899 585 B @0
+（含 32 KiB OCR 启动器与 USB/64 槽环 RTL），两者写入后独立读回完全一致；
+Flash→DDR→OCR 启动、8 项自检、35 份大厅/游戏报告全过，欠载/AXI 零
+（`logs/flash_20260921_133324/`、`logs/flash_boot_uart.log`）。提交 `c53d16d`
+已推送 `origin/main` 与 `origin/feature/game-center`。注意 GitHub 的
+20.205.243.166 在本地网络不可达，本次用
+`git -c http.curloptResolve=github.com:443:140.82.112.3` 走可达的 US 端点推送。
+物理断电冷启动仍建议现场按一次复位验证。
+
 ### 同日追加：全工程复查（bug + 大优化）
 
 复查记录 `game_center/docs/review-20260921.md`。同板同关战斗 FPS 中位

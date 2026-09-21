@@ -85,7 +85,10 @@
   **LGPL-2.1**；对外分发前必须确认。
 - main/Kit 固定 384 敌人本轮实测 58..59 FPS（改前 54..58），五款回归
   `logs/gc_controls_rr_ring64.json` 全 PASS，欠载/AXI 全零；栈检查
-  `logs/rr_ring64_stack.json`。应用/配置 Flash 未写，断电回旧版本。
+  `logs/rr_ring64_stack.json`。**应用/配置 Flash 已写**（配置 899 585 B @0、
+  应用 4 854 508 B @0x200000，写入后独立读回一致，Flash 启动 8 项自检与
+  35 份报告全过、欠载/AXI 零）；提交 `c53d16d` 已推送 `origin/main` 与
+  `origin/feature/game-center`。断电磁启动仍建议现场验证一次。
 
 ## 上一段结论：FPU 与 32 KiB OCR（2026-09-20）
 
