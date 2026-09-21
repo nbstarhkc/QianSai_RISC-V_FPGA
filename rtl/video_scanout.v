@@ -141,11 +141,22 @@ wire [7:0] src_beat=src_col[9:2];       // 0..159
 reg  [1:0] src_lane;                    // delayed to match line_word's latency
 wire [BANK_BITS-1:0] src_bank=src_row[BANK_BITS-1:0];
 wire bank_good=ready[src_bank] && ready_row[src_bank]==src_row && ready_epoch[src_bank]==epoch;
-reg [127:0] line_ram[0:LINE_BANKS*256-1]; // {bank,beat[7:0]}: 160 beats per line
-reg [127:0] line_word;
-wire [31:0] pixel_sel=line_word>>{src_lane,5'b0};
-always @(posedge pixel_clk) line_word<=line_ram[{src_bank,src_beat}];
-assign rgb=de ? (pixel_good ? pixel_sel[23:0] : (enabled ? 24'hff00ff : 24'h000000)) : 24'h000000;
+// HDMI needs only RGB. Split each 160-beat row into 128+32 so block RAM does
+// not reserve 256 beats per row; both read ports retain one-cycle latency.
+reg [95:0] line_main[0:LINE_BANKS*128-1];
+reg [95:0] line_tail[0:LINE_BANKS*32-1];
+reg [95:0] main_word,tail_word;
+reg src_tail;
+wire [95:0] line_word=src_tail ? tail_word : main_word;
+wire [23:0] pixel_sel=src_lane==0 ? line_word[23:0] :
+                       src_lane==1 ? line_word[47:24] :
+                       src_lane==2 ? line_word[71:48] : line_word[95:72];
+always @(posedge pixel_clk) begin
+ main_word<=line_main[{src_bank,src_beat[6:0]}];
+ tail_word<=line_tail[{src_bank,src_beat[4:0]}];
+ src_tail<=src_beat[7];
+end
+assign rgb=de ? (pixel_good ? pixel_sel : (enabled ? 24'hff00ff : 24'h000000)) : 24'h000000;
 always @(posedge pixel_clk) begin
  if(pixel_reset) begin
   x<=0; y<=V_ACTIVE; epoch<=0; front_base<=FB0; enabled<=0;
@@ -225,7 +236,12 @@ wire [31:0] row_off={21'b0,next_row,11'b0}+{23'b0,next_row,9'b0};
 wire line_done=state==2 && rvalid && beat_idx==159 && beat_in_burst==31;
 wire finish_error=line_done && (line_error || rresp!=0 || !rlast);
 always @(posedge clk) begin
- if(state==2 && rvalid) line_ram[{fetching_row[BANK_BITS-1:0],beat_idx}]<=rdata;
+ if(state==2 && rvalid) begin
+  if(beat_idx[7]) line_tail[{fetching_row[BANK_BITS-1:0],beat_idx[4:0]}]<=
+    {rdata[119:96],rdata[87:64],rdata[55:32],rdata[23:0]};
+  else line_main[{fetching_row[BANK_BITS-1:0],beat_idx[6:0]}]<=
+    {rdata[119:96],rdata[87:64],rdata[55:32],rdata[23:0]};
+ end
  if(reset) begin
   state<=0; araddr<=0; beat_in_burst<=0; beat_idx<=0; line_error<=0;
   request_meta<=0; request_sync<=0; request_seen<=0;

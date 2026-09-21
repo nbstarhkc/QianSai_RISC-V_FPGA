@@ -1,0 +1,128 @@
+/* Original branch state machine, main's input/present and a bounded clock.
+ * The 16 ms game tick and original boss/BulletML/player update order remain. */
+#ifdef RR_HOST_TEST
+void rr_test_stage(int stage,int md){rr_begin_stage(stage,md);g_status=ST_INGAME;}
+#endif
+int rr_game_main(void)
+{
+    blit2_init();
+    if(rr_assets_load()) return 1;
+    boss_barrage_table_board();
+    d2_bg_cells_bake(250,200,20,100);
+    for(int i=0;i<BG_PLANES;i++)
+        g_bg_tiles[i]=d2_bg_tile_make(i==0?NULL:g_bg[i].cell,g_bg[i].alpha,250,200,20,5,7,13);
+    foe_pools_init();foe_init_tables();foe_init();frag_init();
+    mode=RR_MODE;g_aim_use_player=1;player_init(mode);initShots();
+    g_foe_ship_hit=player_foe_hit;
+    baseSize[0]=Q(0.4);baseSize[1]=Q(0.36);baseSize[2]=Q(0.3);
+    title_grid_init();rr_init_title();
+    uint32_t previous=blit2_hal_tick(),remainder=0;
+    unsigned frame=0,logic=0;
+    rr_printf("[rr] ready: 40 stages, 4 modes, 68 barrages\n");
+    for(;;){
+        RrInput in=rr_poll();
+        if(in.back) return 0;
+        if(in.ch=='r') { rr_begin_stage(g_actual_stage,g_actual_mode);g_status=ST_INGAME; }
+        if(in.ch=='t') { rr_init_title(); }
+        /* n/m/j/o/b drive the descriptor-path diagnostics (see rr_board.h). */
+        if(in.ch) rr_diag_key(in.ch);
+        if(in.rebase){previous=blit2_hal_tick();remainder=0;}
+        g_in_dx=((in.pad&2)!=0)-((in.pad&1)!=0);
+        g_in_dy=((in.pad&8)!=0)-((in.pad&4)!=0);
+        g_in_btn|=(in.rise&16)!=0;g_in_btn2|=(in.rise&32)!=0;
+        player_set_input(g_in_dx,g_in_dy,(in.pad&16)!=0);
+        uint32_t now=blit2_hal_tick(),delta=now-previous;previous=now;
+        if(delta>8000000u)delta=8000000u;
+        remainder+=delta;
+        unsigned steps=remainder/1600000u;
+        remainder%=1600000u;
+        for(unsigned step=0;step<steps;step++,logic++){
+        g_sec_t=sec_clock();
+        switch (g_status) {
+        case ST_TITLE:
+            if (g_in_btn) {                       /* 原版 moveTitleMenu 的 PAD_BUTTON1 分支 */
+                if (g_slcStg == QUIT_STAGE_NUM) {
+                    return 0;                    /* Quit returns to the shared launcher. */
+                } else if (g_slcStg < 0) {
+                    g_slcMode = MODE_NUM + g_slcStg;   /* 选的是模式格：切模式 */
+                    rr_title_demo(g_slcStg);
+                } else {
+                    rr_begin_stage(g_slcStg, g_slcMode);
+                    g_status = ST_INGAME;
+                }
+            } else {
+                /* 原版 moveTitleMenu：方向键在格子上移动（含模式格），换格重起演示 */
+                int bs = g_slcStg;
+                static int pdx, pdy;
+                /* 方向输入（键盘 WASD / 手柄左摇杆、十字键）保留原版格子导航。
+                   板载 KEY2/KEY4 已按用户要求移除。 */
+                if (g_in_dy > 0 && !pdy) {
+                    if (g_slcStg < STAGE_NUM - SAME_RANK_STAGE_NUM) g_slcStg += SAME_RANK_STAGE_NUM;
+                    else if (g_slcStg == QUIT_STAGE_NUM) g_slcStg = -MODE_NUM;
+                    else g_slcStg = QUIT_STAGE_NUM;
+                } else if (g_in_dy < 0 && !pdy) {
+                    if (g_slcStg >= 0) g_slcStg -= SAME_RANK_STAGE_NUM;
+                    else g_slcStg = QUIT_STAGE_NUM;
+                } else if (g_in_dx > 0 && !pdx) {
+                    if (g_slcStg >= 0) {
+                        if ((g_slcStg % SAME_RANK_STAGE_NUM) < SAME_RANK_STAGE_NUM - 1 &&
+                            g_slcStg != QUIT_STAGE_NUM) g_slcStg++;
+                    } else if (g_slcStg < -1) g_slcStg++;
+                } else if (g_in_dx < 0 && !pdx) {
+                    if (g_slcStg >= 0) {
+                        if ((g_slcStg % SAME_RANK_STAGE_NUM) > 0 && g_slcStg != QUIT_STAGE_NUM) g_slcStg--;
+                    } else if (g_slcStg > -MODE_NUM) g_slcStg--;
+                }
+                pdx = g_in_dx; pdy = g_in_dy;
+                if (g_slcStg != bs) { rr_title_demo(g_slcStg); g_titleCnt = 0; }
+                if (g_in_btn2) {          /* 原版 PAD_BUTTON2：循环切模式 */
+                    g_slcMode = (g_slcMode + 1) % MODE_NUM;
+                    rr_title_demo(g_slcStg);
+                    g_titleCnt = 0;
+                }
+            }
+            g_titleCnt++;
+            break;
+        case ST_INGAME:
+            if (gameOver) { g_status = ST_GAMEOVER; g_goCnt = 0; }
+            else if (boss.state >= DESTROIED_END) { g_status = ST_CLEAR; g_clearCnt = 0; }
+            break;
+        case ST_GAMEOVER:
+            if (g_goCnt > 900 || (g_goCnt > 128 && g_in_btn)) {
+                rr_init_title();
+                g_status = ST_TITLE;
+            }
+            g_goCnt++;
+            break;
+        case ST_CLEAR:
+            if (g_clearCnt > 150 || (g_clearCnt > 60 && g_in_btn)) {
+                rr_init_title();
+                g_status = ST_TITLE;
+            }
+            g_clearCnt++;
+            break;
+        }
+
+            g_in_btn=g_in_btn2=0;
+            SECU(0);
+            g_shell_status=g_status;
+            g_foe_ship_hit=(g_status==ST_INGAME)?player_foe_hit:0;
+            if(g_status==ST_INGAME||g_status==ST_CLEAR){
+                player_move(1);player_move_lasers();moveShots();
+            }
+            SECU(1);
+            moveBoss();SECU(2);
+            foe_move_all((int)logic);SECU(3);
+            frag_move();SECU(4);
+            bg_move();
+        }
+        rr_frame_begin();
+        g_back_fb=0; /* blit2_fb() names the safe back buffer selected by main. */
+        render_frame();rr_frame_end();
+        if((frame++%60)==0){
+            int bullets=0;
+            for(int i=0;i<FOE_MAX;i++)if(foe_live_flag[i]&&foes[i].spc!=BATTERY)bullets++;
+            rr_telemetry(frame,logic,g_status,g_actual_stage,g_actual_mode,ship.x,ship.y,boss.shield,laserWidth,bullets);
+        }
+    }
+}

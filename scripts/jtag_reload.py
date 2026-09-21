@@ -29,7 +29,15 @@ def execute(script, log_path, timeout=120):
     log_path=Path(log_path);log_path.parent.mkdir(parents=True,exist_ok=True)
     cfg=log_path.with_suffix('.cfg');cfg.write_text(setup()+script,encoding='ascii')
     ocd=Path(os.environ['EFINITY_HOME'])/'debugger/openocd/bin/openocd.exe'
-    result=subprocess.run([str(ocd),'-f',str(cfg)],cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=timeout)
+    try:
+        result=subprocess.run([str(ocd),'-f',str(cfg)],cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        # communicate() returns bytes on timeout even with text=True. Keep the
+        # partial transcript instead of leaving a previous successful log here.
+        def decoded(value):
+            return value.decode('utf-8',errors='replace') if isinstance(value,bytes) else (value or '')
+        log_path.write_text(decoded(exc.stdout)+decoded(exc.stderr)+'\nJTAG TIMEOUT\n',encoding='utf-8')
+        raise
     log=result.stdout+result.stderr;log_path.write_text(log,encoding='utf-8')
     if result.returncode or 'Target successfully examined' not in log or 'Error:' in log:
         raise RuntimeError('JTAG operation failed:\n'+log[-3000:])
@@ -61,7 +69,7 @@ load_image {%s} 0xf9001000 bin
 resume 0xf9001000
 sleep 10
 halt
-set marker [lindex [read_memory 0xf900fe00 32 1] 0]
+set marker [lindex [read_memory 0xf9007e00 32 1] 0]
 if {$marker != 0xcac40001} { error "Cache flush trampoline did not complete" }
 set video [lindex [read_memory 0xf8100104 32 1] 0]
 set engine [lindex [read_memory 0xf8100004 32 1] 0]

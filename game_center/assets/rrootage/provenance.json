@@ -1,0 +1,10 @@
+{
+  "source": "96c5f77:deliver_bootcenter/game.bin",
+  "image_sha256": "6b351bab9e224a3c77f27aff723ff8389e28d5f6c35fb61440b73ffb7fcc13b0",
+  "atlas_cells": 85,
+  "barrage_files": 68,
+  "assets": {
+    "atlas.bin": "eab5ea4efd5855edfde2e0ce96f8e67b7ea60e83a8026682222d7017e10edebe",
+    "barrage.bin": "74fcc8da07e6d43b7d95eabbe054993ea85dd940129ffeec4c4ad09f621302af"
+  }
+}

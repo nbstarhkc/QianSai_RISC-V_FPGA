@@ -6,6 +6,10 @@
 #define TILE_COLS 80u
 #define TILE_ROWS 64u
 #define TILE_STRIDE (TILE_COLS*4u)
+/* Tile recording is pure CPU bookkeeping (the engine never reads this list), so
+   it lives in the high DDR scratch region rather than taking 300 KiB of the
+   five-megabyte window the affine engine can address. */
+#define GCRAM __attribute__((section(".gcram")))
 extern uint32_t tile_present,tile_enabled,tile_recording;
 extern uint32_t tile_commands,tile_references,tile_fallbacks;
 /* Last complete world frame, unlike the averaged world_ticks report. */

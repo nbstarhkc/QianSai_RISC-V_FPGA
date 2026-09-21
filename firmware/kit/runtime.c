@@ -587,6 +587,14 @@ __attribute__((section(".text.ddr"))) void kit_start(uint8_t character,uint8_t s
 }
 __attribute__((section(".text.ddr"))) void kit_init(uint32_t seed){zero(&kg,sizeof(kg));zero(&ksave,sizeof(ksave));ksave.unlocked=1;ksave.gold=5000;kg.random=seed;kit_start(0,0);kg.scene=K_MAIN;}
 void kit_set_keys(uint8_t mask){kg.keys=mask&15u;}
+/* Analogue vector, Q8 screen space. Clamped to unit magnitude so a stick held
+   into a corner cannot move faster than a stick pushed straight ahead. */
+void kit_set_analog(int16_t ax,int16_t ay){
+ int32_t x=ax,y=ay,mag=x*x+y*y;
+ if(mag>(int32_t)KQ*KQ){unsigned d=kit_isqrt((unsigned)mag);
+  if(d){x=x*KQ/(int32_t)d;y=y*KQ/(int32_t)d;}else{x=y=0;}}
+ kg.analog_x=(int16_t)x;kg.analog_y=(int16_t)y;
+}
 void kit_step(void){
  if(kg.notice_timer)kg.notice_timer--;
  if(kg.scene!=K_RUN)return;
@@ -604,8 +612,17 @@ void kit_step(void){
   }
   dx=(fx>0)-(fx<0);dy=(fy>0)-(fy<0);
  }
- int32_t speed=kg.attribute[KA_MOVESPEED]*32*KQ/(20*60);if(dx&&dy)speed=speed*181/256;
- kg.x=clamp(kg.x+dx*speed,16*KQ,(KIT_MAP_W-16)*KQ);kg.y=clamp(kg.y+dy*speed,24*KQ,(KIT_MAP_H-24)*KQ);if(dx)kg.facing=dx<0;
+ int32_t speed=kg.attribute[KA_MOVESPEED]*32*KQ/(20*60);
+ int32_t mvx,mvy;
+ if(kg.analog_x||kg.analog_y){
+  /* 360-degree movement: the vector already carries both direction and
+     magnitude, so no diagonal correction is needed. */
+  mvx=(int32_t)kg.analog_x*speed/KQ;mvy=(int32_t)kg.analog_y*speed/KQ;
+ }else{
+  int32_t s=(dx&&dy)?speed*181/256:speed;
+  mvx=dx*s;mvy=dy*s;
+ }
+ kg.x=clamp(kg.x+mvx,16*KQ,(KIT_MAP_W-16)*KQ);kg.y=clamp(kg.y+mvy,24*KQ,(KIT_MAP_H-24)*KQ);if(mvx)kg.facing=mvx<0;
  camera();
  if(kg.frame%60u==0)kg.hp=(int16_t)min32(kg.maxhp,kg.hp+kg.attribute[KA_RECOVERY]);
  cpu_stage(0,&stamp);

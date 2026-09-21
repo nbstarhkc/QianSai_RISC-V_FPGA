@@ -107,6 +107,9 @@ uint32_t no_midfence=1;         /* 1: non-blocking phase samples keep the 16-dee
 uint32_t write_pipe2;           /* WRP2: two outstanding non-fill write bursts */
 static uint32_t cfg_shadow[37] KDDR,cfg_valid[2] KDDR;   /* legacy APB cfg path only; ring DMA bypasses it */
 static uint32_t affine_dirty;
+/* Call after fenced CPU texture uploads. Reloading any affine texture clears
+ * every hardware cache tag, including sources reused by another game. */
+__attribute__((section(".text.ddr"))) void blit_textures_changed(void){affine_dirty=1;}
 /* DDR command ring: descriptors live in cached DDR (.ddr_bss). The fetcher is a
    continuous circular DMA: software programs 0xb0=base once and raises the
    absolute producer tail (0xb4) after cleaning; hardware wraps over SLOTS and
@@ -116,7 +119,10 @@ static uint32_t affine_dirty;
    so all 16 slots alias the SAME sets of the 4 KiB 1-way D-cache; the streaming
    ring then costs just 5 cache lines instead of evicting the game working set.
    The hardware computes slot addresses as base + slot*4096. */
-#define RING_SLOTS 16u                 /* mask = SLOTS-1; matches RING_SLOTS_HW */
+/* Depth matches RING_SLOTS_HW in blit_queue.v. 64 sparse slots keep the CPU
+   from blocking on the engine during command-heavy scenes (rRootage); the
+   array is NOLOAD and lives in the 5 MiB DDR window with the application. */
+#define RING_SLOTS 64u                 /* mask = SLOTS-1; matches RING_SLOTS_HW */
 static uint32_t ring_buf[RING_SLOTS][1024]
  __attribute__((section(".ddr_bss"),aligned(4096)));
 /* Ring bookkeeping and the command counter are read-modify-written once per
@@ -133,6 +139,10 @@ static void ring_flush_all(void);     /* forward: used by blit_fence above */
 /* Command count only (no per-command timing: mtime reads perturbed the hot
    submit path by several ms). */
 uint32_t blit_cmds;
+/* Diagnostics: how often the ring publishes a whole-D-cache flush, and how
+   often a producer stalls because all 16 slots were still executing. */
+uint32_t ring_flushes,ring_stalls;
+uint32_t ring_flush_ticks;   /* CLINT ticks spent in the whole-D-cache publish */
 static void config(unsigned address,uint32_t value){
  unsigned i=address>>2,bit=1u<<(i&31u);
  if(!queue_present || !(cfg_valid[i>>5]&bit) || cfg_shadow[i]!=value){
@@ -230,11 +240,20 @@ __attribute__((section(".text.ddr")))
 static uint32_t* ring_slot(void){
  if(r_submitted-r_reclaimed >= RING_SLOTS){
   uint32_t t=tick();
+  ring_stalls++;
+  /* The readable progress counter is the only value that must be polled
+     tightly; a peripheral read costs ~16 cycles idle but becomes very
+     expensive while the engine is saturating DDR (measured on rRootage:
+     two reader accesses plus a timer read per spin dominated the stall).
+     Keep the fault and timeout checks, but sample them every 8th spin. */
+  uint32_t spins=0;
   while(r_submitted-r_reclaimed >= RING_SLOTS){
    uint32_t done=B(0x64)-r_base;
    if(done>r_reclaimed)r_reclaimed=done;
-   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
-   if(tick()-t>200000000u) fail(8);
+   if(!(++spins&7u)){
+    if(B(0x58)&0x200u) fail(0x200u|B(0x68));
+    if(tick()-t>200000000u) fail(8);
+   }
   }
   stage_eng[0]+=tick()-t;   /* diag: cycles stalled waiting for a free ring slot */
  }
@@ -247,16 +266,23 @@ __attribute__((section(".text.ddr")))
 static void ring_commit(void){
  r_submitted++;
  if((r_submitted & (RING_SLOTS-1u))==0u){
+  uint32_t t=tick();
   sync_cache(); barrier();
   B(0xb4)=r_submitted; barrier();
   r_cleaned=r_submitted;
+  ring_flushes++;
+  ring_flush_ticks+=tick()-t;
  }
 }
 /* Frame fence: the tail is already current; wait for the engine to finish every
    command produced this frame (matches the legacy APB blit_fence ordering). */
 __attribute__((section(".text.ddr")))
 static void ring_flush_all(void){
- if(r_cleaned!=r_submitted){ sync_cache(); barrier(); B(0xb4)=r_submitted; barrier(); r_cleaned=r_submitted; }
+ if(r_cleaned!=r_submitted){
+  uint32_t t=tick();
+  sync_cache(); barrier(); B(0xb4)=r_submitted; barrier(); r_cleaned=r_submitted;
+  ring_flushes++; ring_flush_ticks+=tick()-t;
+ }
  uint32_t target=r_base+r_submitted,t=tick();
  while(B(0x64)!=target){
   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
@@ -355,8 +381,20 @@ void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t 
 uint32_t triple_buffer;
 static uint32_t present_target,present_active;
 void present_wait(void){
- uint32_t t=tick();uart_service();
- while(V(4)&2){uart_service();if(tick()-t>100000000u)fail(4);}
+ uint32_t t=tick();uart_service();uint32_t rearmed=0;
+ while(V(4)&2){
+  uart_service();
+  if(tick()-t>100000000u){
+   /* A flip can lose its vblank window if the CPU was stopped in between (a
+      JTAG frame dump halts the core for seconds) or if a request lands exactly
+      on a boundary. Re-issue it once instead of killing the machine: the game
+      center must survive a diagnostic capture, and a genuinely stuck flip still
+      fails on the second timeout. */
+   if(rearmed++)fail(4);
+   if(present_active){V(8)=present_target;barrier();V(0x0c)=1;barrier();}
+   t=tick();
+  }
+ }
  if(present_active&&V(0x10)!=present_target)fail(5);
  present_active=0;
 }

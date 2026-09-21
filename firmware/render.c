@@ -3,6 +3,7 @@
 #include "game.h"
 #include "tile.h"
 #include "locale/font_zh.h"
+#include "locale/font_big.h"
 #include "kit/visual.h"
 #include "kit/demo.h"
 #include "kit/scene_assets.h"
@@ -46,9 +47,10 @@ static unsigned ui_text,software,force_software;
 uint32_t gpu_text=1,lightning_slices=1,gem_cache=1;
 uint32_t diag_enemy_marker_us=0,diag_enemy_render_us=0,diag_enemy_visible_sum=0,diag_frames=0;
 static uint32_t ascii_pixels[sizeof(font_bits)/sizeof(font_bits[0])][64]
- __attribute__((section(".ddr_bss"),aligned(64)));
+ __attribute__((section(".font_bss"),aligned(64)));
 __attribute__((section(".text.ddr"))) void text_gpu_init(void){
  zh_texture_init();
+ zh_big_texture_init();
  for(unsigned i=0;i<sizeof(font_bits)/sizeof(font_bits[0]);i++)
   for(unsigned y=0;y<8;y++)for(unsigned x=0;x<8;x++)
    ascii_pixels[i][y*8+x]=(font_bits[i][y]&(0x80u>>x))?0xffffffffu:0;
@@ -108,6 +110,29 @@ __attribute__((section(".text.ddr"))) void draw_text(uint32_t fb,uint32_t x,uint
 __attribute__((section(".text.ddr"))) void draw_num(uint32_t fb,uint32_t x,uint32_t y,uint32_t v,uint32_t color){
  char s[12],r[12];unsigned n=0;do{r[n++]=(char)('0'+v%10);v/=10;}while(v);for(unsigned i=0;i<n;i++)s[i]=r[n-1-i];s[n]=0;draw_text(fb,x,y,s,color);
 }
+/* Raw ASCII text for the game-center hub: identical glyphs to draw_text but it
+   deliberately skips localize(), so a hub string can never turn into a 16-pixel
+   Chinese glyph and break the card layout. Text still routes through the affine
+   glyph path when GPU text is on, so it must be called inside the text pass. */
+__attribute__((section(".text.ddr")))
+void draw_text_raw(uint32_t fb,uint32_t x,uint32_t y,const char *text,uint32_t color){
+ if(!ui_text)return;
+ while(*text&&x<(uint32_t)W){
+  char c=*text++;
+  const uint8_t *g=glyph(c);
+  if(!software&&affine_present&&gpu_text){
+   draw_gpu_glyph(fb,x,y+4,ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],8,color);
+   x+=9;continue;
+  }
+  for(unsigned r=0;r<8&&y+r+4<(unsigned)H;r++)for(unsigned c2=0;c2<8&&x+c2<(unsigned)W;c2++)
+   if(g[r]&(0x80u>>c2))REG(fb+(y+r+4)*STRIDE+(x+c2)*4)=color;
+  x+=9;
+ }
+}
+/* ---- Game-center UI hooks -------------------------------------------------
+   The hub and the ported games draw through the same two-pass protocol as the
+   Kit HUD: DMA geometry first, then glyphs. ui_end() fences so the caller can
+   safely CPU-read or present the finished frame. */
 static void rect(uint32_t fb,int x,int y,int w,int h,uint32_t color){
  if(ui_text)return;
  if(x<0){w+=x;x=0;}if(y<0){h+=y;y=0;}if(x+w>W)w=W-x;if(y+h>H)h=H-y;
@@ -410,7 +435,7 @@ __attribute__((section(".text.ddr.upload"))) void kit_upload(void){
   for(unsigned i=0;i<(unsigned)s->w*s->h;i++)REG(TILES+s->offset+i*4)=map_bright(kit_atlas[s->offset/4+i]);
  }
  for(unsigned i=0;i<65536;i++)REG(GROUND_BASE+i*4)=kit_ground_palette[kit_ground_pixels[i]];
- sync_cache();barrier();report("kit_atlas_bytes=",KIT_ATLAS_BYTES);
+ sync_cache();barrier();blit_textures_changed();report("kit_atlas_bytes=",KIT_ATLAS_BYTES);
 }
 /* Diagnostic: accumulate engine-busy cycles completed during one world stage.
    Kept in DDR (.cold) so the per-boundary call in the hot draw loop is one call
@@ -526,7 +551,6 @@ void draw_world(uint32_t fb,int sw){
  tile_phase(2);ct=tick();
  for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive){projectile_sprite(fb,&kprojectiles[i]);calls_copy++;}
  for(unsigned i=0;i<KFX_MAX;i++)if(keffects[i].life&&keffects[i].sprite!=0xffff)world_sprite(fb,keffects[i].sprite,keffects[i].x,keffects[i].y,0);
- if(god_mode){int x=kg.x/KQ-kg.cam_x,y=kg.y/KQ-kg.cam_y;rect(fb,x-18,y-26,36,2,0xff50d0ffu);rect(fb,x-18,y+24,36,2,0xff50d0ffu);}
  cpu_projfx+=tick()-ct;
  unsigned f0=0;
  /* Leave the batch open across the HUD whenever the text is drawn by the engine:
@@ -560,7 +584,7 @@ __attribute__((section(".text.ddr"))) static void interface(uint32_t fb,unsigned
  x=420;for(unsigned i=0;i<14;i++)if(kg.passive_level[i]){sprite(fb,kit_attributes[i].icon,(int)x,H-34,0,0);x+=35;}
  if(kg.scene==K_MAIN){panel(fb,74,64,492,222);label(fb,232,83,"SURVIVORS ROGUELIKE KIT");label(fb,270,108,"VERSION 1.7");
   const char *items[]={"START RUN","POWER UPS","SELECT STAGE"};for(unsigned i=0;i<3;i++){int y=147+(int)i*36;if(i==kg.selection)rect(fb,196,y-7,250,26,0xff354356u);label(fb,218,y,items[i]);}
-  label(fb,134,304,"WASD SELECT   F CONFIRM   Q BACK");
+  label(fb,110,304,"WASD/STICK SELECT   F/A CONFIRM   Q/START BACK TO HUB");
  }else if(kg.scene==K_CHARACTER){panel(fb,28,53,584,251);label(fb,192,67,"SELECT CHARACTER");
   for(unsigned i=0;i<3;i++){int cx=45+(int)i*192;if(i==kg.selection)rect(fb,cx,90,168,194,0xff354356u);sprite(fb,kit_players[i].portrait,cx+52,98,0,0);label(fb,cx+35,205,kit_players[i].name);sprite(fb,kit_attacks[kit_players[i].skill].icon,cx+68,226,0,0);
    if(!(ksave.unlocked&(1u<<i))){num(fb,cx+25,272,kit_players[i].price);label(fb,cx+63,272,"COINS");}}
@@ -569,12 +593,12 @@ __attribute__((section(".text.ddr"))) static void interface(uint32_t fb,unsigned
   for(unsigned i=0;i<14;i++){int cx=40+(int)(i%2)*294,y=102+(int)(i/2)*28;if(i==kg.selection)rect(fb,cx-3,y-4,280,25,0xff354356u);label(fb,cx,y,kit_attributes[i].name);num(fb,cx+150,y,ksave.level[i]);if(ksave.level[i]<kit_powers[i].max_level)num(fb,cx+205,y,kit_powers[i].cost[ksave.level[i]]);else label(fb,cx+205,y,"MAX");}
  }else if(kg.scene==K_DRAFT){panel(fb,24,88,592,200);label(fb,227,102,"CHOOSE AN UPGRADE");
   for(unsigned i=0;i<3;i++){int cx=40+(int)i*195;if(i==kg.selection)rect(fb,cx,130,178,135,0xff354356u);sprite(fb,kit_offer_icon(kg.offers[i]),cx+69,145,0,0);label(fb,cx+9,192,kit_offer_name(kg.offers[i]));if(kg.offers[i]<23){label(fb,cx+18,223,"LEVEL");num(fb,cx+81,223,kit_offer_level(kg.offers[i])+1);}}
- }else if(kg.scene==K_CHEST){panel(fb,92,76,456,224);label(fb,231,92,"TREASURE");for(unsigned i=0;i<kg.offer_count;i++){unsigned id=kg.offers[i];int y=119+(int)i*30;sprite(fb,kit_offer_icon(id),116,y-7,0,0);label(fb,160,y,kit_offer_name(id));if(id<9&&kg.active_level[id]==11)label(fb,365,y,"EVOLVE");}label(fb,195,282,"F CLAIM ALL REWARDS");
+ }else if(kg.scene==K_CHEST){panel(fb,92,76,456,224);label(fb,231,92,"TREASURE");for(unsigned i=0;i<kg.offer_count;i++){unsigned id=kg.offers[i];int y=119+(int)i*30;sprite(fb,kit_offer_icon(id),116,y-7,0,0);label(fb,160,y,kit_offer_name(id));if(id<9&&kg.active_level[id]==11)label(fb,365,y,"EVOLVE");}label(fb,171,282,"F/A CLAIM ALL REWARDS");
  }else if(kg.scene==K_PAUSE||kg.scene==K_QUIT){panel(fb,142,92,356,178);label(fb,245,108,kg.scene==K_PAUSE?"PAUSED":"END THIS RUN");
   const char *items[2]={kg.scene==K_PAUSE?"RESUME RUN":"CANCEL",kg.scene==K_PAUSE?"RETURN TO MAIN MENU":"CONFIRM END RUN"};
   for(unsigned i=0;i<2;i++){int y=145+(int)i*36;if(kg.selection==i)rect(fb,160,y-4,320,28,0xff354356u);label(fb,191,y,items[i]);}
-  label(fb,174,239,kg.scene==K_PAUSE?"WASD SELECT   F CONFIRM   Q BACK":"EARNED COINS WILL BE SAVED");
- }else if(kg.scene==K_DEAD||kg.scene==K_WIN){panel(fb,120,86,400,200);label(fb,245,107,kg.scene==K_WIN?"VICTORY":"GAME OVER");label(fb,160,146,"KILLS");num(fb,310,146,kg.kills);label(fb,160,178,"COINS EARNED");num(fb,310,178,kg.gold);label(fb,174,249,"F RETURN TO MAIN MENU");}
+  label(fb,140,236,kg.scene==K_PAUSE?"Q/START RESUME   F/A CONFIRM   STICK SELECT":"SELECT: CANCEL / CONFIRM END RUN (F/A)");label(fb,140,254,kg.scene==K_PAUSE?"HUB: PICK ITEM 2, A TWICE, THEN START":"HUB: PICK ITEM 2, A, THEN START");
+ }else if(kg.scene==K_DEAD||kg.scene==K_WIN){panel(fb,120,86,400,200);label(fb,245,107,kg.scene==K_WIN?"VICTORY":"GAME OVER");label(fb,160,146,"KILLS");num(fb,310,146,kg.kills);label(fb,160,178,"COINS EARNED");num(fb,310,178,kg.gold);label(fb,150,249,"F/A RETURN TO MAIN MENU");}
  if(kit_demo_mode==1)label(fb,230,48,kit_attacks[kit_demo_skill].name);
  if(kg.notice_timer&&kg.notice){panel(fb,100,300,440,20);label(fb,116,306,kg.notice);}
 }
@@ -601,4 +625,186 @@ __attribute__((section(".text.ddr"))) uint32_t audit_full(uint32_t fb,uint32_t *
  for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++)if(REG(fb+y*STRIDE+x*4)!=REG(other+y*STRIDE+x*4)){if(!n){*ox=x;*oy=y;}n++;cols[x]++;}
  *worst_col=0;*worst_n=0;for(unsigned x=0;x<W;x++)if(cols[x]>*worst_n){*worst_n=cols[x];*worst_col=x;}
  *orphan=0;*wrong=n;return n;
+}
+/* ---- Game-center UI hooks (appended last: they call rect/visual_sprite) ----
+   The hub and the ported games draw through the same two-pass protocol as the
+   Kit HUD: DMA geometry first, then glyphs. ui_end() fences, so the caller can
+   safely CPU-read the frame, dump it over UART or present it. */
+/* ui_geom_begin/ui_end deliberately leave `software` alone: the hub's audit
+   flips it to 1 around a full re-render, and the two passes inside must keep
+   using the CPU reference path. Only ui_set_software() changes it. */
+__attribute__((section(".text.ddr"))) void ui_geom_begin(uint32_t fb){(void)fb;ui_text=0;blit_batch_begin();}
+__attribute__((section(".text.ddr"))) void ui_text_begin(void){
+ /* A CPU glyph pass must not race the engine's in-flight geometry writes;
+    the GPU glyph path is a DMA command and only needs command ordering. */
+ if(!(gpu_text&&affine_present)||software)blit_batch_end();
+ sync_cache();ui_text=1;blit_batch_begin();
+}
+__attribute__((section(".text.ddr"))) void ui_end(void){blit_batch_end();ui_text=0;}
+__attribute__((section(".text.ddr"))) void ui_set_software(unsigned on){software=on?1u:0u;}
+__attribute__((section(".text.ddr"))) void ui_rect(uint32_t fb,int x,int y,int w,int h,uint32_t color){rect(fb,x,y,w,h,color);}
+/* Localised 1x label: goes through the same dictionary the Kit UI uses, so an
+   English string with a translation is drawn as 16x16 Chinese glyphs and an
+   untranslated one falls through as ASCII. */
+__attribute__((section(".text.ddr"))) void ui_label(uint32_t fb,int x,int y,const char *s,uint32_t color){draw_text(fb,(uint32_t)x,(uint32_t)y,s,color);}
+__attribute__((section(".text.ddr"))) void ui_num(uint32_t fb,int x,int y,uint32_t v,uint32_t color){draw_num(fb,(uint32_t)x,(uint32_t)y,v,color);}
+__attribute__((section(".text.ddr"))) void ui_visual(uint32_t fb,unsigned id,int32_t x,int32_t y,unsigned scale,uint32_t tint){
+ visual_sprite(fb,id,x,y,scale,0,tint,0);
+}
+/* Magnified text through the affine engine: the glyph texture (16x16 Chinese,
+   8x8 ASCII) is sampled with du=rv=65536/scale, so a heading costs one
+   descriptor per character and no extra RAM.
+
+   ONLY powers of two are used (1/2/4/8). 65536/3 truncates to 21845, and the
+   resulting drift makes one source column 4 destination pixels wide and the
+   last one only 2 - the glyph comes out visibly stretched. Powers of two divide
+   65536 exactly, so every source pixel covers an identical square block. */
+__attribute__((section(".text.ddr")))
+void draw_text_scaled(uint32_t fb,int x,int y,unsigned scale,const char *text,uint32_t color){
+ if(!ui_text)return;               /* glyphs belong to the text pass only */
+ if(!scale||scale>8u)return;
+ uint32_t du=65536u/scale;
+ const unsigned char *s=(const unsigned char *)localize(text);
+ int cx=x;
+ while(*s){
+  uint32_t cp=*s++;
+  unsigned size=8;
+  if(cp>=0xe0u&&cp<=0xefu&&s[0]&&s[1]&&(s[0]&0xc0)==0x80&&(s[1]&0xc0)==0x80){
+   cp=((cp&15u)<<12)|((s[0]&63u)<<6)|(s[1]&63u);s+=2;size=16;
+  }else if(cp>=0xc2u&&cp<=0xdfu&&s[0]&&(s[0]&0xc0)==0x80){
+   cp=((cp&31u)<<6)|(s[0]&63u);s++;size=16;
+  }
+  unsigned gw=size*scale,adv=gw+scale;
+  if(cx+(int)gw>(int)W)break;
+  if(cp<128){
+   const uint8_t *g=glyph((char)cp);
+   if(!software&&affine_present&&gpu_text){
+    Affine a={0};
+    a.x=(uint16_t)cx;a.y=(uint16_t)(y<0?0:y);
+    a.w=(uint16_t)gw;a.h=(uint16_t)gw;
+    a.tw=8;a.th=8;a.du=(int32_t)du;a.rv=(int32_t)du;
+    blit_affine((uint32_t)(uintptr_t)ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],fb,&a,color,0);
+   }else{
+    /* CPU reference: identical sample-then-advance order as the engine. */
+    uint32_t v=0;
+    for(unsigned dy=0;dy<gw;dy++){
+     unsigned sy=v>>16;v+=du;int py=y+(int)dy;
+     if(sy>=8||py<0||py>=H)continue;
+     uint32_t bits=g[sy],u=0;
+     for(unsigned dx=0;dx<gw;dx++){
+      unsigned sx=u>>16;u+=du;int px=cx+(int)dx;
+      if(sx<8&&px>=0&&px<W&&(bits&(0x80u>>sx)))REG(fb+(uint32_t)py*STRIDE+(uint32_t)px*4)=color;
+     }
+    }
+   }
+  }else{
+   const uint32_t *tex=zh_texture(cp);
+   const uint16_t *bm=zh_glyph(cp);
+   if(!tex||!bm){cx+=(int)adv;continue;}
+   if(!software&&affine_present&&gpu_text){
+    Affine a={0};
+    a.x=(uint16_t)cx;a.y=(uint16_t)(y<0?0:y);
+    a.w=(uint16_t)gw;a.h=(uint16_t)gw;
+    a.tw=16;a.th=16;a.du=(int32_t)du;a.rv=(int32_t)du;
+    blit_affine((uint32_t)(uintptr_t)tex,fb,&a,color,0);
+   }else{
+    uint32_t v=0;
+    for(unsigned dy=0;dy<gw;dy++){
+     unsigned sy=v>>16;v+=du;int py=y+(int)dy;
+     if(sy>=16||py<0||py>=H)continue;
+     uint32_t bits=bm[sy],u=0;
+     for(unsigned dx=0;dx<gw;dx++){
+      unsigned sx=u>>16;u+=du;int px=cx+(int)dx;
+      if(sx<16&&px>=0&&px<W&&(bits&(0x8000u>>sx)))REG(fb+(uint32_t)py*STRIDE+(uint32_t)px*4)=color;
+     }
+    }
+   }
+  }
+  cx+=(int)adv;
+ }
+}
+/* Heading text: 32x32 Chinese glyphs at 1x or an exact 2x, ASCII glyphs scaled
+   4x/8x so both scripts end up the same height. The 16x16 set is never
+   magnified for headings - that is what made complex characters merge. */
+__attribute__((section(".text.ddr")))
+void draw_text_big(uint32_t fb,int x,int y,unsigned scale,const char *text,uint32_t color){
+ if(!ui_text)return;
+ if(scale!=1u&&scale!=2u)return;
+ uint32_t du=65536u/scale;
+ unsigned ascii_scale=scale*4u;                 /* 8 px glyph -> 32 px cell */
+ uint32_t adu=65536u/ascii_scale;
+ const unsigned char *s=(const unsigned char *)localize(text);
+ int cx=x;
+ while(*s){
+  uint32_t cp=*s++;
+  unsigned size=8;
+  if(cp>=0xe0u&&cp<=0xefu&&s[0]&&s[1]&&(s[0]&0xc0)==0x80&&(s[1]&0xc0)==0x80){
+   cp=((cp&15u)<<12)|((s[0]&63u)<<6)|(s[1]&63u);s+=2;size=32;
+  }else if(cp>=0xc2u&&cp<=0xdfu&&s[0]&&(s[0]&0xc0)==0x80){
+   cp=((cp&31u)<<6)|(s[0]&63u);s++;size=32;
+  }
+  unsigned gw,adv;
+  if(cp<128&&size==8){gw=8u*ascii_scale;adv=gw+ascii_scale;}
+  else{size=32;gw=32u*scale;adv=gw+scale;}
+  if(cx+(int)gw>(int)W)break;
+  if(cp<128&&size==8){
+   const uint8_t *g=glyph((char)cp);
+   if(!software&&affine_present&&gpu_text){
+    Affine a={0};
+    a.x=(uint16_t)cx;a.y=(uint16_t)(y<0?0:y);
+    a.w=(uint16_t)gw;a.h=(uint16_t)gw;a.tw=8;a.th=8;
+    a.du=(int32_t)adu;a.rv=(int32_t)adu;
+    blit_affine((uint32_t)(uintptr_t)ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],fb,&a,color,0);
+   }else{
+    uint32_t v=0;
+    for(unsigned dy=0;dy<gw;dy++){
+     unsigned sy=v>>16;v+=adu;int py=y+(int)dy;
+     if(sy>=8||py<0||py>=H)continue;
+     uint32_t bits=g[sy],u=0;
+     for(unsigned dx=0;dx<gw;dx++){
+      unsigned sx=u>>16;u+=adu;int px=cx+(int)dx;
+      if(sx<8&&px>=0&&px<W&&(bits&(0x80u>>sx)))REG(fb+(uint32_t)py*STRIDE+(uint32_t)px*4)=color;
+     }
+    }
+   }
+  }else{
+   const uint32_t *tex=zh_big_texture(cp);
+   const uint32_t *bm=zh_big_bitmap(cp);
+   if(!tex||!bm){cx+=(int)adv;continue;}
+   if(!software&&affine_present&&gpu_text){
+    Affine a={0};
+    a.x=(uint16_t)cx;a.y=(uint16_t)(y<0?0:y);
+    a.w=(uint16_t)gw;a.h=(uint16_t)gw;a.tw=32;a.th=32;
+    a.du=(int32_t)du;a.rv=(int32_t)du;
+    blit_affine((uint32_t)(uintptr_t)tex,fb,&a,color,0);
+   }else{
+    uint32_t v=0;
+    for(unsigned dy=0;dy<gw;dy++){
+     unsigned sy=v>>16;v+=du;int py=y+(int)dy;
+     if(sy>=32||py<0||py>=H)continue;
+     uint32_t bits=bm[sy],u=0;
+     for(unsigned dx=0;dx<gw;dx++){
+      unsigned sx=u>>16;u+=du;int px=cx+(int)dx;
+      if(sx<32&&px>=0&&px<W&&(bits&(0x80000000u>>sx)))REG(fb+(uint32_t)py*STRIDE+(uint32_t)px*4)=color;
+     }
+    }
+   }
+  }
+  cx+=(int)adv;
+ }
+}
+/* Opaque image blit for the launcher preview. In the geometry pass it is one
+   engine COPY; in the software reference the same pixels are copied by the CPU,
+   so the hub audit still compares like with like. */
+__attribute__((section(".text.ddr")))
+void ui_image(uint32_t fb,uint32_t src,int x,int y,int w,int h,uint32_t ss){
+ if(ui_text)return;
+ if(x<0||y<0||x+w>W||y+h>H||w<=0||h<=0)return;
+ if(software){
+  for(int row=0;row<h;row++)
+   for(int col=0;col<w;col++)
+    REG(fb+(uint32_t)(y+row)*STRIDE+(uint32_t)(x+col)*4)=REG(src+(uint32_t)row*ss+(uint32_t)col*4);
+  return;
+ }
+ blit(OP_COPY,src,fb+(uint32_t)y*STRIDE+(uint32_t)x*4,(uint32_t)w,(uint32_t)h,ss,STRIDE,0,0,0);
 }

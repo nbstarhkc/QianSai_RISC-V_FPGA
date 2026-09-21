@@ -18,8 +18,8 @@ typedef struct {
  } data;
 } TileCommand;
 typedef struct {uint16_t command,next;} TileReference;
-static TileCommand list[COMMANDS] KDDR;
-static TileReference references[REFERENCES] KDDR;
+static TileCommand list[COMMANDS] GCRAM;
+static TileReference references[REFERENCES] GCRAM;
 static uint16_t heads[BANDS],tails[BANDS];
 static uint32_t framebuffer,count,used,current_phase;
 static uint32_t record_start;

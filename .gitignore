@@ -33,6 +33,10 @@ vsim.wlf
 # --- 固件编译产物（由 build_firmware.ps1 生成）---
 /firmware/build/
 
+# --- RTL 回归输出与 USB 仿真的 ModelSim 工作库 ---
+/rtl_results_*/
+/work_usb/
+
 # --- 板上运行日志（由 run_on_board.py 生成）---
 /logs/
 

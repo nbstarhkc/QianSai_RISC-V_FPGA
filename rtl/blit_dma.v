@@ -103,15 +103,27 @@ wire [31:0] tex_araddr;wire [7:0] tex_arlen;
 wire tex_arvalid,tex_rready;
 wire cache_loading=(state==CACHE_START)||(state==CACHE_WAIT);
 wire sample_feed=(state==RUN)&&(r_state==R_SAMPLE)&&(r_index<r_beats);
+// Procedural keyed grid: reuse the affine coordinate accumulators and the
+// texture cache's two-pixel [line, transparent] cell. Periods and half-pixel
+// thresholds match rRootage BG3; each layer stays an ordinary ordered command.
+wire grid_mode=cfg_add[30];
+wire [21:0] grid_u=sample_u[21:0];
+wire [20:0] grid_v=sample_v[20:0];
+wire grid_hit=(grid_u<{6'b0,cfg_tint[15:0]}) ||
+              (grid_u>=(22'd0-{6'b0,cfg_tint[15:0]})) ||
+              (grid_v<{5'b0,cfg_tint[31:16]}) ||
+              (grid_v>=(21'd0-{5'b0,cfg_tint[31:16]}));
+wire [31:0] cache_u=grid_mode?(grid_hit?32'd0:32'h00010000):sample_u;
+wire [31:0] cache_v=grid_mode?32'd0:sample_v;
 sprite_cache texture_cache(
  .clk(clk),.reset(reset),.start(state==CACHE_START),.force_reload(cfg_flags[8]),
  .source(cfg_src),.width(cfg_tex[6:0]),.height(cfg_tex[22:16]),
  .ready(tex_ready),.error(tex_error),.hits(cache_hits),.misses(cache_misses),
  .araddr(tex_araddr),.arlen(tex_arlen),.arvalid(tex_arvalid),.arready(m_arready),
  .rdata(m_rdata),.rresp(m_rresp),.rlast(m_rlast),.rvalid(m_rvalid&&cache_loading),.rready(tex_rready),
- .sample_valid(sample_feed),.sample_u(sample_u),.sample_v(sample_v),.pixel_valid(tex_valid),.pixel(tex_pixel));
+ .sample_valid(sample_feed),.sample_u(cache_u),.sample_v(cache_v),.pixel_valid(tex_valid),.pixel(tex_pixel));
 sprite_tint shade(.clk(clk),.reset(reset),.valid(tex_valid),.pixel(tex_pixel),
- .tint(cfg_tint),.add(cfg_add),.out_valid(tint_valid),.out_pixel(tint_pixel));
+ .tint(grid_mode?32'hffffffff:cfg_tint),.add(grid_mode?32'd0:cfg_add),.out_valid(tint_valid),.out_pixel(tint_pixel));
 wire busy = state != IDLE;
 wire access = psel && penable;
 wire write = access && pwrite && !pslverror;
@@ -119,7 +131,11 @@ reg [31:0] source_rows, dest_rows;
 reg [63:0] source_end, dest_end;
 // Reserved DDR window for the engine. 640x360 ARGB frames are 0xE1000 bytes;
 // FB0/FB1 at 1/2 MiB, atlas at 3 MiB, third framebuffer at 4 MiB.
-localparam DMA_BASE=32'h00100000, DMA_END=32'h00500000;
+/* The game center keeps two 640x360 map windows at 0x00600000/0x006E1000
+   between the third framebuffer and the application image at 0x00800000.
+   Widen the checked DMA aperture so ECS map scrolling can use them; the
+   affine source aperture below stays separate (0x00800000..0x00CFFFFF). */
+localparam DMA_BASE=32'h00100000, DMA_END=32'h00800000;
 localparam TILE_BASE=32'h00600000, TILE_END=32'h00605000;
 wire dimensions_ok = cfg_width>0 && cfg_width<=2048 && cfg_height>0 && cfg_height<=2048;
 wire dest_ok = ((cfg_dst>=DMA_BASE && dest_end<=DMA_END)||(TILE_BUFFER&&cfg_dst>=TILE_BASE&&dest_end<=TILE_END)) && cfg_dst[1:0]==0 && cfg_ds[1:0]==0 && cfg_ds>=cfg_width*4 && cfg_ds<=65532;
@@ -220,7 +236,10 @@ wire solid_op = (cfg_op==1);
 // carries its color and length on AW; the bridge generates all wide W beats.
 assign m_fill=FAST_FILL&&solid_op;
 assign m_fill_color=w_color;
-wire [1:0] op_sel = (cfg_op==1) ? 2'd0 : ((cfg_op==2)||(affine&&w_copy)) ? 2'd1 : 2'd2;
+// add[31] selects rRootage's rounded blend family; add[26:24] is 3..6.
+// The low RGB bytes retain Kit's additive tint semantics.
+wire [2:0] op_sel = (cfg_op==1) ? 3'd0 : ((cfg_op==2)||(affine&&w_copy)) ? 3'd1 :
+                    (affine&&cfg_add[31]) ? cfg_add[26:24] : 3'd2;
 wire [9:0] src_idx = {w_buf, w_index[7:0]};
 wire [31:0] op_src = (cfg_op==1) ? 32'b0 : fifo[src_idx];
 wire [31:0] op_dst = ((cfg_op==3)||(affine&&!w_copy)) ? dfifo[src_idx] : 32'b0;
@@ -295,6 +314,7 @@ always @* begin
   16'h7c:prdata=cfg_du;16'h80:prdata=cfg_dv;16'h84:prdata=cfg_ru;
   16'h88:prdata=cfg_rv;16'h8c:prdata=cfg_tint;16'h90:prdata=cfg_add;
   16'h94:prdata=cache_hits;16'h98:prdata=cache_misses;16'h9c:prdata=32'h50495034;
+  16'hfc: prdata=32'h52524231; // RRB1: rounded blend/add/mod/max and periodic grid
   default: prdata=0;
  endcase
 end
@@ -461,7 +481,7 @@ always @(posedge clk) begin
 
        sample_received<=sample_received+1'b1;
        if(tint_pixel[31:24]!=0)sample_nonzero<=1;
-       if(tint_pixel[31:24]!=0&&tint_pixel[31:24]!=255)begin
+       if(tint_pixel[31:24]!=0 && (tint_pixel[31:24]!=255 || (cfg_add[31] && cfg_add[26:24]>=4)))begin
         sample_partial<=1;
         if(!sample_partial&&!r_fatal)b_bg_request[r_buf]<=1;
        end

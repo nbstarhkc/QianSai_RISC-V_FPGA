@@ -18,6 +18,7 @@ wire [7:0] arlen;wire [2:0] arsize;wire [23:0] rgb;
  `define VIDEO_TEST_STALL 0
 `endif
 integer stall_left=0,stalls=0;
+parameter BANKS=`VIDEO_TEST_BANKS, STALL_CYCLES=`VIDEO_TEST_STALL;
 reg active=0;reg [31:0] address;reg [7:0] beat=0,burst_last=0;
 reg [15:0] rng=16'hb721;reg rv=0;reg [127:0] data;
 wire arready=!active && rng[0];
@@ -39,7 +40,7 @@ function automatic [127:0] memory_word(input [31:0] addr);
   for(j=0;j<4;j=j+1)memory_word[j*32+:32]={8'hff,pixel(bank,generation[bank],row,col+j)};
  end
 endfunction
-video_scanout #(.LINE_BANKS(`VIDEO_TEST_BANKS)) dut(.clk(clk),.reset(reset),.ddr_ready(1'b1),.pixel_clk(pixel_clk),.video_locked(1'b1),
+video_scanout #(.LINE_BANKS(BANKS)) dut(.clk(clk),.reset(reset),.ddr_ready(1'b1),.pixel_clk(pixel_clk),.video_locked(1'b1),
  .paddr(paddr),.psel(psel),.penable(penable),.pwrite(pwrite),.pwdata(pwdata),.prdata(prdata),.pslverror(pslverror),
  .araddr(araddr),.arlen(arlen),.arsize(arsize),.arvalid(arvalid),.arready(arready),
  .rdata(data),.rresp(2'b0),.rlast(beat==burst_last),.rvalid(rv),.rready(rready),.rgb(rgb),.hs(hs),.vs(vs),.de(de));
@@ -53,8 +54,8 @@ always @(posedge clk) begin
    address<=araddr;burst_last<=arlen;beat<=0;active<=1;
    // An occasional 80 us controller/CPU arbitration pause crosses one source
    // line request period. Prefetch must keep all requests and show exact RGB.
-   if(`VIDEO_TEST_STALL && (araddr-base_of(bank_of(araddr)))==96*2560)begin
-    stall_left<=`VIDEO_TEST_STALL;stalls<=stalls+1;
+   if(STALL_CYCLES && (araddr-base_of(bank_of(araddr)))==96*2560)begin
+    stall_left<=STALL_CYCLES;stalls<=stalls+1;
    end
   end
   if(active&&!rv&&rng[1]&&stall_left==0)begin rv<=1;data<=memory_word(address+beat*16);end
@@ -118,8 +119,8 @@ initial begin
  wait(!dut.pending);
  wait(dut.y==719&&dut.x==1649);@(negedge pixel_clk);
  if(dut.underflows||dut.errors||checked<7*1280*720)$fatal(1,"insufficient coverage or video error");
- if(`VIDEO_TEST_STALL && stalls<5)$fatal(1,"insufficient DDR latency coverage");
- $display("DDR latency pauses=%0d max_fetch_cycles=%0d banks=%0d",stalls,dut.max_fetch_cycles,`VIDEO_TEST_BANKS);
+ if(STALL_CYCLES && stalls<5)$fatal(1,"insufficient DDR latency coverage");
+ $display("DDR latency pauses=%0d max_fetch_cycles=%0d banks=%0d",stalls,dut.max_fetch_cycles,BANKS);
  $display("TB_VIDEO_PRESENT_PASS pixels=%0d displayed=%0d flips=%0d underflow=%0d axi=%0d",checked,displayed,requests,dut.underflows,dut.errors);
  $finish;
 end

@@ -1,7 +1,8 @@
+#include "../memory.h"
 .section .init
 .global _start
 _start:
- li sp,0xf9000fc0
+ li sp,BOOT_STACK_TOP
  csrw mie,zero
  csrw mstatus,zero
  la t0,trap
@@ -15,7 +16,7 @@ _start:
 2:call boot_main
 3:j 3b
 trap:
- li t0,0xf900fe00
+ li t0,MAILBOX_BASE
  li t1,0xbad00001
  sw t1,0(t0)
  csrr t1,mcause

@@ -239,3 +239,9 @@ set_clock_groups -asynchronous -group {rx_cal_clk}
 set_clock_groups -asynchronous -group {tx_cal_clk}
 set_clock_groups -asynchronous -group {jtag_inst1_TCK}
 set_clock_groups -asynchronous -group {hdmi_tx_slow_clk hdmi_tx_fast_clk}
+# --- FPGA USB Full-Speed gamepad host ---
+create_clock -period 20.833 -name usb_clk48 [get_ports {usb_clk48}]
+set_clock_groups -asynchronous -group {usb_clk48}
+set_false_path -from [get_ports {usb_dp_in usb_dm_in usb_locked}]
+set_output_delay -clock usb_clk48 -max 5.000 [get_ports {usb_dp_out usb_dm_out usb_dp_oe usb_dm_oe}]
+set_output_delay -clock usb_clk48 -min 0.000 [get_ports {usb_dp_out usb_dm_out usb_dp_oe usb_dm_oe}]

@@ -1,7 +1,7 @@
 """Fast firmware loop: compile -> JTAG-load and verify DDR -> observe/grab a frame.
 
 No FPGA synthesis or Flash write. Startup copies selected hot functions from DDR
-to the 64 KiB OCR; ordinary code and assets stay in DDR. The 4.43 MB application
+to the 32 KiB OCR; ordinary code and assets stay in DDR. The application
 takes about 5 s to compile and two minutes to download and fully read back.
 
 Examples (after bin/setup.bat, with EFINITY_HOME set):
@@ -64,6 +64,26 @@ def load():
     load_ddr(image, int(args.base,0), root/'logs/dev_load.log')
 
 
+def quiesce_before_reload(port):
+    """Drain a running game before JTAG halt, using the capture handshake."""
+    port.reset_input_buffer()
+    port.write(b'*\0%')
+    text = ''
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        text += port.read(8192).decode('ascii', errors='replace')
+        if 'GC hold' in text:
+            (root/'logs/dev_reload_hold.log').write_text(text, encoding='utf-8')
+            print('Game rendering drained before JTAG reload.', flush=True)
+            return
+    (root/'logs/dev_reload_hold.log').write_text(text, encoding='utf-8')
+    if 'GC hub' in text or 'GC play' in text or 'RR frame=' in text:
+        raise RuntimeError('Running game did not acknowledge GC hold; refusing an active-frame JTAG halt')
+    # A fresh FPGA may be in its bootloader, or running a legacy Flash image
+    # without this command. load_ddr still checks/drains the engine over JTAG.
+    print('No game-center hold response; using boot/legacy JTAG drain.', flush=True)
+
+
 def read_frame(port, deadline):
     """Collect FRM2 bands until a full frame arrives, then write a BMP."""
     import serial
@@ -109,9 +129,16 @@ def read_frame(port, deadline):
             diag=diagnostics.decode('ascii',errors='replace')
             out.with_suffix('.audit.log').write_text(diag,encoding='utf-8')
             match=re.search(r'AUDIT total=([0-9a-f]{8})',diag)
+            hubaudit=re.search(r'HUBAUDIT total=([0-9a-f]{8})',diag)
+            if hubaudit: print('hub reference audit mismatches:',int(hubaudit.group(1),16))
             if match: print('pixel audit mismatches:',int(match.group(1),16))
             s.close()
-            if not match or int(match.group(1),16):
+            # A frame dump without an audit is still a usable capture (the ported
+            # games stream bands without the Kit's software reference); an audit
+            # that exists and reports mismatches is a real failure.
+            bad = int(match.group(1),16) if match else 0
+            bad += int(hubaudit.group(1),16) if hubaudit else 0
+            if bad:
                 raise RuntimeError('Frame pixel audit failed; capture and audit log retained: '+str(out))
             return out, w, h
     s.close()
@@ -127,6 +154,8 @@ def _bmp(path, w, h, rgb332):
         base = y * w
         for x in range(w):
             v = rgb332[base + x]
+            # Bytes are written in BMP order (B,G,R): hw.c packs R[7:5]:G[7:5]:B[7:6],
+            # so the low two bits of v belong to blue, which is the first byte here.
             row += bytes(((v & 3) * 255 // 3, ((v >> 2) & 7) * 255 // 7, ((v >> 5) & 7) * 255 // 7))
         row += b'\x00' * (rs - len(row))
         rows += row
@@ -146,7 +175,7 @@ if args.boot and not args.attach:
     # open BEFORE the load; attaching afterwards always misses them.
     import serial
     _s = serial.Serial(args.port, args.baud, timeout=0.2)
-    _s.reset_input_buffer()
+    quiesce_before_reload(_s)
     load()
     t0 = time.time()
     buf = b''
@@ -164,6 +193,9 @@ if args.boot and not args.attach:
         print('total %.1fs' % (time.time() - t_all))
         raise SystemExit(0)
 elif not args.attach:
+    import serial
+    with serial.Serial(args.port, args.baud, timeout=0.2) as reload_port:
+        quiesce_before_reload(reload_port)
     load()
 
 # Let the board run (population ramps up) before looking at it.

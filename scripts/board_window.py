@@ -145,6 +145,7 @@ class Window:
     def __init__(self, link: Link):
         self.link = link
         self.last_mask = -1
+        self.last_state_send = 0.0
         self.last_down = {}
         self.status = '正在连接'
         self.sent = 0
@@ -162,7 +163,7 @@ class Window:
         self.pid = os.getpid()
 
         self.root = tk.Tk()
-        self.root.title('幸存者：键盘控制')
+        self.root.title('游戏中心：键盘控制')
         self.root.geometry('+40+40')
         self.root.configure(bg='#0b1218')
         # Red border while focused: unmistakable confirmation that keys are live.
@@ -171,7 +172,7 @@ class Window:
         self.inner = tk.Frame(self.frame, bg='#0b1218', padx=18, pady=14)
         self.inner.pack(fill='both', expand=True)
 
-        tk.Label(self.inner, text='幸存者 · 键盘控制', bg='#0b1218', fg='#7fe0a0',
+        tk.Label(self.inner, text='游戏中心 · 键盘控制', bg='#0b1218', fg='#7fe0a0',
                  font=('Microsoft YaHei UI', 15, 'bold')).pack(anchor='w')
         self.foc = tk.Label(self.inner, text='', bg='#0b1218', fg='#ffd060',
                             font=('Microsoft YaHei UI', 11, 'bold'))
@@ -181,7 +182,9 @@ class Window:
                  font=('Microsoft YaHei UI', 10),
                  text='请在 HDMI 显示器上观看游戏画面。\n\n'
                       'W A S D / 方向键    移动角色、选择菜单\n'
-                      'F / 空格                 确认、领取奖励\n'
+                      'F / 空格 / J            确认、持续攻击\n'
+                      'K / X                      副键、量子爆破暂停\n'
+                      '1 / 2 / 3 / 4 / 5        大厅快速启动\n'
                       'Q                           暂停游戏、返回\n'
                       'R                           重新开始本局\n'
                       'T                            切换硬件 / 软件绘制\n'
@@ -208,11 +211,14 @@ class Window:
         self.masks = [((0x41, 0x25), 1),   # A / Left
                       ((0x44, 0x27), 2),   # D / Right
                       ((0x57, 0x26), 4),   # W / Up
-                      ((0x53, 0x28), 8)]   # S / Down
+                      ((0x53, 0x28), 8),   # S / Down
+                      ((0x46, 0x20, 0x4A), 16),  # F / Space / J
+                      ((0x4B, 0x58), 32)]        # K / X
         # Parallel labels: the key name plus the direction arrow it drives.
-        self.mask_labels = ['A  <-', 'D  ->', 'W  ^', 'S  v']
-        self.taps = [(0x46, b'f'), (0x20, b'f'), (0x52, b'r'), (0x54, b't'),
+        self.mask_labels = ['A  <-', 'D  ->', 'W  ^', 'S  v', 'F / FIRE', 'K / X']
+        self.taps = [(0x52, b'r'), (0x54, b't'),
                      (0x4F, b'o'), (0x43, b'c'), (0x50, b'P'), (0x51, b'q')]
+        self.taps += [(0x30 + n, str(n).encode('ascii')) for n in range(1, 6)]
         # Bring ourselves to the front once the window is mapped, so a double-click
         # on Play.bat lands ready to play instead of "not focused until you click".
         self.root.after(120, self.steal_focus)
@@ -301,9 +307,11 @@ class Window:
             for vk, _ in self.taps:
                 self.last_down[vk] = False
 
-        if mask != self.last_mask:
+        now = time.monotonic()
+        if mask != self.last_mask or now - self.last_state_send >= 0.1:
             self.link.send(b'*' + bytes([mask]))
             self.last_mask = mask
+            self.last_state_send = now
         self.dir.config(text='正在按下：' + ('   '.join(names) if names else '无') +
                              '     已发送 %d 次按键' % self.sent)
 

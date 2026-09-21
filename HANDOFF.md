@@ -1,5 +1,168 @@
 # 当前交接：投射物槽位分区修正（2026-09-18 接续）
 
+## 2026-09-21：手柄按键补全 + 板载按键移除 + 操作说明（最新）
+
+### 同日追加：全工程复查（bug + 大优化）
+
+复查记录 `game_center/docs/review-20260921.md`。同板同关战斗 FPS 中位
+**43 → 46 → 49 → 54**（三处修复：64 槽命令环、弹幕池影子标志、精确 32 位 /3），
+分节合计 21.07 → 17.75 ms；五款回归 `logs/gc_controls_review.json` 全 PASS。
+
+- **弹幕池扫描**（最大单项）：`foes[]` 1024×224 B，模拟/渲染/Boss 判定/遥测
+  每帧各扫一遍 = 每槽一次 D-cache miss。新增 1 KiB 影子 `foe_live_flag`，
+  写入统一走 `foe_mark()`；foe 分节 1718→876 µs、bullet 2317→1334 µs。
+- **坐标适配 /3**：每条仿射命令 6 次 `__divdi3`（GCC 未降为乘法），实测
+  2311 tick/命令；换成精确 32 位魔数除法（20 万随机值核对 + 64 位回退）后
+  1098 tick，boss 9672 µs、engine 9500、ringwait 4054（17.75 ms 帧）。
+- **测试缺口**：`tests/test_rrootage.py` 自加 `ring_flush_ticks` 起链接失败、
+  一直没跑；已修并重新通过 160 组合 ×600 帧（26 570 775 条 DMA 变换）。
+- 顺带修：`hub.c` 本会话早前脚本替换写坏的两处、手柄断链后 `ax/ay` 未清零、
+  Kit 方向掩码累积、Kit 主菜单 START 退不回大厅、ECS 中文提示仍写 KEY1。
+- 诊断键新增 rRootage `v`：提交路径微基准（map 适配 / +描述符 / 真实环）。
+- 复查过但未动（有测量）：`emit_line_c` 4 次可变除数 64 位除法/线（~0.2–0.5 ms）、
+  `emit_tri_i` 1 次/三角（~0.3 ms）、提交链内联或搬 OCR、引擎减负、
+  2 KiB 环步长换 128 槽深度。未改 RTL、未写 Flash、未提交。
+
+用户反馈有些游戏手柄按键没加（想退出按什么都没用），界面只写键盘键位，
+板载 KEY0-3 过时。本轮按此改造输入层与全部界面文本。
+
+- 映射定稿：左摇杆/十字键=方向；**A=主键**（F/空格）；**B 或 X=副键**（K/X）；
+  **START 或 BACK=Q**（返回/暂停，边沿触发不连发）。新增 `GcPad gc_gamepad(void)`
+  （每帧读 `0x80` 状态 + `0x8C` 原始按键位图），`gc_poll()` 与 Kit 的
+  `handle_input()` 共用同一套语义。
+- **板载 KEY0-3 从输入路径移除**：`gc_poll()` 不读 GPIO；Kit 的 `board_mask`、
+  `input_prev_buttons`、板载菜单/暂停键删除；rRootage 标题板载选关步进删除；
+  ECS 的 KEY 诊断字段删除。今后只支持电脑键盘/Play.bat 控制器 + 手柄。
+- 界面：大厅三行（含 `手柄: 摇杆 移动 A 主键 B 副键 START 返回`）、每款游戏一行
+  手柄键位、Kit 菜单/暂停/宝箱/结算、雷霆、地牢、量子标题、rRootage 标题全部更新；
+  新增 摇杆手柄副键 6 个汉字并重跑 `build_font.py`（293 字）。
+- 验证：`test_game_center.py`（含手柄 A/B/X/START/BACK、断链重连、板载 GPIO 不再影响
+  输入）与 `test_kit.py`（含 Kit 手柄进关/暂停/摇杆移动）全 PASS；
+  `logs/gc_controls_pad_buttons.json` 五款板测 PASS、欠载/AXI 全零；
+  抓图 `logs/frames/pad_buttons/{hub,kit_menu,rr_title}.bmp`。
+- **手柄当前不在线**：重载前累计 501 541 报告/18 错误（用户此前确实能操作），
+  之后计数冻结、`pst=00001000`（DELAY/ATTACH 重试）；重新配置 FPGA 后仍 0 报告，
+  即总线上无设备，需要现场检查接收器供电/黄灯与 J28 接线。细节见
+  `game_center/docs/input-gamepad-20260921.md`。本轮未改 RTL、未写 Flash、未提交。
+- 追加（同日）：接收器随后恢复在线（报告数持续增长、错误 0、状态机 POLL）。
+  用户"移动不了"的根因是 **Kit 的方向掩码累积**：Kit 的 `mask` 跨帧保持，
+  早期实现把柄方向 OR 进去后永不清理，先右后左会两位同时置位（dx=0 走不动），
+  四方向碰完彻底钉死且松手不停。现改为 `pad_mask`（PC 包）与柄方向每帧重建。
+  板测 `logs/kit_move_check.uart.log`：按住右 1683→2259，松手后恒 2383。
+  同时大厅常驻 `PAD LIVE` + `L R U D A` 指示灯，Kit 报告新增 `pad=/pad_err=/pad_st=`。
+  五款回归 `logs/gc_controls_pad_fix.json` 全 PASS，主机两套 ASan/UBSan 全 PASS。
+- 再追加：用户"怎么返回游戏大厅，按了都没用"。根因是 **Kit 主菜单**里交还大厅
+  只挂在 Q 键字符路径，`kit_input('q')` 在 K_MAIN 是空操作，所以手柄 START/BACK
+  永远没反应（其余四款用 `in.back`，正常）。现在 back 边沿在 K_MAIN 直接置
+  `kit_return_hub`。板测场景 4→7→10→0→`GC hub`（`logs/kit_exit_check.uart.log`），
+  暂停菜单新增指路行（`logs/frames/pad_buttons/kit_pause.bmp`），大厅指示灯扩为
+  `L R U D A` + `B X S T`。五款回归 `logs/gc_controls_hubexit.json` 全 PASS。
+  接收器在线时报告已过 100 万条、错误停在 18、A 计数 109，说明手柄本身工作正常。
+- 再追加：用户要求**摇杆 360 度**而不是 8 向。输入层新增 `ax/ay`
+  （Q8 屏幕坐标，x 右 y 下，模长≤256，死区 6000，读 0x90）：Kit 用
+  `kit_set_analog()` 圆形限幅后按向量移动；地牢用模拟向量做速度插值；
+  雷霆横向按比例；量子给 Genesis 加 `JOY_readAnalog()`，摇杆离中时模拟量
+  接管（避免与方向位叠加翻倍）。rRootage 故意保持原版街机 8 向。
+  键盘/十字键数字路径不变；报告新增 `ax=/ay=`。主机回归新增
+  Kit 斜推/半推/回中与 ECS 斜向行走断言，五款板测
+  `logs/gc_controls_analog.json` 全 PASS。
+- 大厅底部右下角新增实时 `X +nnn Y +nnn`（Q8 摇杆向量，抓图
+  `logs/frames/pad_buttons/hub_axis.bmp`），配合 `PAD LIVE` 与
+  `L R U D A B X S T` 指示，可当场区分"手柄没上报"和"固件没吃"。
+  五款回归 `logs/gc_controls_axis.json` 全 PASS。
+
+## 2026-09-20 第二段：USB 手柄接入 + rRootage 64 深命令环（最新）
+
+已按用户要求接入协作者分支 `origin/feature/usb-gamepad`（d37fbb1），并用
+交替帧 A/B 测量定位 rRootage 剩余卡顿后加深命令环。**已改 RTL，重新综合并
+JTAG 上板**，五款回归通过。
+
+- **命令环 16→64**：`rtl/blit_queue.v` + `firmware/hw.c` 同步；`.ddr_bss` 到
+  `0x00cfbc40`（5 MiB 窗口余约 17 KB）。同关 35 秒战斗 FPS 中位 **43→46**
+  （40..58），ring 等待 4.98→3.63 ms，每帧 cache 发布 18→4，boss 段
+  12.8→10.6 ms；main/Kit 固定 384 敌人 58..59 FPS（改前 54..58）。
+  证据 `logs/rr_ring64_profile.json` / `.uart.log`、`logs/kit384_ring64.uart.log`。
+- 测量结论（交替 A/B，非猜测）：描述符写入 ≈ 免费、整 cache 发布约 23 µs/帧、
+  合并分割线（nosplit）无变化、ring 轮询减负无变化 ⇒ 那 5 ms 是真实引擎反压；
+  高 DDR/应用 DDR/OCR 的 64 B 工作集都是 13 tick/次，没有未缓存 DDR 惩罚。
+  方法论与全部对照见 `game_center/docs/rrootage-ring64-20260920.md`。
+- 诊断键（进 rRootage 后）：`n` 丢描述符、`j` 代价阶梯、`b` 交替 A/B、
+  `m` 每命令 CLINT 计时（扰动大，勿常开）、`o` 合并分割线、`c` 内存微基准。
+- **USB 手柄**：APB 页改为 **8'h04**（8'h02 是 PER1、8'h03 是 math），blit 片选
+  排除 usb/math；peri 新增 GPIOL_11/09 与 PLL_BL0 48 MHz；SDC 新增 usb_clk48。
+  `gc_poll()` 每帧读快照，A 用硬件上升沿计数，断链清位、重连不产生幻影确认；
+  报告新增 `pad=`/`pst=`，启动打印 `usb_pad=`。细节
+  `game_center/docs/usb-gamepad-20260920.md`。
+- 综合：map/interface/pnr/pgm 全 PASS，XLR 44186/60800（72.67%）、RAM **240/256**、
+  DSP 36/160，core setup +2.286 ns / hold +0.026 ns，usb_clk48 setup +11.070 ns；
+  bit SHA-256 `89a91752f1fcaa0c04231fcbd8ac33cd04bbe00779b5bb1bc956221f7bda907a`。
+- 板端：启动自检通过、`usb_pad=00000001`（PAD2 应答）、大厅与游戏报告带
+  `pad=00000000/00000000 pst=00001000` ⇒ USB 状态机停在 DELAY/ATTACH 重试，
+  **D+/D- 上没有设备上拉，接收器当前未在线**；需要现场确认 J28 接线后复测，
+  物理摇杆/按键操作也要人工确认。五款回归 `logs/gc_controls_rr_ring64.json`
+  全 PASS，欠载/AXI 全零；栈 `logs/rr_ring64_stack.json`；抓图
+  `logs/frames/rr_ring64/rrootage.bmp`。
+- 许可提醒：`vendor/core_usb_host` = GPL-3.0，`vendor/core_usb_fs_phy` = LGPL-2.1，
+  对外发布前必须确认。应用/配置 Flash 未写，未提交/推送。
+
+## 2026-09-20 FPU 与 32 KiB OCR（前一段）
+
+已按用户要求接入硬件单/双精度 FPU，并把 OCR 从 64 KiB 改为 32 KiB，
+同步启动栈、邮箱、八通道 RAM 初始化、ABI=2、BSP、调试配置和下载工具。
+CPU 100 MHz，I-cache 16 KiB/4 路，D-cache 4 KiB/1 路；RAM 240/256，setup +2.510 ns。
+新 FPGA 与 4,846,900 B 应用已 JTAG 下载并完整校验，浮点及图形启动自检全零。
+
+同关持续开火 35 秒：rRootage 战斗帧率中位数 15→43 FPS，新范围 36..59，仍非全程 60。
+五款完整操作回归 `logs/gc_controls_rr_fpu32.json` 全 PASS，欠载/AXI 全零。
+Kit 固定 384 敌人稳态 58 FPS；实测栈最高占用 5,368 B，剩余 6,344 B。
+实际 rRootage 截图 `logs/frames/rr_fpu32/rrootage.bmp`；最终回大厅，COM22 已释放。
+地址、内存迁移、栈检查、哈希与验证见 `game_center/docs/rrootage-fpu-20260920.md`。
+本节优先于以下旧地址/配置记录；未更新应用/配置 Flash，未提交或推送。
+
+## 2026-09-20 rRootage 与五款最终回归（前一轮）
+
+已按用户“开始接”加入 `game/rrootage@96c5f77` 的原板端游戏，保留 40 关、四模式、
+85 个图集单元及 68 个弹幕程序。继续审查移植代码，修复 Q48 运算/碰撞/碎片、
+Boss 换阶段负血量及字形越界，并处理跨游戏资源恢复。详细记录：
+`game_center/docs/rrootage-integration.md`，本节优先于下面历史四款状态。
+
+- 大厅五款，原 `Play.bat` 可用，已有控制窗口需重开；5 进 rRootage，WASD 选关/移动，
+  F/空格/J 主键，标题 K/X 模式，R 重开、T 选关、Q 回大厅。
+- 共享 RTL 加入新混合/网格，并把显示缓冲从四行增至八行，修掉实际建关时的欠载。
+  新 FPGA 已综合/布线并 JTAG 加载，应用 DDR 下载与完整读回通过；仍 RV32IM 100 MHz。
+- 最终应用 `firmware/build/blit.bin`：4,880,936 B，SHA-256
+  `f83551e41ef505762df9981c2d19921112403f17bc9e618030872630421bfed2`。
+  配置 `outflow/riscv_hdmi.bit`：SHA-256
+  `087cf2ea7ed67bb0f059059177ce08e85e471179a8d717e560712c8eff0cc9e0`。
+- `logs/gc_controls_rr_layout_final.json` / `.uart.log` 五款 PASS，欠载/AXI 全零；
+  包括 rRootage 四模式、长按及松键、重进，最后测试 Kit 持续移动和暂停/恢复。
+- `test_rrootage.py` 的 160 种组合各 600 帧及 ASan/UBSan 通过；四款适配、Kit、控制器、
+  五预览通过；新混合/网格逐像素仿真及八行显示 200 µs 停顿仿真通过。
+- 字形现在位于 `0x005A0000..0x005FB5FF`，rRootage 状态独立在高 DDR；
+  不要删掉 Kit 每次进入的图集上传及纹理 cache 失效。
+- 最后修正 rRootage 大厅字号溢出；热重载遇到 FTDI/JTAG bulk 超时，经通道复位恢复。
+  `dev.py` 现先用 `GC hold` 停稳游戏，`jtag_reload.py` 保留超时日志。
+- rRootage 本次短测非零帧率采样 15..49 FPS，仍有软浮点及复杂弹幕的性能限制。
+  原支线未完成的音效/NORMAL 炸弹/PSY graze 扩展见接入记录；未做全部人工通关。
+- 未更新应用/配置 Flash，未提交/推送。断电仍回旧版本。
+
+## 2026-09-20 游戏中心适配修复（前一轮）
+
+本轮用户要求详细解决三款支线和 main 接入后的问题，明确反馈旧 BAT 长按不能连续移动。
+已修复统一输入跨帧状态、持续主/副键、Kit 重入复位，以及三款支线的实际地图/精灵/
+三缓冲/菜单/重开缺陷。完整清单与验收见
+`game_center/docs/adaptation-fixes-20260920.md`，优先于后文旧版“适配完成”表述。
+
+- 控制仍用 `Play.bat`，退出旧窗口再打开即可加载新脚本。低四位方向协议向后兼容，
+  高两位 A/B，100ms 心跳；F/空格/J 持续主键，K/X 副键，菜单只响应上升沿。
+- 新 `scripts/test_game_center.py` 直接测试实际适配 C，ASan/UBSan 与像素黄金对照全过；
+  原 `scripts/test_kit.py` 全过，新增 Kit 输入覆盖；控制窗口真实 tick 单测通过。
+- 四张板上 RGB888 抓帧在 `logs/frames/gc_fix_20260920/`，已更新大厅预览。
+- `logs/gc_controls_20260920.json` / `.uart.log`：四款持续操作、Kit/量子暂停恢复、
+  返回大厅及二次进入全 PASS，欠载/AXI 全零。详见修复文档的板测数值。
+- 构建自动补齐游戏资源；仅固件/脚本/素材变化，未综合，未更新应用/配置 Flash。
+  本轮不宣称完成物理冷启动、音频或四款长时间通关验证。
+
 ## 2026-09-19 续修
 
 - 敌人渲染：`enemy_identity()` 现在会在软件/不适用时退回通用变换；保留 64x64
@@ -582,4 +745,122 @@ Ti60F225 的 XLR 只有 60800，RDP2 轮还是 46129/60800(75.87%)，此后几�
 3. （待第 2 步确认有效后再做）IP 重生成缩 OCR + `write_words`(9360 FF, 需 8 M9K) 改 RAM；同步启动初值/链接/邮箱/JTAG。
 
 **当前状态**：源码 = 板载 bit（`TILE_BUFFER(1)`、mux `DEPTH=2`、bridge `NCTX=4`、mux 锁存修复；`tb_affine_bridge(PIPE_BG=1)` PASS）。未写 Flash、未提交。
+
+---
+
+## 开机游戏中心（四合一，2026-09-19，本轮）
+
+**目标**：把三条支线的游戏合到一套 RTL 上，做成开机大厅，选游戏玩，并修掉上一版
+`game_center/` “连正常显示都做不到、大厅很差”的问题。
+
+**决定**：RTL 不动（`main` 是超集：仿射 + VEC1 + 16 级队列 + DDR 描述符环 + 三缓冲）。
+游戏 C 代码统一改到 `firmware/hw.c` 接口；游戏源码留在 `game_center/firmware/`，
+由 `scripts/build_firmware.py` 与主固件编成**同一个镜像**；`firmware/main.c` 的 `main()`
+变成调度器：`boot_init()` → `gc_run_hub()` → `gc_run_kit()/gc_run_shmup()/gc_run_qb()/gc_run_ecs()`
+→ 回到大厅。本轮**未综合、未改引脚、未改 RTL**。
+
+**修掉的四个根因**（详见 `game_center/README.md` 与 `game_center/docs/hardware_evaluation.md`）：
+1. 旧 HAL 在 DMA 在途时用 CPU 写文字，随后到达的填充把文字全擦掉（屏幕上只剩色块）。
+   现在沿用 Kit 的两遍协议：`ui_geom_begin()` 几何 → `ui_text_begin()`（CPU 字形前排空引擎，
+   GPU 字形按命令顺序）→ `ui_end()`。
+2. 雷霆战机 90 KiB 图集原来链在应用镜像里（`0x00800000` 之后），而 `COPY/BLEND` 的源必须在
+   `0x00100000..0x004FFFFF`；每条精灵命令都被硬件判非法。现在启动时复制到 `0x003E0000`。
+3. 旧版 Kit 只是 `GAME_CENTER_STANDALONE` 的 20×20 方块；现在直接跑正式 Kit 主循环。
+4. 新段 `.gcram`（`0x02000000`，CPU 专用）是 NOLOAD，`boot_init()` 显式清零。
+
+**内存布局变化**：新增 `.gcram`（`0x02000000`，`scripts/ddr_hi_probe.py` 实测可读写），
+把 tile 录制缓冲（311 KiB）和新游戏状态搬出 5 MiB 仿射窗口；`link.ld` 增加断言
+`__ddr_bss_end <= 0x00d00000`。应用载荷 4 643 192 B（上限 5 MiB）；OCR 64 KiB 不变，
+`__bss_end=f900cef4`。
+
+**中文**：`game_center/locale/zh_gc.json` 56 条翻译合并进 `firmware/locale/zh_CN.json`（161 条），
+`python scripts/build_font.py` 重生成 `font_zh.c`（277 字，纹理 1 KiB/字在 `.ddr_bss`）。
+标题用仿射硬件 3 倍放大（`draw_text_scaled`，CPU 参考与引擎同为“先采样后步进”）。
+
+**实测**：启动自检全 0、`queue/ring/affine/triple_buffer=1`；大厅 `HUBAUDIT total=0`
+（`logs/gc_boot7.log`、`logs/frames/gc_hub_final.bmp`）；雷霆战机图集 89 964 B、
+`logs/frames/gc_shmup2.bmp`；`gc_qb.bmp`、`gc_ecs.bmp`、`gc_kit.bmp` 各游戏抓帧可用；
+Kit 由大厅启动后 60 FPS、`underflow=0 axi=0`，Kit 主菜单按 `Q` 回大厅；
+主机 `scripts/test_kit.py`（WSL、ASan/UBSan）全 PASS。**未测**：物理断电冷启动、长时间连续游玩。
+
+**未提交/未推送**：本轮改动全部在工作树；Flash 状态见下一次记录。
+
+## 游戏中心第二轮：真实截屏预览 + 大厅重排（2026-09-19 续）
+
+**用户要求**：大厅的游戏画面预览要用每个游戏运行时的原图（可以自己截），并把大厅背景做好看。
+
+**现状与根因**：上一版右侧预览是 `hub.c` 里 `art0..art3` 手绘色块；仓库里虽有
+`make_previews.py`/`capture_previews.py`，但生成的 `firmware/locale/gc_previews.c` **没有进编译**
+（`scripts/build_firmware.py` 的源列表里没有），而且 `game_center/assets/previews/*.bmp`
+四张其实是同一张 Kit 选关画面（旧脚本按键时序错位）。
+
+**本轮做法**
+1. 重写 `game_center/scripts/capture_previews.py`：用 UART 从大厅启动每款游戏、按各自时序推进菜单、
+   用 `scene=`/`god=`/`autopilot=` 遥测决定返回路径与开关状态，再抓全彩帧；Kit 用自动驾驶+无敌
+   （`o`/`g`，由新加的遥测确认而不是盲按），ECS 用像素探针识别升级卡并重抓。
+2. 新增**抓帧挂起握手**：主机发 `%`，固件 `gc_hold_for_capture()` 排空引擎、`present_wait()`、
+   打印 `GC hold` 后空转，主机 dump 完再按任意键放行。踩坑记录：直接 JTAG 暂停 CPU 抓帧，
+   引擎仍在发 AXI 事务，与调试口争 DDR 会把引擎卡死（`FAIL=00000008`，环形队列槽位等待超时，
+   只能重载固件）。
+3. `make_previews.py` 改为 320×180 + 每图 256 色 ARGB 调色板 + `Z_FIXED` 原始 deflate：
+   四张原始 230 400 B 会直接 `region ddr overflowed by 177472 bytes`，压缩后只 23 505 B。
+4. `hub.c` 加约 120 行极简 inflate（只认 stored/fixed 块），进大厅/换选择时解压到
+   `0x00363000`（Kit 精灵图集与地面图集之间的 DMA 窗口空档）成 ARGB，再一条 COPY 贴出；
+   `check_previews.py` 提供主机端同算法校验。
+5. 大厅重排：标题与列表名改用 `draw_text_big()`（32×32 字库 2×/1×，替掉把 16×16 放大 4×
+   的糊字方案）；左侧四行列表 + `F 开始`按钮，右侧 320×180 实拍 + 名称/类型/一行说明；
+   背景改为随所选游戏配色的渐变 + 辉光 + 网格 + 星点。`HUBAUDIT` 仍为 0，实测大厅 60 FPS
+   （12 s 内 6 次 120 帧心跳）。
+
+**验证**（`logs/frames/gc_hub_v4.bmp`、`gc_hub_qb.bmp`，实拍见 `game_center/assets/previews/`）：
+启动自检全 0、`queue/ring/affine/triple_buffer=1`、`HUBAUDIT total=0`；四款游戏逐一从大厅启动
+→ 抓帧 → `Q` 返回大厅；`check_previews.py` 四张逐字节 OK；应用载荷 4 674 924 B（上限 5 MiB）。
+**未测**：物理断电冷启动、长时间连续游玩。
+
+**未提交/未推送**：本轮改动全部在工作树。
+
+## 游戏中心第三轮：三款支线游戏换成支线原版 + RTL 窗口放宽（2026-09-19 深夜）
+
+**用户反馈**：其他分支的游戏别人已经做好了，只要适配；大厅里除了 main 的游戏，其他跟那几条
+支线完全不一样。
+
+**核实到的真相**：雷霆战机/地牢幸存者当时已经是支线逻辑的移植（只换底层传输），但
+1. **量子爆破还是上一版纯几何重写**（`game_center/firmware/game_qb.c`）；
+2. 工作树**编译不过**：`.bss` 让 44 KiB hot 段溢出 320 B，`firmware/build/blit.bin` 停在
+   22:33，板上跑的是**旧的重写版**；
+3. 两个移植版自己写 `V(8)/V(12)` 翻页，绕过 `present()`，回大厅时 `present_wait()` 必
+   `FAIL=5` 停机；
+4. 我新加的 `.gcram_bss` 没被 `boot_init()` 清零，量子爆破的堆头是 DDR 垃圾值 →
+   `createActor` 拿到坏指针 → `getActorPositionY(NULL)` 读地址 `0x4` → CPU 异常停机
+   （邮箱 `0xdead0001`，`mcause=5`）。
+
+**本轮改动**
+1. `game_center/firmware/qb/`：支线 `qb/src`、`qb/inc` 原文件（MIT）+ `genesis.h` +
+   新 `qb_hal.c`/`qb_entry.c`。2.5 MiB 关卡图 → 8 位列主序索引面（`qb_stage_z.bin`
+   13 721 B，`gc_inflate` 展开到 `.gcram`）+ FB2 里 576 列 ARGB 环（`ring_column()` 按相机
+   增量补列，当前帧需要的列先补齐再 `sync_cache()`，320×224 窗口 1-2 条 COPY）；精灵/字体
+   图集压缩后展开到 `0x001E1000`/`0x004E1000` 两段 124 KiB 空档。旧 `game_qb.c` 删除。
+   支线补丁只有 3 处（`qbGameMain()`、`isGameState()` 与菜单循环响应 `qbShouldExit()`）。
+2. `game_shmup_branch.c`：改用 `present()`（游戏期间 `triple_buffer=0`，FB2 让给量子爆破），
+   背景每次启动重画（FB2 也是大厅的第三帧缓冲，缓存版本会混进"正在加载"卡片）。
+3. `game_ecs_branch.c`：`ecs_present()` 改调 `present()` 并用它返回的下一帧缓冲驱动三缓冲
+   轮转（不再自己写邮箱），进场补 `GC play ecs` 横幅（预览脚本按它判断进场）。
+4. `firmware/link.ld` + `firmware/main.c`：新增 `.gcram_bss` 输出段给移植游戏的普通 `.bss`，
+   `boot_init()` 清零 `__gcram_bss_start..__gcram_end`。
+5. `rtl/blit_dma.v`：DMA 目的窗口 `0x00500000 → 0x00800000`（地牢的两张地图窗口在
+   `0x00600000/0x006E1000`）。已完成 map/interface/pnr/pgm 并用 `run_on_board.py` JTAG 加载；
+   `tests/tb_affine_bridge.sv`、`tests/tb_tile_render.sv` 的越界探针改到新边界。
+6. 预览重拍：`capture_previews.py` 的量子爆破按键时序改成支线原版流程
+   （LOGO→标题按 A→飞行），雷霆战机抓到 4.6 s（三命未丢前）。
+
+**验证**
+- 四款游戏逐一从大厅启动、JTAG 实拍、按 `Q` 回大厅（串口 `GC play/exit/hub` 序列，
+  `logs/uart_final_roundtrip.log`）；量子爆破 `qb_ring` 由 480 列补到 1664 列、`underflow=0`。
+- 预览四张重拍（`game_center/assets/previews/*.bmp`），`make_previews.py` 31 856 B，
+  `check_previews.py` 逐字节 OK；大厅抓帧 `logs/frames/gc_hub_v5.bmp`、`gc_hub_ecs.bmp`。
+- 主机 `scripts/test_kit.py`（WSL，ASan/UBSan）全 PASS；RTL 18 项全 PASS。
+- 应用 4 678 988 B；`__gcram_bss_start=0x02000000`、`__gcram_end=0x02112080`。
+
+**未做**：Flash 写入（应用区/配置区都还是旧版本，断电冷启动仍是旧 bit+旧应用）；
+未提交/未推送。
 

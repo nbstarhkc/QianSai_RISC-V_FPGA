@@ -27,7 +27,12 @@ def skip_unchanged_status(flash, requested):
 
 def main():
     ef = Path(os.environ['EFINITY_HOME'])
-    sys.path[:0] = [str(ef/'debugger/bin'), str(ef/'pgm/bin')]
+    sys.path[:0] = [str(ef/'debugger/bin'), str(ef/'pgm/bin'), str(ef/'python311/Lib/site-packages')]
+    ef_str = str(ef).replace('\\', '/')
+    os.environ['EFINITY_HOME'] = ef_str
+    os.environ['EFXPGM_HOME'] = f'{ef_str}/pgm'
+    os.environ['EFXDBG_HOME'] = f'{ef_str}/debugger'
+    os.environ['EFINITY_USER_DIR_INI'] = os.environ.get('LOCALAPPDATA', '').replace('\\', '/') + '/efinity/user_dir.ini'
     from efx_pgm.jtag2SpiEfinixFlash import W25QFlashDeviceExt
     original_init = W25QFlashDeviceExt.__init__
     original_status = W25QFlashDeviceExt._write_status

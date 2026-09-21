@@ -13,7 +13,7 @@
 `timescale 1ns/1ps
 module tb_fetch;
 localparam BG=32'h00200000, SPR=32'h00360000, RING=32'h00500000;
-localparam NCMD=16, ROWS=24, CW=16;   // 16 sparse slots (4 KiB apart); wrap covered on hardware
+localparam NCMD=16, ROWS=24, CW=16;   // 64 sparse slots (4 KiB apart); wrap covered on hardware
 
 integer errors=0;
 reg clk=0; always #5 clk=~clk;
@@ -212,7 +212,7 @@ task load_ring;
   for(k=0;k<NCMD;k=k+1) begin
    build_cmd(k);
    for(i=0;i<20;i=i+1) begin
-    ba=RING+(k%16)*4096+i*4;       // sparse: 4 KiB per slot, descriptor in first 80 B
+    ba=RING+(k%64)*4096+i*4;       // sparse: 4 KiB per slot, descriptor in first 80 B
     slot=(ba-RING)>>4; lane=(ba>>2)%4;
     w=cmem[slot]; w[lane*32+:32]=D[i]; cmem[slot]=w;
    end

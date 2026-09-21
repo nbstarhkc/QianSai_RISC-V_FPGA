@@ -10,6 +10,9 @@
 #include "tile.h"
 #include "sprites.h"
 #include "realtime.h"
+#include "kit/demo.h"
+#include "usb_gamepad.h"
+#include "gc_common.h"
 #define SPR 32
 #define TILE_ENEMY_A TILES
 #define MAX_LOGIC_STEPS 8u
@@ -23,9 +26,32 @@ extern uint32_t kit_hit_calls,kit_hit_cells,kit_hit_checks;
 extern uint32_t vector_accel;
 extern unsigned kit_siege_kills,kit_siege_spawns,kit_siege_refill_off;
 
-void main(void) {
- M(0)=0x12340001u;
+/* Boot + engine self-test + asset upload. Returns the first back buffer the
+   caller may draw into. Shared by every screen of the game center. */
+static uint32_t boot_init(void) {
  U(8)=54; U(0x0c)=7;   /* 100 MHz / 8 / 54 = 231481 baud (~230400, +0.5%) */
+#ifdef __riscv_flen
+ /* Volatile inputs force real F/D instructions, including OCR stack loads and
+  * stores through the wider generated memory bus. Exact values avoid tolerance. */
+ volatile float fa=1.5f,fb=2.25f;
+ uint32_t fpbad=(fa+fb!=3.75f)+(fa*fb!=3.375f)+(fb/fa!=1.5f);
+#if __riscv_flen >= 64
+ volatile double da=16777217.0,db=0.5;
+ fpbad+=(da+db!=16777217.5)+(da*db!=8388608.5)+(da/db!=33554434.0);
+#endif
+ report("ST fpu bad=",fpbad);
+ if(fpbad)fail(0x71);
+#endif
+ /* The high-DDR game-center scratch is NOLOAD and the bootloader only zeroes
+    .bss/.ddr_bss, so it starts as whatever DDR held. This covers both halves:
+    .gcram_bss (the ported games' zero-initialised statics, e.g. the quantum-burst
+    heap head, which must not look like a valid block list on the first malloc)
+    and .gcram (hub selection, game state, star fields, stage ring index plane).
+    Clearing them here is what makes the first hub frame deterministic. */
+ { extern uint32_t __gcram_bss_start[],__gcram_end[];
+   for(uint32_t *p=__gcram_bss_start;p<__gcram_end;p++)*p=0;
+ }
+ M(0)=0x12340001u;
  puts_("\r\n== SURVIVORS ROGUELIKE KIT 1.7 ==\r\n");
  if(B(0)!=0x424c5431u || V(0)!=0x56494431u) fail(1);
  B(0x48)=burst_cap;   /* apply the configured per-burst cap (see game.c) */
@@ -187,7 +213,20 @@ void main(void) {
  reset_game();
 
  triple_buffer=V(0x24)==0x42554633u;report("triple_buffer=",triple_buffer);
- uint32_t back=V(0x10)==FB0?FB1:FB0, hw_fps=0, sw_fps=0, frames=0, phase=0, last=tick();
+ fill_rect(FB0,0,0,W,H,BGCOL); fill_rect(FB1,0,0,W,H,BGCOL);
+ puts_("GAME CENTER: A/D select, F launch, Q back\r\n");
+ report("elements=",(uint32_t)(MAX_ENEMY+MAX_BULLET+MAX_XP+1u));
+ /* Autonomous USB gamepad host: report whether the receiver interface answers
+    so a missing/old FPGA or an unplugged receiver is visible in the boot log. */
+ report("usb_pad=",usb_gamepad_present()?1u:0u);
+ return V(0x10)==FB0?FB1:FB0;
+}
+
+/* The Kit game, launched from the game center. Returns to the launcher when the
+   player presses Q (or ESC) while the Kit's own main menu is on screen, which is
+   the only screen where those keys were previously inert. */
+void gc_run_kit(uint32_t *fbin) {
+ uint32_t back=*fbin, hw_fps=0, sw_fps=0, frames=0, phase=0, last=tick();
  Realtime realtime;
  uint32_t logic_last=tick();
  realtime_reset(&realtime,FRAME_CYCLES,MAX_LOGIC_STEPS);
@@ -198,17 +237,20 @@ void main(void) {
  if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=1;
  uint32_t sim_ticks=0,world_ticks=0,hud_ticks=0,flush_ticks=0,wait_ticks=0;
  uint32_t logic_ticks=0,logic_clamps=0;
- uint32_t elems=(uint32_t)(MAX_ENEMY+MAX_BULLET+MAX_XP+1u);
- fill_rect(FB0,0,0,W,H,BGCOL); fill_rect(FB1,0,0,W,H,BGCOL);
-
- puts_("WASD move/select, F confirm, Q pause/back, T HW/SW, P capture, R restart\r\n");
- report("elements=",elems);
-
+ kit_return_hub=0;
+ kit_demo_mode=0;
+ god_mode=auto_dodge_on=0;
+ reset_game_input();
+ kit_upload(); /* rRootage and the launcher reuse the Kit atlas DDR window. */
+ reset_game();
+ gc_uart_report("play","kit");
  for(;;) {
   uint32_t work_start=tick();
   uint8_t scene_before_input=kg.scene;
   uint32_t frame_before_input=kg.frame;
   handle_input();
+  if(gc_hold_request){gc_hold_request=0;gc_hold_for_capture(back);logic_last=tick();realtime.remainder=0;}
+  if(kit_return_hub){ *fbin=back; gc_uart_report("exit","kit"); return; }
   uint32_t logic_now=tick();
   uint32_t elapsed=logic_now-logic_last;
   if(logic_rebase||kg.scene!=scene_before_input||kg.frame!=frame_before_input){
@@ -312,6 +354,13 @@ void main(void) {
    report(" score=",score); report(" kills=",kills); report(" level=",level);
    report(" upg=",kit_owned(0)+kit_owned(1));
    report(" scene=",kg.scene); report(" game_frame=",kg.frame);
+   /* Live gamepad readout: reports/errors plus the raw 0x80 snapshot, so a
+      stick that the FPGA never sees is visible in the log next to the state. */
+   if(usb_gamepad_present()){
+    report(" pad=",gc_gamepad_reports());report(" pad_err=",gc_gamepad_errors());
+    report(" pad_st=",usb_gamepad_state());
+    report(" pad_bt=",usb_gamepad_read(USB_GAMEPAD_BUTTONS));
+   }
    report(" enemy_tier=",kg.enemy_tier+1);report(" endless=",kg.frame>=kg.endless_start);
    report(" endless_pending=",kg.endless_pending);report(" chests=",kg.chests_spawned);
    report(" supplies=",kg.supplies_spawned);report(" props=",kg.props_spawned);
@@ -328,6 +377,9 @@ void main(void) {
    report(" noMidFence=",no_midfence);
    report(" wrp2=",write_pipe2);
    report(" vec=",vector_accel);
+   /* Host tools drive unattended captures: report the two playback switches so
+      a script can set them instead of blind-toggling them. */
+   report(" god=",god_mode);report(" autopilot=",auto_dodge_on);
    report(" tile=",tile_present&&tile_enabled);report(" tile_cmds=",tile_commands);
    report(" tile_refs=",tile_references);report(" tile_fallbacks=",tile_fallbacks);
    report(" tile_build=",tile_build_ticks);report(" tile_play=",tile_play_ticks);
@@ -369,5 +421,19 @@ void main(void) {
   }
   M(0)=0x600dc0deu; M(4)=frames; M(8)=hw_fps; M(12)=sw_fps;
   M(16)=score; M(20)=health; M(24)=V(0x18); M(28)=V(0x1c);
+ }
+}
+
+/* Boot game center: the launcher is the first screen, every game is a nested
+   loop that returns here, and the RT L is never re-initialised between games. */
+void main(void) {
+ uint32_t back=boot_init();
+ for(;;) {
+  int sel=gc_run_hub(&back);
+  if(sel==1)      gc_run_shmup(&back);
+  else if(sel==2) gc_run_qb(&back);
+  else if(sel==3) gc_run_ecs(&back);
+  else if(sel==4) gc_run_rrootage(&back);
+  else            gc_run_kit(&back);
  }
 }

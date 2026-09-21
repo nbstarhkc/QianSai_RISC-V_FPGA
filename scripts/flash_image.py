@@ -11,7 +11,7 @@ import sys
 import time
 import zlib
 import struct
-from build_firmware import ROOT, BUILD, APP_BASE, APP_MAX, FLASH_OFFSET
+from build_firmware import ROOT, BUILD, APP_BASE, APP_MAX, FLASH_OFFSET, APP_ABI
 
 def decode_hex(path):
     return bytes(int(line.strip(),16) for line in path.read_text().splitlines() if line.strip())
@@ -19,7 +19,7 @@ def decode_hex(path):
 def validate_app(data):
     if len(data)<32: raise ValueError('Application header missing')
     h=struct.unpack('<8I',data[:32])
-    if h[:4]!=(0x31505041,1,APP_BASE,APP_BASE) or not 0<h[4]<=APP_MAX or len(data)!=32+h[4]:
+    if h[:4]!=(0x31505041,APP_ABI,APP_BASE,APP_BASE) or not 0<h[4]<=APP_MAX or len(data)!=32+h[4]:
         raise ValueError('Invalid application memory map or length')
     if zlib.crc32(data[:28])!=h[7] or zlib.crc32(data[32:])!=h[5]:
         raise ValueError('Application CRC mismatch')
@@ -33,6 +33,7 @@ def validate_programmer_result(returncode, output, required=None):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--image', type=str, default=str(BUILD/'app.flash.bin'), help='path to app.flash.bin')
     ap.add_argument('--configuration',action='store_true',help='also store FPGA+OCR bootloader at Flash address zero')
     ap.add_argument('--jtag-clock',type=int,choices=(1000000,3000000,6000000),default=6000000,
                     help='JTAG clock in Hz; use 3000000 for a slower programming retry')
@@ -40,17 +41,29 @@ def main():
                     help='verify and skip redundant EF6017 status writes (Efinity WEL timeout workaround)')
     args=ap.parse_args()
     ef=Path(os.environ['EFINITY_HOME']);pgm=ef/'pgm/bin/ftdi_pgm.bat'
+    setup_bat=ef/'bin/setup.bat'
     bit=ROOT/'outflow/riscv_hdmi.bit';config=ROOT/'outflow/riscv_hdmi.hex'
-    app=(BUILD/'app.flash.bin').read_bytes();validate_app(app)
+    app=Path(args.image).read_bytes();validate_app(app)
     config_data=decode_hex(config)
     if len(config_data)>FLASH_OFFSET:raise ValueError('FPGA configuration overlaps application slot')
     if FLASH_OFFSET+len(app)>8*1024*1024:raise ValueError('Application exceeds physical 8 MiB Flash')
     logdir=ROOT/'logs'/time.strftime('flash_%Y%m%d_%H%M%S');logdir.mkdir(parents=True)
     app_hex=logdir/'app.hex';app_hex.write_text(''.join(f'{b:02X}\n' for b in app))
+    ef_python = ef / 'python311/bin/python.exe'
+    ef_pgm_py = ef / 'pgm/bin/efx_pgm/ftdi_program.py'
+    env = os.environ.copy()
+    ef_str = str(ef).replace('\\', '/')
+    env['PATH'] = f'{ef_str}/python311/bin;{ef_str}/bin;{ef_str}/pgm/bin;{ef_str}/debugger/bin;' + env.get('PATH', '')
+    env['PYTHONHOME'] = f'{ef_str}/python311'
+    env['PYTHONPATH'] = f'{ef_str}/debugger/bin;{ef_str}/pgm/bin'
+    env['EFINITY_HOME'] = ef_str
+    env['EFXPGM_HOME'] = f'{ef_str}/pgm'
+    env['EFXDBG_HOME'] = f'{ef_str}/debugger'
+    env['EFINITY_USER_DIR_INI'] = os.environ.get('LOCALAPPDATA', '').replace('\\', '/') + '/efinity/user_dir.ini'
+
     def run(params,name,required=None):
-        launcher=([sys.executable,str(ROOT/'scripts/flash_programmer_guard.py')]
-                  if args.unchanged_status_guard else ['cmd.exe','/d','/c',str(pgm)])
-        r=subprocess.run([*launcher,*map(str,params)],cwd=ROOT,capture_output=True,text=True,errors='replace',timeout=180)
+        launcher=[str(ef_python),str(ROOT/'scripts/flash_programmer_guard.py'),*map(str,params)]
+        r=subprocess.run(launcher,cwd=ROOT,env=env,capture_output=True,text=True,errors='replace',timeout=180)
         text=r.stdout+r.stderr;(logdir/name).write_text(text,encoding='utf-8')
         validate_programmer_result(r.returncode,text,required)
         return text

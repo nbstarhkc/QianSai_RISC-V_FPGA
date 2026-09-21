@@ -403,7 +403,10 @@ initial begin
  repeat(20)@(negedge clk);rd('h04,st);if(!st[2])$fatal(1,"out of app bound accepted");
  wr('h10,SPR);wr('h70,'h00410001);wr('h08,1);
  repeat(20)@(negedge clk);rd('h04,st);if(!st[2])$fatal(1,"invalid texture accepted");
- wr('h70,'h00010001);wr('h14,'h00500000);wr('h08,1);
+ // The game center widened the engine's destination aperture to 0x00800000
+ // (ECS map windows at 0x00600000/0x006E1000), so the out-of-bound probe has to
+ // sit on the new edge, just inside the application image.
+ wr('h70,'h00010001);wr('h14,'h00800000);wr('h08,1);
  repeat(20)@(negedge clk);rd('h04,st);if(!st[2])$fatal(1,"out of destination bound accepted");
  scan_enable=0;wait(scan_state==0);
  // A read error can arrive before sampling finishes. Drain the read, reject

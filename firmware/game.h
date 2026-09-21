@@ -87,9 +87,12 @@ extern uint32_t read_pipe2;
 extern uint32_t no_midfence;          /* 1: keep the ordered queue full across world phase boundaries */
 extern uint32_t write_pipe2;          /* 1: two outstanding non-fill write bursts (WRP2) */
 extern uint32_t blit_cmds; /* per-frame command count */
+extern uint32_t ring_flushes,ring_stalls; /* diagnostics: cache publishes, blocked slot waits */
+extern uint32_t ring_flush_ticks;         /* diagnostics: CLINT ticks inside those publishes */
 extern uint32_t logic_rebase;
 void kit_benchmark(void);
 void blit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t add);
+void blit_textures_changed(void);
 void blit_fence(void);
 void blit_sample(void);
 void blit_queue_init(void);
@@ -116,4 +119,36 @@ uint32_t live_count(void);
 uint32_t count_enemies(void);
 uint32_t count_bullets(void);
 uint32_t count_drops(void);
+
+/* --- render.c: game-center UI hooks (raw ASCII, no localize) --- */
+void draw_text_raw(uint32_t fb,uint32_t x,uint32_t y,const char *s,uint32_t color);
+void ui_geom_begin(uint32_t fb);
+void ui_text_begin(void);
+void ui_end(void);
+void ui_set_software(unsigned on);
+void ui_rect(uint32_t fb,int x,int y,int w,int h,uint32_t color);
+void ui_label(uint32_t fb,int x,int y,const char *s,uint32_t color);
+void ui_num(uint32_t fb,int x,int y,uint32_t v,uint32_t color);
+void ui_visual(uint32_t fb,unsigned id,int32_t x,int32_t y,unsigned scale,uint32_t tint);
+void draw_text_scaled(uint32_t fb,int x,int y,unsigned scale,const char *s,uint32_t color);
+void draw_text_big(uint32_t fb,int x,int y,unsigned scale,const char *s,uint32_t color);
+void ui_image(uint32_t fb,uint32_t src,int x,int y,int w,int h,uint32_t ss);
+
+/* --- main.c: the Kit game driven by the game center launcher --- */
+void gc_run_kit(uint32_t *fb);
+void reset_game_input(void);
+/* --- game_center/firmware/gc_common.c: cooperative JTAG capture hold ---
+   The Kit reads keys through kit_input(), so its handler raises the request and
+   gc_run_kit() performs the hold; the hub and the other games call
+   gc_hold_for_capture() directly from gc_poll(). */
+extern uint32_t gc_hold_request;
+void gc_hold_for_capture(uint32_t fb);
+/* --- game_center/firmware: ported games + launcher --- */
+int  gc_run_hub(uint32_t *fb);
+void gc_run_shmup(uint32_t *fb);
+void gc_run_qb(uint32_t *fb);
+void gc_run_ecs(uint32_t *fb);
+void gc_run_rrootage(uint32_t *fb);
+void gc_uart_report(const char *tag,const char *game);
+extern uint32_t kit_return_hub;
 #endif

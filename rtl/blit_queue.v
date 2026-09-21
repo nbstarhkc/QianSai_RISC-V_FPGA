@@ -80,13 +80,16 @@ reg [19:0] f_to;
    FIFO has room and the APB packer is idle. The slot index is the low bits of
    the absolute fetch count, so the address wraps over the power-of-two ring
    with no CPU join. f_remain below is diagnostic only (read back at 0xb4). */
-localparam [4:0] RING_SLOTS_HW=5'd16;
-wire [3:0]  f_slot = f_got[3:0];
+localparam [6:0] RING_SLOTS_HW=7'd64;
+wire [5:0]  f_slot = f_got[5:0];
 /* Sparse ring: descriptors are 4 KiB apart so every slot aliases the SAME D-cache
    sets (the CPU D-cache is 4 KiB, 1-way). The streaming ring then occupies only
-   its 5 cache lines instead of evicting the working set; 16 slots*4 KiB = 64 KiB
-   of DDR address space (only 16*80 B actually hold data). */
-wire [31:0] f_next_addr = f_base + {16'b0,f_slot,12'b0};   /* slot*4096 B */
+   its few cache lines instead of evicting the working set; 64 slots*4 KiB =
+   256 KiB of DDR address space (only 64*80 B actually hold data).
+   Depth is the rRootage fix: with 16 slots the CPU ran 16 commands ahead of
+   completion and spent ~5 ms/frame blocked in ring_slot while the ordered engine
+   was saturated; the FIFO adds another 16 commands of overlap. */
+wire [31:0] f_next_addr = f_base + {14'b0,f_slot,12'b0};   /* slot*4096 B */
 wire [7:0]  f_remain = (f_tail!=f_got) ? (f_tail-f_got) : 8'd0;
 wire f_busy = f_state!=F_IDLE || f_tail!=f_got;
 wire f_rcv_fire  = f_state==F_RCV && f_rvalid;
@@ -180,6 +183,7 @@ always @* begin
   16'ha4:prdata=TILE_BUFFER?32'h54494c31:0;
   16'ha8:prdata=32'h52445032;
   16'hac:prdata=32'h57525032;
+  16'hfc:prdata=32'h52524231;
   16'h54:prdata={31'b0,enabled};
   16'h58:prdata={22'b0,fault,(active||packing),3'b0,count};
   16'h60:prdata=total_cycles;

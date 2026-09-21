@@ -1,6 +1,44 @@
 # RISC-V / FPGA 幸存者游戏
 
-Ti60F225 上的 Sapphire RV32IM 软核运行裸机 C 游戏，自定义 FPGA 引擎完成 Fill、Copy、Alpha Blend、颜色键控和缓存式旋转/缩放绘图，HDMI 输出 1280×720@60 Hz。内部画面 640×360，DDR 三帧缓冲，2 倍整数放大；始终在消隐期显示完整帧。
+**最新（2026-09-21）：手柄按键补全、板载按键移除、全部界面写明手柄键位。**
+手柄映射：左摇杆/十字键=方向，**A=主键**（确认/开火/开始），**B 或 X=副键**
+（技能/暂停/切模式），**START 或 BACK=返回/暂停**（等同键盘 Q）。
+板载 KEY0-3 已从输入路径移除，只保留电脑键盘/`Play.bat` 控制器和手柄。
+大厅与五款游戏都写清了对应键位（中文含 摇杆/主键/副键 等新字形）。
+主机 ASan/UBSan 与五款板测回归全 PASS。手柄总线当前没有设备
+（重载前累计 50 万条报告说明此前可用，之后接收器不再上拉 D+/D-），
+需要现场确认接收器供电与 J28 接线。详见
+[手柄输入与说明记录](game_center/docs/input-gamepad-20260921.md)。
+
+**2026-09-20 第二段：USB 手柄已接入 + rRootage 命令环加深。**
+命令环 16→64 槽后，同关 35 秒战斗帧率中位 **43→46 FPS**（范围 40..58，仍非全程 60），
+ring 反压等待 4.98→3.63 ms；main/Kit 固定 384 敌人 58..59 FPS 未退步，
+五款操作回归全 PASS、欠载/AXI 全零。命令环改的是 RTL，已重新综合并 JTAG 上板
+（XLR 72.67%、RAM 240/256、core setup +2.286 ns）。
+测量方法、A/B 对照与剩余瓶颈见
+[rRootage 命令环记录](game_center/docs/rrootage-ring64-20260920.md)。
+FPGA 内自主 USB 全速主机（WHEELTEC 接收器，D+/D- 走 J28）已并入同一工程，
+APB 页从 8'h02 改到 8'h04（8'h02 是 PER1、8'h03 是向量加速器）。
+板端 `usb_pad=1`、大厅报告带 `pad`/`pst`，但当前接收器未在线
+（USB 状态机停在 ATTACH 重试、D+/D- 无设备上拉、报告数 0），需要现场确认接线。
+细节与许可说明见 [USB 手柄接入记录](game_center/docs/usb-gamepad-20260920.md)。
+本轮未写应用/配置 Flash。
+
+**硬件浮点 + 32 KiB 片上 RAM 已上板（2026-09-20 前一段）。** CPU 为 RV32IMFD 100 MHz，
+16 KiB 四路指令缓存。rRootage 同关持续开火 35 秒的战斗帧率中位数从 15 提升到 43 FPS，
+本次范围 36..59 FPS，仍非全程 60。五款操作回归通过，欠载/AXI 全零。
+原 `Play.bat` 可用；应用/配置 Flash 尚未更新。详见
+[FPU 与 32 KiB OCR 验证](game_center/docs/rrootage-fpu-20260920.md)。
+rRootage 的 40 关、四模式和来源见 [接入记录](game_center/docs/rrootage-integration.md)。
+
+**2026-09-20 游戏中心接入修复：** 修复原 BAT 长按只走一帧、不能持续开火，以及三款支线
+的地图/精灵裁剪、残影、缓冲切换、升级和重开问题；main 重新进入时清理输入与诊断状态。
+仍双击本目录 `Play.bat`：F/空格/J 确认或持续开火，K/X 为副键（量子暂停），
+1–5 在大厅快速启动。此前四款游戏均已板测持续操作、返回大厅和再次进入，欠载/AXI 为零。
+源码、测试与限制见 [接入修复记录](game_center/docs/adaptation-fixes-20260920.md)。
+应用/配置 Flash 尚未更新，断电后的版本与本轮 JTAG 运行版本不同。
+
+Ti60F225 上的 Sapphire RV32IMFD 软核运行裸机 C 游戏，自定义 FPGA 引擎完成 Fill、Copy、Alpha Blend、颜色键控和缓存式旋转/缩放绘图，HDMI 输出 1280×720@60 Hz。内部画面 640×360，DDR 三帧缓冲，2 倍整数放大；始终在消隐期显示完整帧。
 
 游戏按用户提供的 **Survivors Roguelike Kit 1.7** 移植，现已支持简体中文。当前版本实现了主菜单、角色选择与购买、选关、永久强化、战斗、升级三选一、宝箱与进化、暂停及结算。技能旋转/范围缩放、六层双向飞刃、拖尾、进化染色、均匀稳定的环绕法书、图案残影、敌人整像素起伏、受击闪光、脚底柔边阴影、减速光圈和死亡溶解已接入；部分 Shader 使用定点/低分辨率近似，详见 `docs/kit-port-status.md` 和 `docs/affine-engine.md`。
 
@@ -16,6 +54,46 @@ Ti60F225 上的 Sapphire RV32IM 软核运行裸机 C 游戏，自定义 FPGA 引
 [投射物槽位修正](docs/projectile-slot-fix-20260918.md)。
 2026-09-19 续修了敌人直通绘制的软件回退，并缓存成长阶段敌人血量/伤害与空槽游标；
 host/RTL/板上验证见[续修记录](docs/enemy-render-runtime-fix-20260919.md)。
+
+## 开机游戏中心（五合一）
+
+开发板现在开机进入**游戏中心**：左侧五款游戏列表，右侧是选中游戏**在板上实拍的游戏画面**
+（320×180，`game_center/assets/previews/*.bmp` 由脚本从板子抓取后编进固件）、名称说明与
+`F 开始`按钮，按 `F` 启动。四款支线按 `Q` 回大厅；Kit 战斗中 `Q` 暂停，先从暂停菜单
+结束本局回到 Kit 主菜单，再按 `Q` 回大厅。五款游戏共用一个固件镜像与同一套 RTL。
+
+| 序号 | 游戏 | 来源 | 状态 |
+| :---: | :--- | :--- | :--- |
+| 01 | 幸存者 1.7 移植版 | `main` 的 Kit 1.7 | 大厅启动后 60 FPS，`underflow=0 axi=0` |
+| 02 | 雷霆战机 | `game/quantum-thunder` 的 `shmup.c` | Kenney CC0 图集，颜色键控贴图，可玩 |
+| 03 | 量子爆破 | `game/quantum-thunder` 的 `qb/` **原版源码** | LOGO→标题→游戏流程、1664×384 星云卷轴、追踪水雷 |
+| 04 | 地牢幸存者 | `game/vampire-survivors` 的 `ecs.c` | 地牢 + 幽灵 + 飞刀 + 升级二选一，可玩 |
+| 05 | rRootage | `game/rrootage` 的原版移植代码 | 40 关卡、四种模式、几何 Boss、激光和 BulletML 弹幕 |
+
+rRootage：大厅按 `5`；WASD 选关/移动，F/空格/J 确认或持续主键，标题内 K/X 切模式，
+R 重开当前关，T 回选关，Q 回大厅。画面等比例缩放到居中的 480×360。
+新增混合与网格操作需要本轮重新生成的 FPGA 配置；接入和审查记录见
+[rRootage 接入记录](game_center/docs/rrootage-integration.md)。
+
+大厅与原三款移植游戏均为中文界面（`game_center/locale/zh_gc.json`，字库已扩展到 287 字）。
+实现细节、修复的四个“黑屏/无文字”根因、内存布局约束和板上截图见
+[`game_center/README.md`](game_center/README.md) 与
+[`game_center/docs/hardware_evaluation.md`](game_center/docs/hardware_evaluation.md)。
+构建仍用 `python scripts/build_firmware.py`（只编 C，不综合）；大厅每次抓帧会自检
+`HUBAUDIT total=00000000`。
+
+2026-09-19 深夜补完：量子爆破改为支线 `qb/src` 原版移植（旧的几何重写版已删除），
+雷霆战机/地牢幸存者改走主固件的 `present()`（此前自己翻页，回大厅必 `FAIL=5`），
+`.gcram_bss` 开局清零（量子爆破堆指针否则是垃圾值，直接 CPU 异常停机），
+RTL 的 DMA 目的窗口由 5 MiB 放宽到 8 MiB 以容纳地牢的两张地图窗口（已重新综合并加载新
+bit），四张大厅预览图按各游戏真实画面重拍。细节与验证见
+[`game_center/README.md`](game_center/README.md)。**Flash 仍是旧版本**：要做到断电开机
+直接进游戏中心，需要同步固化新应用与 FPGA 配置。
+
+要换预览图（例如换了游戏画面），在板子运行时执行
+`python game_center/scripts/capture_previews.py` 抓五张实拍，再
+`python game_center/scripts/make_previews.py` 重建预览表并重新编译；
+`python game_center/scripts/check_previews.py` 可在无板子的情况下校验预览表能正确解压。
 
 ## 玩游戏
 
@@ -49,13 +127,13 @@ host/RTL/板上验证见[续修记录](docs/enemy-render-runtime-fix-20260919.md
 
 上一轮成长版180秒后期诊断从8分钟、96级满技能组合及512掉落开始，稳定战斗60条报告平均 **30.47 FPS**（23.38～46.75），最多360活敌人，欠载/AXI错误为0。世界绘制22.42ms（含拖尾5.71ms）、逻辑6.64ms、HUD3.70ms，重负载仍未达到60FPS。新增成长与视口规则改变了战斗负载，不能与旧随机实玩直接计算性能增益。该轮证据见`docs/history/handoff-growth-20260915.md`；当前验证见`HANDOFF.md`。
 
-## 64 KiB RAM 如何运行大程序
+## 32 KiB RAM 如何运行大程序
 
 ```mermaid
 flowchart LR
     FLASH[Flash：应用包] -->|启动器读取并检查 CRC32| DDR[DDR：程序和素材]
     PC[电脑编译 C] -->|JTAG 下载并完整读回校验| DDR
-    DDR -->|启动时复制固定热点函数| OCR[64 KiB 片上 RAM]
+    DDR -->|启动时复制固定热点函数| OCR[32 KiB 片上 RAM]
     DDR <-->|硬件缓存未命中时取指 / 取数| CACHE[CPU 的 I-cache / D-cache]
     OCR --> CPU[Sapphire CPU]
     CACHE --> CPU
@@ -64,11 +142,11 @@ flowchart LR
     TEX -->|旋转/缩放/着色| BLIT
     BLIT --> PACK[片上收齐像素 / 128位连续写出]
     PACK --> FB[DDR 三帧缓冲]
-    FB --> LINES[四行片上预取缓存]
+    FB --> LINES[八行 RGB 片上预取缓存]
     LINES --> HDMI[720p60 HDMI]
 ```
 
-应用无需全部塞进片上 RAM。普通代码、只读图集、动画、中文字库和大实体数组留在 DDR；热点函数及少量状态放在 OCR。链接器为热点和 DDR 总容量分别做越界检查。CPU 的 4 KiB 指令缓存自动处理 DDR 取指未命中，OCR 本身是固定地址的快速存储区，不是自动换页缓存。
+应用无需全部塞进片上 RAM。普通代码、只读图集、动画、中文字库和大实体数组留在 DDR；热点函数及少量状态放在 OCR。链接器为热点和 DDR 总容量分别做越界检查。CPU 的 16 KiB 四路指令缓存自动处理 DDR 取指未命中，OCR 本身是固定地址的快速存储区，不是自动换页缓存。
 
 | 存储空间 | 地址 / 大小 | 用途 |
 | --- | --- | --- |
@@ -76,12 +154,13 @@ flowchart LR
 | Flash | `0x200000` 起 | 32 B 校验头 + 独立应用镜像 |
 | Flash | `0x7fe000..0x7fffff` | 两个 4 KiB 扇区的存档日志 |
 | DDR | `0x00800000` 起，5 MiB | 应用加载镜像、普通代码、素材、实体状态 |
+| DDR | `0x02000000` 起 | 游戏中心状态、rRootage 分配池、Kit 敌人状态 |
 | OCR | `0xf9000000..0xf9000bff` | 启动器 |
 | OCR | `0xf9000c00..0xf9000fff` | 启动栈 |
 | OCR | `0xf9001000..0xf9001fff` | JTAG 缓存清理与重载跳板 |
-| OCR | `0xf9002000..0xf900cfff`，44 KiB | 热点代码和小状态 |
-| OCR | `0xf900d000..0xf900fdff` | 应用栈，栈顶 `0xf900fdc0` |
-| OCR | `0xf900fe00..0xf900ffff` | 调试邮箱 |
+| OCR | `0xf9002000..0xf9004fff`，12 KiB | 热点代码和小状态 |
+| OCR | `0xf9005000..0xf9007dbf` | 应用栈，栈顶 `0xf9007dc0` |
+| OCR | `0xf9007e00..0xf9007fff` | 调试邮箱 |
 
 DDR 显示区：FB0=`0x100000`，FB1=`0x200000`，FB2=`0x400000`，每帧 `0xe1000` B，stride=2560；静态图集及必要镜像位于 `0x300000..0x38deff`，角色动画和特效直接从 DDR 应用区采样，不再逐帧复制到片上/流式缓冲。普通 Copy/Blend 访问 `[0x100000,0x500000)`；新增 op4 还可读取 `[0x800000,0xd00000)`，写入仍限于显示区。
 
@@ -113,11 +192,14 @@ rem 只控制/观察当前程序，不编译、不下载；抓图在发送按键
 "%EFINITY_HOME%\python311\bin\python.exe" scripts\dev.py --attach --observe 2 --grab --out logs\frames\current.bmp
 ```
 
-当前应用 **约4.50 MB**，含完整离线溶解帧、技能层级、角色动画和中文字库。编译约 4～6 秒；4.43 MB 的 DDR 下载与完整读回约两分钟。旧 60 KB 程序约 1.9 秒，下载耗时随镜像大小增长。以上命令均不综合、不布线、不写 Flash。UART 为 **COM22 / 230400 / 8N1**；运行验证脚本前关闭键盘窗口，避免串口被占用。
+当前五款应用 **4,846,900 B**，本轮编译约 11 秒，DDR 下载与完整读回约 122 秒。下载耗时随镜像大小增长。以上命令均不综合、不布线、不写 Flash。UART 为 **COM22 / 230400 / 8N1**；运行验证脚本前关闭键盘窗口，避免串口被占用。
 
 构建产物：`firmware/build/blit.elf`、`blit.bin`、`app.flash.bin`、`boot.bin`、`reload.bin` 和 `layout.json`。应用最大 5 MiB，超过后需重新规划容量；当前并非无限分页方案。
 
 ## 固化 Flash
+
+本次更换了 CPU/FPU、OCR 布局及启动器 ABI，首次固化需要同时更新配置分区
+（`--configuration`），之后只改 C 才能单独更新应用。本轮尚未进行固化。
 
 确认 DDR 运行正常后，在已初始化的 cmd 中执行：
 
@@ -139,7 +221,8 @@ Flash现有版本（2026-09-15 15:23验证；早于本轮宝石/队列优化）�
 
 ## 只有改硬件才编译 FPGA
 
-双击 `scripts\open_project.cmd` 打开 `riscv_hdmi.xml`。用户已通过官方 IP 生成流程将 OCR 改为 **65536 字节**，无需再次改 IP。
+双击 `scripts\open_project.cmd` 打开 `riscv_hdmi.xml`。当前官方 IP 为 **32768 字节 OCR**、
+硬件 F/D 浮点、16 KiB 四路指令缓存；重新生成时需同步 BSP、调试配置和启动初始化文件。
 
 ```bat
 scripts\build_fpga.cmd

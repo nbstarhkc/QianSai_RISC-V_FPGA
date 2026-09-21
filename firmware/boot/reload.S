@@ -1,5 +1,6 @@
 /* JTAG runs phase 1 BEFORE writing DDR, so old dirty data cannot overwrite the
    replacement image. Phase 2 flushes debugger writes and invalidates I-cache. */
+#include "../memory.h"
 .section .text
 .global _start
 _start:
@@ -8,7 +9,7 @@ _start:
  fence iorw,iorw
  .word 0x500f
  fence.i
- li t0,0xf900fe00
+ li t0,MAILBOX_BASE
  li t1,0xcac40001
  sw t1,0(t0)
 1:j 1b

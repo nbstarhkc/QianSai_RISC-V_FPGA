@@ -50,6 +50,10 @@ typedef struct {
  int32_t x,y,cam_x,cam_y;int16_t hp,maxhp,attribute[14];
  uint16_t cooldown[9];uint8_t active_level[9],passive_level[14],evolved[9];
  uint8_t scene,selection,character,stage,keys,facing,invincible,autopilot;
+ /* Analogue stick in Q8 screen space (x right, y down, magnitude <= KQ).
+   Non-zero means the player is driving with the stick, so movement uses the
+   full 360-degree vector instead of the 8-way key mask. */
+ int16_t analog_x,analog_y;
  uint8_t offers[5],offer_count,return_scene,player_hit;uint16_t notice_timer;
  const char *notice;uint32_t wave_budget[KIT_WAVES];uint16_t wave_pending[KIT_WAVES];
  uint8_t wave_started[KIT_WAVES];uint32_t level,alive_enemies,alive_shots,alive_drops;
@@ -71,6 +75,7 @@ void kit_start(uint8_t character,uint8_t stage);
 void kit_step(void);
 void kit_input(char key);
 void kit_set_keys(uint8_t mask);
+void kit_set_analog(int16_t ax,int16_t ay);
 int kit_upgrade(unsigned id);
 void kit_open_draft(void);
 void kit_open_chest(void);

@@ -25,7 +25,7 @@ static uint32_t crc32(const uint8_t *p,uint32_t n){
 }
 void boot_main(void){
  U(8)=54;U(12)=7;
- msg("BOOT OCR64 DDR ABI=",APP_ABI);
+ msg("BOOT OCR32 DDR ABI=",APP_ABI);
  uint32_t t=ticks();while(!(R(IO_APB_SLAVE_0_INPUT+4)&8))if(ticks()-t>200000000u)stop(3);
  S(8)=0;S(0x20)=4;S(0x24)=5;S(0x28)=2;S(0x2c)=7;
  deselect();select_();command(0x1ab);deselect();

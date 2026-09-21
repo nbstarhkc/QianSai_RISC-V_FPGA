@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='kit-tests-') as directory:
  binary=Path(directory)/'game_input'
  subprocess.run([os.environ.get('CC','gcc'),'-DKIT_HOST','-std=c11','-O1','-g','-Wall','-Wextra','-Werror',
   '-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
-  '-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include',
+  '-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include','-I','game_center/firmware',
   '-fsanitize=address,undefined','-fno-sanitize-recover=all','tests/test_game_input.c',
   *common,'firmware/kit/demo.c','firmware/affine.c','-o',str(binary)],cwd=ROOT,check=True)
  subprocess.run([str(binary)],cwd=ROOT,check=True)
@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory(prefix='kit-tests-') as directory:
   '-ffunction-sections','-fdata-sections','-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include',
   '-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-pie','-no-pie',
   '-Wl,--gc-sections,-Ttext-segment=0x10000000,-z,noexecstack','tests/test_world_render.c',
-  'firmware/render.c','firmware/tile.c','firmware/affine.c','firmware/locale/font_zh.c',*common,'firmware/kit/demo.c',
+  'firmware/render.c','firmware/tile.c','firmware/affine.c','firmware/locale/font_zh.c',
+  'firmware/locale/font_big.c',*common,'firmware/kit/demo.c',
   'firmware/kit/atlas.S','firmware/kit/player_frames.S','firmware/kit/ground.S','firmware/kit/effects_pixels.S',
   '-o',str(binary)],cwd=ROOT,check=True)
  subprocess.run([str(binary)],cwd=ROOT,check=True)

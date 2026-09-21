@@ -61,12 +61,15 @@ def main():
                 'edge extra', 'bledge extra', 'blend32 bad', 'blend32 extra')
     checks = all(re.search(r'ST '+tag+r'=00000000', boot) for tag in required)
     errors = [int(n,16) for n in re.findall(r'(?:underflow|axi_errors)=([0-9a-fA-F]{8})', boot)]
+    # The launcher reports "GC hub ..." and the Kit reports "HW fps="; either
+    # proves the Flash image is executing, so accept whichever screen booted.
+    reports = boot.count('HW fps=') + boot.count('GC hub') + boot.count('GC play')
     if (not match or int(match[1],16) != expected or not checks or not errors or max(errors)
-            or 'FAIL=' in boot or 'BOOT WAIT=' in text or boot.count('HW fps=') < 10):
+            or 'FAIL=' in boot or 'BOOT WAIT=' in text or reports < 10):
         raise RuntimeError('Flash startup did not pass; inspect logs/flash_boot_uart.log')
     print(boot[:1300])
     print(f'PASS: {expected} bytes from Flash, CRC checked by bootloader, all 8 self-tests passed; '
-          '10 game reports, no scanout or AXI errors.')
+          f'{reports} game/hub reports, no scanout or AXI errors.')
 
 
 if __name__ == '__main__':

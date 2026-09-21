@@ -47,6 +47,12 @@ parameter                       AXI_DATA_WIDTH     = `AXI_DATA_WIDTH
    // Clock and reset ports
    input                              axi_clk,      
    input                              core_clk,     // CORE CLK @ 100MHz
+   // FPGA USB Full-Speed host (WHEELTEC 2.4 GHz receiver on J28 D+/D-).
+   input                              usb_clk48,    // PLL_BL0, 48 MHz, asynchronous
+   input                              usb_locked,
+   input                              usb_dp_in, usb_dm_in,
+   output                             usb_dp_out, usb_dm_out,
+   output                             usb_dp_oe, usb_dm_oe,
    input                              sdram_clk,    // SDRAM CK @ 400MHz
    input                              rx_cal_clk,   // SDRAM CK @ 400MHz
    input                              tx_cal_clk,   // SDRAM CK @ 400MHz
@@ -450,12 +456,26 @@ wire blit_error, video_error, perf_error;
 wire video_select=apb_paddr[15:8]==8'h01;
 wire perf_select=apb_paddr[15:8]==8'h02;
 wire math_select=apb_paddr[15:8]==8'h03;
+// The standalone USB experiment used page 8'h02; here 8'h02 is PER1 and 8'h03
+// is the math accelerator, so the autonomous gamepad host lives on 8'h04.
+wire usb_select=apb_paddr[15:8]==8'h04;
+wire [31:0] usb_prdata;
+wire usb_ready, usb_error, usb_oe;
 wire [31:0] math_prdata;
 wire math_ready, math_error;
-assign apb_prdata=math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
-assign apb_pslverror=math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
+assign apb_prdata=usb_select ? usb_prdata : math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
+assign apb_pslverror=usb_select ? usb_error : math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
 wire blit_ready;
-assign apb_pready=math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
+assign apb_pready=usb_select ? usb_ready : math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
+assign usb_dp_oe=usb_oe;
+assign usb_dm_oe=usb_oe;
+usb_gamepad_host usb_host (
+ .pclk(user_clk),.uclk(usb_clk48),.reset(soc_reset),.locked(usb_locked),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel && usb_select),.penable(apb_penable),
+ .pwrite(apb_pwrite),.pwdata(apb_pwdata),.prdata(usb_prdata),
+ .pready(usb_ready),.pslverror(usb_error),.dp_in(usb_dp_in),.dm_in(usb_dm_in),
+ .dp_out(usb_dp_out),.dm_out(usb_dm_out),.oe(usb_oe)
+);
 wire [31:0] perf_events;
 reg [2:0] perf_read_out; reg perf_write_pending,perf_response_pending;
 always @(posedge user_clk)begin
@@ -640,7 +660,7 @@ blit_queue #(.FAST_FILL(1),.TILE_BUFFER(0)) u_blit_dma( // tile path disabled at
     .m_fill(dma_fill),.m_fill_color(dma_fill_color),
     .perf_events(perf_events[15:0]),
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
-    .paddr(apb_paddr), .psel(apb_psel && !video_select && !perf_select), .penable(apb_penable), .pwrite(apb_pwrite),
+    .paddr(apb_paddr), .psel(apb_psel && !video_select && !perf_select && !math_select && !usb_select), .penable(apb_penable), .pwrite(apb_pwrite),
     .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(blit_ready), .pslverror(blit_error),
     .m_awaddr(dma_awaddr),
     .m_awlen(dma_awlen),
@@ -702,7 +722,9 @@ axi_read_mux u_read_mux(
 );
 wire [23:0] video_rgb;
 wire video_hs,video_vs,video_de;
-video_scanout u_video(
+// Seven source rows of lookahead absorb the measured ~160 us DDR stalls
+// during rRootage stage setup while the CPU and renderer share DDR.
+video_scanout #(.LINE_BANKS(8)) u_video(
  .clk(user_clk),.reset(soc_reset),.ddr_ready(cal_done),
  .pixel_clk(hdmi_tx_slow_clk),.video_locked(hdmi_tx_locked),
  .paddr(apb_paddr[7:0]),.psel(apb_psel && video_select),.penable(apb_penable),.pwrite(apb_pwrite),

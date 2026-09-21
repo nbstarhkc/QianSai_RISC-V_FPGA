@@ -16,3 +16,6 @@ void *memcpy(void *dst,const void *src,size_t count){
  return dst;
 }
 void *memmove(void *dst,const void *src,size_t count){unsigned char *d=dst;const unsigned char *s=src;if(d<s){while(count--)*d++=*s++;}else{d+=count;s+=count;while(count--)*--d=*--s;}return dst;}
+/* Same signature the freestanding string users expect (the ported
+   quantum-burst game measures its text with it). */
+size_t strlen(const char *s){const char *p=s;while(*p)p++;return (size_t)(p-s);}

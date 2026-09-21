@@ -12,6 +12,7 @@ uint32_t god_mode,eng_cycles,trail_ticks;
 static unsigned commands,read_rows,write_rows,read_pixels,write_pixels;
 uint32_t tick(void){return 0;}
 void sync_cache(void){}
+void blit_textures_changed(void){}
 void barrier(void){}
 void report(const char *s,uint32_t n){(void)s;(void)n;}
 void blit_fence(void){}

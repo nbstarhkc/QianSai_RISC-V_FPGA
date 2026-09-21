@@ -158,9 +158,28 @@ end
 function automatic [31:0] shade(input [31:0] p,t,a);
  integer c,v;reg [31:0] q;
  begin q=0;for(c=0;c<4;c=c+1)begin
- v=(((p>>(c*8))&255)*((t>>(c*8))&255))/255;
+ v=((((p>>(c*8))&255)*((t>>(c*8))&255))+((c==3 && a[31])?127:0))/255;
+ if(c==3 && a[31] && a[26:24]==5)v=p>>24;
  if(c<3)v=v+((a>>(c*8))&255);
  if(v>255)v=255;q=q|(v<<(c*8));end shade=q;end
+endfunction
+function automatic [31:0] rr_gold(input [31:0] f,b,input integer op);
+ integer c,a,s,d,v;reg [31:0] q;
+ begin
+ a=f>>24;q=32'hff000000;
+ for(c=0;c<3;c=c+1)begin
+ s=(f>>(8*c))&255;d=(b>>(8*c))&255;
+ case(op)
+ 3:v=(s*a+d*(255-a)+127)/255;
+ 4:begin v=d+(s*a+127)/255;if(v>255)v=255;end
+ 5:v=(s*d+127)/255;
+ 6:begin v=(s*a+127)/255;if(v<d)v=d;end
+ default:v=d;
+ endcase
+ q=q|(v<<(8*c));
+ end
+ rr_gold=a==0?b:q;
+ end
 endfunction
 integer cases=0;
 // Golden computes destination pixels independently from per-row hardware sampling.
@@ -175,6 +194,7 @@ task affine_case(input integer tw,th,dw,dh,u0,v0,du,dv,ru,rv,
  if(pattern==0 && (x<2||y<2||y>=th-2||x==tw-1))p=0;
  if(pattern==1)p=(p&32'hffffff)|(((x*31+y*7)&255)<<24);
  if(pattern==2)p=0;
+ if(pattern==3)p=x==0?32'hff8a6814:0;
  mem[idx(source+(y*tw+x)*4)]=p;
  end
  wr('h0c,4);wr('h10,source);wr('h14,dst);wr('h18,dw);wr('h1c,dh);wr('h24,2048);wr('h44,flags);
@@ -185,8 +205,13 @@ task affine_case(input integer tw,th,dw,dh,u0,v0,du,dv,ru,rv,
  expected=bgpx(x,y);
  if(x<dw)begin
  u=(u0+x*du+y*ru)>>>16;v=(v0+x*dv+y*rv)>>>16;p=0;
- if(u>=0&&v>=0&&u<tw&&v<th)p=mem[idx(source+(v*tw+u)*4)];
- expected=gold(shade(p,tint,add),expected);
+ if(add[30])begin
+ u=(u0+x*du+y*ru)&4194303;v=(v0+x*dv+y*rv)&2097151;
+ if(u<tint[15:0]||u>=4194304-tint[15:0]||v<tint[31:16]||v>=2097152-tint[31:16])p=mem[idx(source)];
+ end else if(u>=0&&v>=0&&u<tw&&v<th)p=mem[idx(source+(v*tw+u)*4)];
+ if(add[30])expected=gold(p,expected);
+ else if(add[31])expected=rr_gold(shade(p,tint,add),expected,add[26:24]);
+ else expected=gold(shade(p,tint,add),expected);
  end
  if(mem[idx(dst+y*2048+x*4)]!==expected)begin
  if(errors<12)$display("case %0d %0d,%0d got %h expected %h",cases,x,y,mem[idx(dst+y*2048+x*4)],expected);
@@ -195,7 +220,7 @@ task affine_case(input integer tw,th,dw,dh,u0,v0,du,dv,ru,rv,
  end
  if(pattern<0&&source_reads!=before_src)$fatal(1,"cache hit read DDR");
  if(pattern==2&&(bg_reads!=before_bg||writes!=before_wr))$fatal(1,"transparent image generated traffic");
- if(pattern==0&&tint[31:24]==255&&bg_reads!=before_bg)$fatal(1,"binary alpha read background");
+ if(pattern==0&&tint[31:24]==255&&!add[31]&&bg_reads!=before_bg)$fatal(1,"binary alpha read background");
  if(errors)$fatal(1,"pixel differences %0d",errors);
  cases=cases+1;
  end
@@ -217,6 +242,15 @@ initial begin
  affine_case(16+k%3*8,24,67,43,-32768,k*10000,20000+k*3300,6500-k*3700,k*1700-7000,91000-k*4300,'h8033ccff,'h000f2080,SPR+k*4096,0,1);
  affine_case(16+k%3*8,24,67,43,-32768,k*10000,20000+k*3300,6500-k*3700,k*1700-7000,91000-k*4300,'h8033ccff,'h000f2080,SPR+k*4096,0,-1);
  end
+ // Original rRootage formulas with transparent/opaque/partial texels and global alpha.
+ for(k=3;k<=6;k=k+1)begin
+ affine_case(16,16,37,26,-32768,10000,30000,-4500,3000,50000,'hffffffff,32'h80000000|(k<<24),SPR,256,0);
+ affine_case(16,16,37,26,-32768,10000,30000,-4500,3000,50000,'h85ffffff,32'h80000000|(k<<24),SPR,256,1);
+ end
+ // Periodic grid spans multiple wraps and both signs; no destination reads for gaps.
+ wr('h54,0);mem[idx(SPR)]=32'hff8a6814;mem[idx(SPR+4)]=0;
+ affine_case(2,1,211,71,-97000,803000,119000,-43000,25000,87000,'h81237ab1,'h40000000,SPR,256,3);
+ affine_case(2,1,211,71,8189000,-1789000,-119000,43000,-25000,-87000,'h81237ab1,'h40000000,SPR,0,-1);
  // Queue snapshots: submit different transforms without waiting for completion.
  wr('h54,0);wr('h0c,4);wr('h10,SPR);wr('h70,'h00010001);
  mem[idx(SPR)]=32'hffffffff;wr('h44,256);wr('h18,1);wr('h1c,1);wr('h74,0);wr('h78,0);wr('h7c,0);wr('h80,0);wr('h84,0);wr('h88,0);wr('h90,0);

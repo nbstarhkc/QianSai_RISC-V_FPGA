@@ -31,6 +31,17 @@
         <efx:design_file name="rtl/axi_bridge_128.v" version="default" library="default" />
         <efx:design_file name="rtl/hdmi/dvi_encoder.v" version="default" library="default" />
         <efx:design_file name="rtl/hdmi/encode.v" version="default" library="default" />
+        <efx:design_file name="rtl/usb_gamepad_host.v" version="default" library="default" />
+        <efx:design_file name="rtl/usb_gamepad_auto.v" version="default" library="default" />
+        <efx:design_file name="rtl/usb_host_reg_io.v" version="default" library="default" />
+        <efx:design_file name="rtl/usb_gamepad_snapshot.v" version="default" library="default" />
+        <efx:design_file name="rtl/apb_usb_cdc.v" version="default" library="default" />
+        <efx:design_file name="vendor/core_usb_host/src_v/usbh_host.v" version="default" library="default" />
+        <efx:design_file name="vendor/core_usb_host/src_v/usbh_sie.v" version="default" library="default" />
+        <efx:design_file name="vendor/core_usb_host/src_v/usbh_fifo.v" version="default" library="default" />
+        <efx:design_file name="vendor/core_usb_host/src_v/usbh_crc16.v" version="default" library="default" />
+        <efx:design_file name="vendor/core_usb_host/src_v/usbh_crc5.v" version="default" library="default" />
+        <efx:design_file name="vendor/core_usb_fs_phy/src_v/usb_fs_phy.v" version="default" library="default" />
         <efx:top_vhdl_arch name="" />
         <efx:msg_config name="" />
         <efx:partition_definitions name="" />
