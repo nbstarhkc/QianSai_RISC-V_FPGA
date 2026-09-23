@@ -17,6 +17,9 @@
 #include "blit2_sim.h"
 
 #define D2_PX 38.6274f
+/* D2_PX in s16.16. Compile-time constant: the line path divides by it instead
+   of calling libgcc's __divdi3. */
+#define D2_PX_FIX ((int32_t)(D2_PX * 65536.0f))
 const uint32_t* d2_bg_audit_desc(unsigned plane);
 void d2_bg_collect(int enable);
 void d2_bg3_submit(void);
@@ -77,6 +80,12 @@ void d2_shot(float x, float y, float d, int color, float width, float height);
 void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
              int d1, int d2, int cp, int cidx);
 void d2_box(float x, float y, float width, float height, int r, int g, int b);
+/* Board build: HUD/letter solid rects are queued by d2_box and painted by the
+   CPU after the engine drains (see draw2_sim.c). Must be called once at the end
+   of every rendered frame, after the last d2_box. */
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+void d2_flush_boxes(void);
+#endif
 void d2_title_logo(int x0, int y0, int x1, int y1);   /* 标题 logo（原版 drawTitleBoard） */
 void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r, int g, int b, int a);
 

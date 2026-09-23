@@ -1,6 +1,7 @@
 `ifndef AXI_RENDER_TARGET_V
 `define AXI_RENDER_TARGET_V
 `timescale 1ns/1ps
+`include "rtl/efx_bram_sdp.v"
 module axi_render_target #(parameter FAST_FILL=0,parameter TILE_BUFFER=1)(
  input wire clk, reset,
  input wire e_fill,
@@ -185,12 +186,20 @@ wire [31:0] store_data=w_fill?w_color:e_wdata;
 wire [3:0] store_mask=w_fill?4'hf:e_wstrb;
 genvar bank,lane;
 for(bank=0;bank<5;bank=bank+1)begin:banks
- (* ram_style="block" *) reg [31:0] pixels[0:1023];
- reg [31:0] data;
- assign bank_pixel[bank]=data;
- always @(posedge clk)if(r_load&&!r_bad&&r_index[12:10]==bank)data<=pixels[r_index[9:0]];
+ // Official efx_bram SDP per byte lane (4 x 1024x8) so store_mask maps 1:1.
+ wire [31:0] lane_q;
+ assign bank_pixel[bank]=lane_q;
+ wire bank_re = r_load && !r_bad && (r_index[12:10]==bank);
+ wire bank_we = w_store && !w_bad && (w_index[12:10]==bank);
  for(lane=0;lane<4;lane=lane+1)begin:bytes
-  always @(posedge clk)if(w_store&&!w_bad&&w_index[12:10]==bank&&store_mask[lane])pixels[w_index[9:0]][lane*8+:8]<=store_data[lane*8+:8];
+  wire [7:0] lq;
+  assign lane_q[lane*8+:8] = lq;
+  efx_bram_sdp #(.WIDTH(8),.AW(10),.COLW(8)) u_px(
+   .clk(clk),.rclk(clk),
+   .we(bank_we),.we_byte(store_mask[lane]),
+   .waddr(w_index[9:0]),.wdata(store_data[lane*8+:8]),
+   .re(bank_re),.raddr(r_index[9:0]),.rdata(lq)
+  );
  end
 end
 always @(posedge clk)begin

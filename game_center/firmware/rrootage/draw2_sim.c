@@ -18,6 +18,7 @@
  */
 #include "draw2_sim.h"
 #include "rr_wide.h"      /* rr_isqrt64：线段长度用整数开方 */
+#include "rr_fastmath.h"  /* 线段/三角形的等价硬件浮点实现（见该头文件） */
 #ifdef RR_BOARD
 #include "atlas_table.h"
 #endif
@@ -35,6 +36,46 @@ static int    g_ncells = 0;
 static uint32_t g_fb = 0;
 static int    g_cmds = 0;
 static void push_cmd(const uint32_t d[20]);
+
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+extern void blit_fence(void);
+extern void sync_cache(void);
+/* Same 640x480 -> 480x360 edge mapping the adapter applies to every command
+   (rr_port.c: map_rect). The deferred CPU painter must use identical edges or
+   the HUD would shift by a pixel against the engine-drawn parts. */
+extern void rr_map_box(int x0,int y0,int w,int h,int* mx,int* my,int* mw,int* mh);
+/* Deferred solid-rect queue. The HUD and its letter glyphs are the last thing
+   drawn in every frame, so instead of spending one engine command each (~68 per
+   frame, a quarter of the whole command count, ~13 us of CPU submission plus
+   ~20 us of engine time each) they are collected here and painted by the CPU
+   once the engine has drained. Pixel result is identical: the engine's op1
+   solid fill writes the same 32-bit colour to the same mapped rectangle. */
+#define D2_BOXQ_MAX 512u
+static struct { uint16_t x,y,w,h; uint32_t color; } d2_boxq[D2_BOXQ_MAX]
+    __attribute__((section(".ddr_bss"),aligned(64)));
+static unsigned d2_boxq_n;
+void d2_flush_boxes(void)
+{
+    unsigned i;
+    if(!d2_boxq_n)return;
+    /* Ordered SOLID fills at end of render. No fence here — blit_batch_end
+       drains once. CPU paint after that missed vblank on the title's 300
+       boxes (scanout underflow=8). */
+    {
+        static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
+        for(i=0;i<d2_boxq_n;i++){
+            memset(dd,0,sizeof(dd));
+            dd[0]=BL2_SOLID;
+            dd[2]=g_fb+(uint32_t)d2_boxq[i].y*FB_STRIDE+(uint32_t)d2_boxq[i].x*4u;
+            dd[3]=d2_boxq[i].w; dd[4]=d2_boxq[i].h;
+            dd[5]=0; dd[6]=FB_STRIDE;
+            dd[7]=d2_boxq[i].color; dd[9]=255;
+            push_cmd(dd);
+        }
+        d2_boxq_n=0;
+    }
+}
+#endif
 
 D2Stats d2_stats;
 uint32_t g_nopush_cmds;
@@ -85,10 +126,20 @@ static int32_t g_inv_dpx;   /* (1/D2_PX) 的 s16.16，d2_cache_cells 里算 */
 int g_cli0 = 0, g_cli1 = FB_W;
 void d2_set_clip_x(int x0, int x1) { g_cli0 = x0; g_cli1 = x1; }
 /* 游戏用的角度单位是 1024 一圈（与 degutil 的 sctbl 一致） */
-static float g_cos1024[1024], g_sin1024[1024];
+/* 只存 1/4 圈（256 项），其余象限查表时翻符号 —— 数值逐位不变（取负在 IEEE
+ * 里是精确的），4 张表从 16 KiB 降到 4 KiB，正好装进 4 KiB 的 D-cache。
+ * 1024 项时弹幕/碎片每帧上千次随机查表会持续颠簸（实测 8 KiB 工作集
+ * 104 cycle/op，4 KiB 只有 44）。 */
+#define D2_TRIG_N 256
+static float g_cos1024[D2_TRIG_N], g_sin1024[D2_TRIG_N];
 /* 同一张表的 s16.16 整数版：热路径用它做整数矩阵运算（RV32 上每个软浮点
  * 库调用约 2k 周期，整数只有几条指令）。 */
-static int32_t g_cosq[1024], g_sinq[1024];
+static int32_t g_cosq[D2_TRIG_N], g_sinq[D2_TRIG_N];
+/* 无分支：q&1 选 sin/cos，(q==1||q==2) 决定符号。 */
+static inline float d2_cosf(int a){int i=a&255,q=(a>>8)&3;float v=(q&1)?g_sin1024[i]:g_cos1024[i];return (q==1||q==2)?-v:v;}
+static inline float d2_sinf(int a){int i=a&255,q=(a>>8)&3;float v=(q&1)?g_cos1024[i]:g_sin1024[i];return (q==2||q==3)?-v:v;}
+static inline int32_t d2_cosi(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_sinq[i]:g_cosq[i];return (q==1||q==2)?-v:v;}
+static inline int32_t d2_sini(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_cosq[i]:g_sinq[i];return (q==2||q==3)?-v:v;}
 static inline int32_t mul16(int32_t x, int32_t y) { return (int32_t)(((int64_t)x * y) >> 16); }
 /* 性能诊断计数器（每帧清一次） */
 uint32_t g_n_ec, g_n_sq, g_n_line, g_n_box;
@@ -134,7 +185,7 @@ static void d2_cache_cells(void)
     g_line_c = d2_cell("line_unit");
     g_ship_inv_c = d2_cell("ship_inv");
     g_inv_dpx = (int32_t)(65536.0f / D2_PX + 0.5f);   /* (1/D2_PX) 的 s16.16 */
-    for (i = 0; i < 1024; i++) {           /* 一次性开销，之后热路径不再碰三角函数 */
+    for (i = 0; i < D2_TRIG_N; i++) {      /* 只烘 1/4 圈；其余象限查表时翻符号 */
         double a = (double)i * 6.283185307179586476925286766559 / 1024.0;
         double cv = cos(a), sv = sin(a);
         g_cos1024[i] = (float)cv;
@@ -356,7 +407,9 @@ int d2_bg_line_axis(float x1, float y1, float x2, float y2, int r, int g, int b,
     char nm[8];
     const D2Cell* c;
     int x0, y0, w, h, dx, dy;
-    uint32_t dd[20];
+    /* Cached DDR scratch: the OCR stack made this the single most expensive
+       part of every command (see rr_port.c pushbench). */
+    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
     dx = (int)(x2 - x1); dy = (int)(y2 - y1);
     if (dx != 0 && dy != 0) return 0;                  /* 斜线 */
     if (dx == 0 && dy == 0) return 1;
@@ -396,7 +449,9 @@ void d2_set_clear_color(int r, int g, int b)
 
 void d2_clear(int r, int g, int b)
 {
-    uint32_t dd[20];
+    /* Cached DDR scratch: the OCR stack made this the single most expensive
+       part of every command (see rr_port.c pushbench). */
+    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
     uint32_t color = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
     g_clear_color = color;
     memset(dd, 0, sizeof(dd));
@@ -514,6 +569,10 @@ static inline int d2_floorf_i(float x) { int i = (int)x; if (x < (float)i) i--; 
 static inline int d2_ceilf_i(float x)  { int i = (int)x; if (x > (float)i) i++; return i; }
 #define D2_F2FIX(v) ((uint32_t)(int32_t)((v) * 65536.0f))
 
+/* 65536/D2_PX_FIX 与 D2_PX_FIX*65536 的编译期常数：线长换算 kf/invkf 用。 */
+#define D2_PX_INV_FIX (65536.0 / (double)D2_PX_FIX)
+#define D2_PX_FIX_65536 ((double)D2_PX_FIX * 65536.0)
+
 /* boss 弹幕的混合算子：max(lighten) 防叠加溢出；-DRR_BULLET_ADD 回到加算。 */
 #ifdef RR_BULLET_ADD
 #define D2_BULLET_AFOP AF_ADD
@@ -537,7 +596,9 @@ static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, 
     int x0, y0, bw, bh;
     float corners[4][2];
     int i;
-    uint32_t dd[20];
+    /* Cached DDR scratch: the OCR stack made this the single most expensive
+       part of every command (see rr_port.c pushbench). */
+    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
     g_n_ec++;
     if (!cell || d2_fabsf(det) < 1e-9f) { g_b_det++; return; }
     /* cell 四角（相对 anchor）经正变换 */
@@ -573,28 +634,20 @@ static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, 
     if (bw > 4096 || bh > 4096 || bw < -4096 || bh < -4096) { g_b_big++; return; }
 
     /* 反查：cell 像素 = M^{-1} (p - c) + anchor；引擎再补 +0.5 采样偏移 */
-    ia =  d / det; ib = -b / det; ic = -c / det; id = a / det;
+    if (b == 0.0f && c == 0.0f) {
+        /* 轴对齐缩放（d2_star / emit_cell_rs 的常见情形，boss 每帧几百次）：
+           ib/ic 必然是 ±0，直接给 -0.0f，省掉两次浮点除法。后续只做
+           D2_F2FIX(±0)=0 与加法，-0.0f 与 -0/det 的结果逐位一致。 */
+        ia = d / det; ib = -0.0f; ic = -0.0f; id = a / det;
+    } else {
+        ia =  d / det; ib = -b / det; ic = -c / det; id = a / det;
+    }
     {
         float dx = u0 - cx, dy = (float)y0 - cy;
         u0 = ia * dx + ib * dy + cell->ax + 0.5f;
         v0 = ic * dx + id * dy + cell->ay + 0.5f;
     }
 
-    dd[0] = (solid_color >= 0) ? BL2_SOLID : BL2_AFFINE;
-    dd[1] = cell->addr;
-    dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
-    dd[3] = (uint32_t)bw; dd[4] = (uint32_t)bh;
-    dd[5] = (uint32_t)cell->w * 4u; dd[6] = FB_STRIDE;
-    dd[7] = (solid_color >= 0) ? (uint32_t)solid_color : 0u;
-    dd[8] = 0; dd[9] = (uint32_t)alpha;
-    dd[10] = D2_F2FIX(ia);
-    dd[11] = D2_F2FIX(ib);
-    dd[12] = D2_F2FIX(ic);
-    dd[13] = D2_F2FIX(id);
-    dd[14] = D2_F2FIX(u0);
-    dd[15] = D2_F2FIX(v0);
-    dd[16] = (uint32_t)cell->w; dd[17] = (uint32_t)cell->h;
-    dd[18] = (uint32_t)afop; dd[19] = 8; /* immutable atlas, cache within this batch */
     /* 大包围盒的调试打印默认关掉：板端 stderr 直连 UART（115200 波特、阻塞写），
      * 一帧几十行就能吃掉整帧预算（实测 boss 段 79 ms 全是这行打印）。
      * 需要时用 -DD2_BBOX_TRACE 打开。 */
@@ -602,10 +655,27 @@ static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, 
     if ((long)bw * bh > 30000)
         fprintf(stderr, "[draw2] big bbox %dx%d cell=%s\n", bw, bh, cell->name);
 #endif
-    push_cmd(dd);
-    d2_stats.cmds++;
-    d2_stats.cmds_affine++;
-    d2_stats.px_bbox += (long)bw * bh;
+    if (solid_color >= 0) {
+        /* SOLID 仍走描述符路径（d2_box 现在由 CPU 直绘，这里只剩极少数调用） */
+        dd[0]=BL2_SOLID; dd[1]=cell->addr;
+        dd[2]=g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u;
+        dd[3]=(uint32_t)bw; dd[4]=(uint32_t)bh; dd[5]=(uint32_t)cell->w*4u; dd[6]=FB_STRIDE;
+        dd[7]=(uint32_t)solid_color; dd[8]=0; dd[9]=(uint32_t)alpha;
+        for(int _i=10;_i<20;_i++)dd[_i]=0;
+        push_cmd(dd);
+        d2_stats.cmds++; d2_stats.cmds_rect++;
+    } else if (rr_submit_affine(cell->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
+                                (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+                                (int32_t)D2_F2FIX(ia),(int32_t)D2_F2FIX(ib),
+                                (int32_t)D2_F2FIX(ic),(int32_t)D2_F2FIX(id),
+                                (int32_t)D2_F2FIX(u0),(int32_t)D2_F2FIX(v0),
+                                (uint32_t)cell->w,(uint32_t)cell->h,
+                                ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)afop<<24))) {
+        g_cmds++;
+        d2_stats.cmds++;
+        d2_stats.cmds_affine++;
+        d2_stats.px_bbox += (long)bw * bh;
+    }
 #ifdef RR_FRAG_PROF
     g_t_ec += d2_tick() - _te0;
 #endif
@@ -634,21 +704,20 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
 {
     int cx, cy, sc_fix, inv_fix;
     int32_t cs, sn, a, b, cc, d, ia, ib, ic, id;
-    int ux[4], uy[4], px[4], py[4];
-    int i, x0f, y0f, x1f, y1f, x0, y0, bw, bh;
-    uint32_t dd[20];
+    /* scalar corners — arrays spill into a 128 B frame and cost more than the math */
+    int x0f, y0f, x1f, y1f, x0, y0, bw, bh;
 #ifdef RR_BULLET_PROF
     uint32_t _ta = d2_tick();
 #endif
     if (!c || scale == 0.0f) return;
     g_n_ec++;
     if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放退回浮点路径 */
-        emit_cell(c, sx, sy, g_cos1024[ang & 1023] * scale, -g_sin1024[ang & 1023] * scale,
-                  g_sin1024[ang & 1023] * scale, g_cos1024[ang & 1023] * scale, alpha, afop, -1);
+        emit_cell(c, sx, sy, d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
+                  d2_sinf(ang) * scale, d2_cosf(ang) * scale, alpha, afop, -1);
         return;
     }
     ang &= 1023;
-    cs = g_cosq[ang]; sn = g_sinq[ang];
+    cs = d2_cosi(ang); sn = d2_sini(ang);
     sc_fix  = (int)(scale * 65536.0f);
     inv_fix = (int)(65536.0f / scale);
     a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
@@ -657,18 +726,22 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
     ic = -ib;                 id = ia;
     cx = (int)(sx + (sx < 0 ? -0.5f : 0.5f));
     cy = (int)(sy + (sy < 0 ? -0.5f : 0.5f));
-    ux[0] = -c->ax;           uy[0] = -c->ay;
-    ux[1] = c->w - c->ax;     uy[1] = -c->ay;
-    ux[2] = c->w - c->ax;     uy[2] = c->h - c->ay;
-    ux[3] = -c->ax;           uy[3] = c->h - c->ay;
-    for (i = 0; i < 4; i++) {
-        px[i] = cx + ((a * ux[i] + b * uy[i]) >> 16);
-        py[i] = cy + ((cc * ux[i] + d * uy[i]) >> 16);
-    }
-    x0f = x1f = px[0]; y0f = y1f = py[0];
-    for (i = 1; i < 4; i++) {
-        if (px[i] < x0f) x0f = px[i];  if (px[i] > x1f) x1f = px[i];
-        if (py[i] < y0f) y0f = py[i];  if (py[i] > y1f) y1f = py[i];
+    {   int px, py;
+        px = cx + ((a * (-c->ax) + b * (-c->ay)) >> 16);
+        py = cy + ((cc * (-c->ax) + d * (-c->ay)) >> 16);
+        x0f = x1f = px; y0f = y1f = py;
+        px = cx + ((a * (c->w - c->ax) + b * (-c->ay)) >> 16);
+        py = cy + ((cc * (c->w - c->ax) + d * (-c->ay)) >> 16);
+        if (px < x0f) x0f = px; if (px > x1f) x1f = px;
+        if (py < y0f) y0f = py; if (py > y1f) y1f = py;
+        px = cx + ((a * (c->w - c->ax) + b * (c->h - c->ay)) >> 16);
+        py = cy + ((cc * (c->w - c->ax) + d * (c->h - c->ay)) >> 16);
+        if (px < x0f) x0f = px; if (px > x1f) x1f = px;
+        if (py < y0f) y0f = py; if (py > y1f) y1f = py;
+        px = cx + ((a * (-c->ax) + b * (c->h - c->ay)) >> 16);
+        py = cy + ((cc * (-c->ax) + d * (c->h - c->ay)) >> 16);
+        if (px < x0f) x0f = px; if (px > x1f) x1f = px;
+        if (py < y0f) y0f = py; if (py > y1f) y1f = py;
     }
     x0 = x0f - 1; y0 = y0f - 1; bw = x1f + 2 - x0; bh = y1f + 2 - y0;
     if (x0 < 0) { bw += x0; x0 = 0; }
@@ -685,24 +758,19 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
 #ifdef RR_BULLET_PROF
     g_t_angmath += d2_tick() - _ta;
 #endif
-    memset(dd, 0, sizeof(dd));
-    dd[0] = BL2_AFFINE;
-    dd[1] = c->addr;
-    dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
-    dd[3] = (uint32_t)bw; dd[4] = (uint32_t)bh;
-    dd[5] = (uint32_t)c->w * 4u; dd[6] = FB_STRIDE;
-    dd[9] = (uint32_t)alpha;
-    dd[10] = (uint32_t)ia; dd[11] = (uint32_t)ib;
-    dd[12] = (uint32_t)ic; dd[13] = (uint32_t)id;
-    dd[14] = (uint32_t)(int32_t)(ia * (x0 - cx) + ib * (y0 - cy) + (c->ax * 65536) + 32768);
-    dd[15] = (uint32_t)(int32_t)(ic * (x0 - cx) + id * (y0 - cy) + (c->ay * 65536) + 32768);
-    dd[16] = (uint32_t)c->w; dd[17] = (uint32_t)c->h;
-    dd[18] = (uint32_t)afop;
-    dd[19] = 8; /* immutable atlas source, no writes to it inside this batch */
-    push_cmd(dd);
-    d2_stats.cmds++;
-    d2_stats.cmds_affine++;
-    d2_stats.px_bbox += (long)bw * bh;
+    {   /* 直接提交：省掉 20 字描述符的写内存再读回 */
+        int32_t u0f=(int32_t)(ia * (x0 - cx) + ib * (y0 - cy) + (c->ax * 65536) + 32768);
+        int32_t v0f=(int32_t)(ic * (x0 - cx) + id * (y0 - cy) + (c->ay * 65536) + 32768);
+        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
+                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+                            ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
+                            ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)afop<<24))){
+            g_cmds++;
+            d2_stats.cmds++;
+            d2_stats.cmds_affine++;
+            d2_stats.px_bbox += (long)bw * bh;
+        }
+    }
 }
 
 /* ---------------- 世界 -> 屏幕 ---------------- */
@@ -724,9 +792,12 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
                        int32_t uxf, int32_t uyf, int32_t kf, int32_t invkf, int alpha)
 {
     int32_t a, b, cc, d, ia, ib, ic, id;
-    int ux[4], uy[4], px[4], py[4];
-    int i, x0f, y0f, x1f2, y1f2, x0, y0, bw, bh;
-    uint32_t dd[20];
+    int x0f, y0f, x1f2, y1f2, x0, y0, bw, bh;
+    int px, py, ux, uy;
+    /* 四角用标量逐个算，不建数组：数组会把整个函数推进 128 B 栈帧（12 个
+       callee-saved 寄存器 + 4 个数组），而 OCR 栈的访问代价远高于 DDR ——
+       上一轮把描述符从栈搬到 .ddr_bss 就快了近一倍。此处同样按原来的整数
+       表达式逐角展开，结果逐位不变。 */
     int cx = (int)((cxf + 32768) >> 16), cy = (int)((cyf + 32768) >> 16);
     a  = -uyf;
     b  = mul16(uxf, kf);
@@ -734,19 +805,21 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
     d  = mul16(uyf, kf);
     ia = -uyf; ib = uxf;
     ic = mul16(uxf, invkf); id = mul16(uyf, invkf);
-    ux[0] = -c->ax;           uy[0] = -c->ay;
-    ux[1] = c->w - c->ax;     uy[1] = -c->ay;
-    ux[2] = c->w - c->ax;     uy[2] = c->h - c->ay;
-    ux[3] = -c->ax;           uy[3] = c->h - c->ay;
-    for (i = 0; i < 4; i++) {
-        px[i] = cx + (int)(((int64_t)a * ux[i] + (int64_t)b * uy[i]) >> 16);
-        py[i] = cy + (int)(((int64_t)cc * ux[i] + (int64_t)d * uy[i]) >> 16);
-    }
-    x0f = x1f2 = px[0]; y0f = y1f2 = py[0];
-    for (i = 1; i < 4; i++) {
-        if (px[i] < x0f) x0f = px[i];  if (px[i] > x1f2) x1f2 = px[i];
-        if (py[i] < y0f) y0f = py[i];  if (py[i] > y1f2) y1f2 = py[i];
-    }
+#define SEG_CORNER(UX, UY) do {                                   \
+        ux = (UX); uy = (UY);                                     \
+        px = cx + (int)(((int64_t)a * ux + (int64_t)b * uy) >> 16);   \
+        py = cy + (int)(((int64_t)cc * ux + (int64_t)d * uy) >> 16);  \
+        if (px < x0f) x0f = px; if (px > x1f2) x1f2 = px;         \
+        if (py < y0f) y0f = py; if (py > y1f2) y1f2 = py;         \
+    } while (0)
+    ux = -c->ax;       uy = -c->ay;
+    px = cx + (int)(((int64_t)a * ux + (int64_t)b * uy) >> 16);
+    py = cy + (int)(((int64_t)cc * ux + (int64_t)d * uy) >> 16);
+    x0f = x1f2 = px; y0f = y1f2 = py;
+    SEG_CORNER(c->w - c->ax, -c->ay);
+    SEG_CORNER(c->w - c->ax, c->h - c->ay);
+    SEG_CORNER(-c->ax, c->h - c->ay);
+#undef SEG_CORNER
     x0 = x0f - 1; y0 = y0f - 1; bw = x1f2 + 2 - x0; bh = y1f2 + 2 - y0;
     if (x0 < 0) { bw += x0; x0 = 0; }
     if (y0 < 0) { bh += y0; y0 = 0; }
@@ -760,34 +833,41 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
     }
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
     g_n_ec++;
-    memset(dd, 0, sizeof(dd));
-    dd[0] = BL2_AFFINE;
-    dd[1] = c->addr;
-    dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
-    dd[3] = (uint32_t)bw; dd[4] = (uint32_t)bh;
-    dd[5] = (uint32_t)c->w * 4u; dd[6] = FB_STRIDE;
-    dd[9] = (uint32_t)alpha;
-    dd[10] = (uint32_t)ia; dd[11] = (uint32_t)ib;
-    dd[12] = (uint32_t)ic; dd[13] = (uint32_t)id;
-    dd[14] = (uint32_t)(int32_t)((int64_t)ia * (x0 - cx) + (int64_t)ib * (y0 - cy) + ((int32_t)c->ax * 65536) + 32768);
-    dd[15] = (uint32_t)(int32_t)((int64_t)ic * (x0 - cx) + (int64_t)id * (y0 - cy) + ((int32_t)c->ay * 65536) + 32768);
-    dd[16] = (uint32_t)c->w; dd[17] = (uint32_t)c->h;
-    dd[18] = (uint32_t)AF_ADD;
-    dd[19] = 8;
-    push_cmd(dd);
-    d2_stats.cmds++;
-    d2_stats.cmds_affine++;
-    d2_stats.px_bbox += (long)bw * bh;
+    {   /* 直接提交：碎片/线段路径每帧几百条，省掉描述符往返最值钱 */
+        int32_t u0f=(int32_t)((int64_t)ia * (x0 - cx) + (int64_t)ib * (y0 - cy) + ((int32_t)c->ax * 65536) + 32768);
+        int32_t v0f=(int32_t)((int64_t)ic * (x0 - cx) + (int64_t)id * (y0 - cy) + ((int32_t)c->ay * 65536) + 32768);
+        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
+                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+                            ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
+                            ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
+            g_cmds++;
+            d2_stats.cmds++;
+            d2_stats.cmds_affine++;
+            d2_stats.px_bbox += (long)bw * bh;
+        }
+    }
 }
 
+#ifdef RR_LINE_SPLIT
+/* 线段路径分段计时（抽样 1/16，CLINT tick）：
+   g_lt1 = 转换+开方，g_lt2 = 3 次除法，g_lt3 = 包围盒+描述符+提交。 */
+uint32_t g_lt1,g_lt2,g_lt3,g_ln;
+#endif
 static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2, int alpha)
 {
     float dx, dy;
     int nseg, i;
     int32_t x1f, y1f, x2f, y2f, dxf, dyf, Lf, uxf, uyf, kf, invkf;
     int Lpx;
+#ifdef RR_LINE_SPLIT
+    int smp; uint32_t tA=0,tB=0,tC=0,tD=0;
+#endif
     g_n_line++;
     if (!c) return;
+#ifdef RR_LINE_SPLIT
+    smp=((g_n_line&15u)==0u);
+    if(smp)tA=blit2_hal_tick();
+#endif
     {   /* 出屏剔除放在 sqrt/分段/bbox 之前：整条线（含贴图高度方向的最大延伸）都在屏外
          * 就直接丢。板上实测爆炸帧 1024 次 emit_cell 有 896 次是算完 bbox 才判出界。 */
         float pad = (float)c->h + 4.0f;
@@ -801,17 +881,53 @@ static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2,
     dxf = x2f - x1f; dyf = y2f - y1f;
     {
         int64_t ls = (int64_t)dxf * dxf + (int64_t)dyf * dyf;
-        Lf = (int32_t)rr_isqrt64((uint64_t)ls);          /* s16.16 长度 */
+#ifdef RR_LEGACY_LINEMATH
+        Lf = (int32_t)rr_isqrt64((uint64_t)ls);          /* 旧：位循环开方 */
+#else
+        Lf = (int32_t)d2_isqrt64((uint64_t)ls);          /* s16.16 长度 */
+#endif
     }
     if (Lf < 32768) return;                              /* < 0.5 px：与原 L<0.5 同义 */
     Lpx = (int)(Lf >> 16);
+#ifdef RR_LINE_SPLIT
+    if(smp)tB=blit2_hal_tick();
+#endif
     {   /* ux,uy = d/L；k = L/D2_PX；invk = D2_PX/L —— 整条线只做 3 次整数除法 */
-        int32_t dpf = (int32_t)(D2_PX * 65536.0f);
-        uxf = (int32_t)(((int64_t)dxf * 65536) / Lf);
-        uyf = (int32_t)(((int64_t)dyf * 65536) / Lf);
-        kf = (int32_t)(((int64_t)Lf << 16) / dpf);
-        invkf = (int32_t)(((int64_t)dpf << 16) / Lf);
+#ifdef RR_LEGACY_LINEMATH
+        {   /* 旧：4 次 __divdi3 */
+            int32_t dpf = (int32_t)(D2_PX * 65536.0f);
+            uxf = (int32_t)(((int64_t)dxf * 65536) / Lf);
+            uyf = (int32_t)(((int64_t)dyf * 65536) / Lf);
+            kf = (int32_t)(((int64_t)Lf << 16) / dpf);
+            invkf = (int32_t)(((int64_t)dpf << 16) / Lf);
+        }
+#else
+        uxf = d2_div_d((double)dxf * 65536.0, Lf);
+        uyf = d2_div_d((double)dyf * 65536.0, Lf);
+        /* 必须用除法而不是"乘倒数"：Lf 恰为 D2_PX_FIX 的整数倍时（如 Lf=dpf
+           ⇒ kf=65536），两次舍入的乘积会落到 65535.999… 而截断成 65535，
+           包围盒随之少 1 像素。除法在整数结果上是精确的（见 rr_fastmath.h）。 */
+        kf = d2_div_d((double)Lf * 65536.0, D2_PX_FIX);
+        invkf = d2_div_d(D2_PX_FIX_65536, Lf);
+#endif
+#ifdef RR_LINEMATH_CHECK
+        {   /* 同一次运行内直接比对整数实现，定位任何一位差异 */
+            int32_t dpf = (int32_t)(D2_PX * 65536.0f);
+            int64_t ls2 = (int64_t)dxf * dxf + (int64_t)dyf * dyf;
+            int32_t rLf = (int32_t)rr_isqrt64_ref((uint64_t)ls2);
+            int32_t ruxf = (int32_t)(((int64_t)dxf * 65536) / Lf);
+            int32_t ruyf = (int32_t)(((int64_t)dyf * 65536) / Lf);
+            int32_t rkf = (int32_t)(((int64_t)Lf << 16) / dpf);
+            int32_t rinvkf = (int32_t)(((int64_t)dpf << 16) / Lf);
+            if (rLf != Lf || ruxf != uxf || ruyf != uyf || rkf != kf || rinvkf != invkf)
+                printf("LINEMATH MISMATCH dxf=%d dyf=%d Lf=%d/%d uxf=%d/%d uyf=%d/%d kf=%d/%d invkf=%d/%d\n",
+                       dxf, dyf, Lf, rLf, uxf, ruxf, uyf, ruyf, kf, rkf, invkf, rinvkf);
+        }
+#endif
     }
+#ifdef RR_LINE_SPLIT
+    if(smp)tC=blit2_hal_tick();
+#endif
     /* 斜线按包围盒付费（45° 长线 ≈ L²/2）。沿长度切成 k 段、每段取贴图 v 子矩形，
      * 面积约降 1/k；贴图沿长度均匀（只有最起点 1 texel 透明端），所以视觉无缝。 */
     if (rr_diag_nosplit || getenv("RR_LINE_NOSPLIT")) nseg = 1;
@@ -823,6 +939,9 @@ static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2,
     if (nseg <= 1) {
         emit_seg_i(c, (int32_t)((x1 + x2) * 32768.0f), (int32_t)((y1 + y2) * 32768.0f),
                    uxf, uyf, kf, invkf, alpha);
+#ifdef RR_LINE_SPLIT
+        if(smp){tD=blit2_hal_tick();g_lt1+=tB-tA;g_lt2+=tC-tB;g_lt3+=tD-tC;g_ln++;}
+#endif
         return;
     }
     for (i = 0; i < nseg; i++) {
@@ -847,6 +966,9 @@ static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2,
         emit_seg_i(&sub, (int32_t)((sx1 + sx2) * 32768.0f), (int32_t)((sy1 + sy2) * 32768.0f),
                    uxf, uyf, kf, invkf, alpha);
     }
+#ifdef RR_LINE_SPLIT
+    if(smp){tD=blit2_hal_tick();g_lt1+=tB-tA;g_lt2+=tC-tB;g_lt3+=tD-tC;g_ln++;} 
+#endif
 }
 
 static void emit_line(float x1, float y1, float x2, float y2, const char* cellname, int alpha)
@@ -879,11 +1001,21 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
     int32_t detf, inv_det, ia, ib, ic, id;
     int ux[4], uy[4], px[4], py[4];
     int i, bx0, by0, bx1, by1, x0, y0, bw, bh;
-    uint32_t dd[20];
     int x0i = (int)((x0f + 32768) >> 16), y0i = (int)((y0f + 32768) >> 16);
     detf = (int32_t)(((int64_t)axf * byf - (int64_t)bxf * ayf) >> 16);
     if (detf == 0) return;
+#ifdef RR_LEGACY_LINEMATH
     inv_det = (int32_t)(((int64_t)1 << 32) / detf);
+#else
+    inv_det = d2_div_d(4294967296.0, detf);
+#endif
+#ifdef RR_LINEMATH_CHECK
+    {
+        int32_t rinv = (int32_t)(((int64_t)1 << 32) / detf);
+        if (rinv != inv_det)
+            printf("TRIMATH MISMATCH detf=%d inv=%d/%d\n", detf, inv_det, rinv);
+    }
+#endif
     ia =  mul16(byf, inv_det);
     ib = -mul16(bxf, inv_det);
     ic = -mul16(ayf, inv_det);
@@ -914,24 +1046,19 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
     }
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
     g_n_ec++;
-    memset(dd, 0, sizeof(dd));
-    dd[0] = BL2_AFFINE;
-    dd[1] = c->addr;
-    dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
-    dd[3] = (uint32_t)bw; dd[4] = (uint32_t)bh;
-    dd[5] = (uint32_t)c->w * 4u; dd[6] = FB_STRIDE;
-    dd[9] = (uint32_t)alpha;
-    dd[10] = (uint32_t)ia; dd[11] = (uint32_t)ib;
-    dd[12] = (uint32_t)ic; dd[13] = (uint32_t)id;
-    dd[14] = (uint32_t)(int32_t)((int64_t)ia * (x0 - x0i) + (int64_t)ib * (y0 - y0i) + ((int32_t)c->ax * 65536) + 32768);
-    dd[15] = (uint32_t)(int32_t)((int64_t)ic * (x0 - x0i) + (int64_t)id * (y0 - y0i) + ((int32_t)c->ay * 65536) + 32768);
-    dd[16] = (uint32_t)c->w; dd[17] = (uint32_t)c->h;
-    dd[18] = (uint32_t)AF_ADD;
-    dd[19] = 8;
-    push_cmd(dd);
-    d2_stats.cmds++;
-    d2_stats.cmds_affine++;
-    d2_stats.px_bbox += (long)bw * bh;
+    {   /* 直接提交：不再建 20 字描述符（省一次写内存再读回） */
+        int32_t u0f=(int32_t)((int64_t)ia * (x0 - x0i) + (int64_t)ib * (y0 - y0i) + ((int32_t)c->ax * 65536) + 32768);
+        int32_t v0f=(int32_t)((int64_t)ic * (x0 - x0i) + (int64_t)id * (y0 - y0i) + ((int32_t)c->ay * 65536) + 32768);
+        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
+                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+                            ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
+                            ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
+            g_cmds++;
+            d2_stats.cmds++;
+            d2_stats.cmds_affine++;
+            d2_stats.px_bbox += (long)bw * bh;
+        }
+    }
 }
 void d2_square(float x1, float y1, float z1, float x2, float y2, float z2,
                float x3, float y3, float z3, float x4, float y4, float z4,
@@ -1021,7 +1148,13 @@ void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorI
 #endif
     /* 弹幕叠加：默认 max（lighten）—— 多颗叠一起取最大值，不会累加溢出到白。
      * 想回到原版的加算观感，编译时加 -DRR_BULLET_ADD。 */
-    emit_cell_ang(c, sx, sy, ang, size / c->nominal, 255, D2_BULLET_AFOP);
+    {   float sc, pad;
+        if (size == 0.0f) return;
+        sc = size / c->nominal;
+        pad = (float)((c->w > c->h ? c->w : c->h) * (sc < 0 ? -sc : sc)) * 0.75f + 2.0f;
+        if (sx < -pad || sx > (float)FB_W + pad || sy < -pad || sy > (float)FB_H + pad) return;
+        emit_cell_ang(c, sx, sy, ang, sc, 255, D2_BULLET_AFOP);
+    }
 }
 
 void d2_shape_dmg(float x, float y, float size, int d, int cnt, int type, int colorIdx)
@@ -1070,6 +1203,13 @@ uint32_t g_b_det, g_b_clip, g_b_nan, g_b_big;
 #ifdef RR_FRAG_PROF
 uint32_t g_n_fragdraw;
 #endif
+/* 碎片计数（诊断用）。注意：不要在这里用 rdcycle —— 这颗核执行 rdcycle 会陷入
+ * 异常并挂死（实测：加上后进游戏约 1 秒整机静默）。 */
+uint32_t g_n_fragdraw2;
+#ifdef RR_FRAG_SAMPLE
+uint32_t g_t_line_s;    /* 抽样计时：emit_line_c 的 CLINT tick 总和 */
+uint32_t g_n_line_s;    /* 抽样次数 */
+#endif
 void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
              int d1, int d2, int cp, int cidx)
 {
@@ -1077,14 +1217,35 @@ void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
 #ifdef RR_FRAG_PROF
     g_n_fragdraw++;
 #endif
+    g_n_fragdraw2++;
+#ifdef RR_FRAG_NOOP
+    /* 诊断：只跑碎片循环 + Q16.48→float + 参数传递，不画。用来把"爆炸帧的
+       CPU 成本"拆成"循环/数据读取"和"线段几何"两半。 */
+    (void)x;(void)y;(void)z;(void)width;(void)r;(void)g;(void)b;(void)a;
+    (void)d1;(void)d2;(void)cp;(void)cidx;
+    return;
+#endif
     /* frag.c: drawRollLine —— 以 (x,y,z) 为中心、绕 Z 转 d1、长 2*width 的线段 */
     const D2Cell* c = (cp >= 0 && cp < 8) ? g_frag_c[cp][cidx & 1] : NULL;
-    float sx = w2sx(x, z), sy = w2sy(y, z);
-    int ang = d1 & 1023;
-    float wpx = width * D2_PX;
-    float ex = g_sin1024[ang] * wpx, ey = -g_cos1024[ang] * wpx;
+    float sx, sy, wpx, ex, ey;
+    int ang;
     (void)r; (void)g; (void)b; (void)a; (void)d2;
+    if (width <= 0.0f) return;             /* 消散末帧：整段退化，原 L<0.5 同义 */
+    sx = w2sx(x, z); sy = w2sy(y, z);
+    /* 贴图高 ~2px，整条线在屏外就丢 —— 在 sin/cos 与 emit_line 之前 */
+    if (sx < -8.0f || sx > (float)FB_W + 8.0f || sy < -8.0f || sy > (float)FB_H + 8.0f) return;
+    ang = d1 & 1023;
+    wpx = width * D2_PX;
+    ex = d2_sinf(ang) * wpx; ey = -d2_cosf(ang) * wpx;
     if (!c) c = g_line_c;                  /* 该配色没预烘就退回白线 */
+#ifdef RR_FRAG_SAMPLE
+    if ((g_n_fragdraw2 & 7u) == 0u) {          /* 每 8 个抽一个，扰动 1/8 */
+        uint32_t t0 = blit2_hal_tick();
+        emit_line_c(c, sx - ex, sy - ey, sx + ex, sy + ey, a);
+        g_t_line_s += blit2_hal_tick() - t0;
+        g_n_line_s++;
+    } else
+#endif
     emit_line_c(c, sx - ex, sy - ey, sx + ex, sy + ey, a);
 }
 
@@ -1105,8 +1266,12 @@ void d2_box(float x, float y, float width, float height, int r, int g, int b)
     /* drawBox：SOLID 填充矩形（UI 血条） */
     int x0 = (int)(x - width), y0 = (int)(y - height);
     int w = (int)(2.0f * width), h = (int)(2.0f * height);
-    uint32_t dd[20];
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
     uint32_t color = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+#else
+    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
+    uint32_t color = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+#endif
     if (w <= 0 || h <= 0) return;
     if (x0 < 0) { w += x0; x0 = 0; }
     if (y0 < 0) { h += y0; y0 = 0; }
@@ -1119,6 +1284,28 @@ void d2_box(float x, float y, float width, float height, int r, int g, int b)
         if (w <= 0) return;
     }
     g_n_box++;
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+    if(d2_boxq_n<D2_BOXQ_MAX){
+        d2_boxq[d2_boxq_n].x=(uint16_t)x0;d2_boxq[d2_boxq_n].y=(uint16_t)y0;
+        d2_boxq[d2_boxq_n].w=(uint16_t)w;d2_boxq[d2_boxq_n].h=(uint16_t)h;
+        d2_boxq[d2_boxq_n].color=color;d2_boxq_n++;
+    }else{
+        /* 队列满（正常最多约 331 个：标题界面全部格子 + 两行提示字）时先把已
+           排队的矩形画掉、再退回引擎命令：既不丢字也不打乱叠放顺序。 */
+        d2_flush_boxes();
+        static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
+        memset(dd, 0, sizeof(dd));
+        dd[0] = BL2_SOLID;
+        dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
+        dd[3] = (uint32_t)w; dd[4] = (uint32_t)h;
+        dd[5] = 0; dd[6] = FB_STRIDE;
+        dd[7] = color; dd[9] = 255;
+        push_cmd(dd);
+    }
+    d2_stats.cmds++;
+    d2_stats.cmds_rect++;
+    return;
+#else
     memset(dd, 0, sizeof(dd));
     dd[0] = BL2_SOLID;
     dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
@@ -1128,6 +1315,7 @@ void d2_box(float x, float y, float width, float height, int r, int g, int b)
     push_cmd(dd);
     d2_stats.cmds++;
     d2_stats.cmds_rect++;
+#endif
 }
 
 void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r, int g, int b, int a)
@@ -1159,7 +1347,8 @@ void d2_bg3_submit(void)
 #ifdef RR_BOARD
     uint32_t addr=blit2_ring_bg_params();
     uint32_t* params=(uint32_t*)(uintptr_t)addr;
-    uint32_t dd[20]={0};
+    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
+    memset(dd,0,sizeof(dd));
     unsigned p,j;
     for(p=0;p<3;p++) {
         const uint32_t* d=g_bg_audit_desc[p];
@@ -1230,6 +1419,7 @@ void d2_bg_plane_tile(uint32_t tile, float theta_deg, float phx, float phy,
                       float cell_w, float cell_h, int x0, int y0, int w, int h,
                       uint32_t key)
 {
+    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
     const float m = 15.0f / 25.0f;           /* z = -10 的透视放大 */
     const float s_ = D2_PX * m;              /* 世界单位 -> 屏幕像素 */
     float th = theta_deg * 3.14159265f / 180.0f;
@@ -1244,7 +1434,6 @@ void d2_bg_plane_tile(uint32_t tile, float theta_deg, float phx, float phy,
      * 目标只画场地子矩形时，再把 u0 平移到 (x0,y0)。 */
     float u0 = -m00 * 320.0f - m01 * 240.0f - kx * phx + 0.5f + m00 * (float)x0 + m01 * (float)y0;
     float v0 = -m10 * 320.0f - m11 * 240.0f - ky * phy + 0.5f + m10 * (float)x0 + m11 * (float)y0;
-    uint32_t dd[20];
     dd[0] = BL2_AFFINE;                      /* op7：只有 affine 路径认 wrap */
     dd[1] = tile;
     dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;

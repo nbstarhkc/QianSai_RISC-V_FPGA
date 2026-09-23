@@ -1,6 +1,63 @@
 # riscv_hdmi：操作约定与当前状态
 
-更新：2026-09-21。本文件说明工程事实和维护约定，不替代用户当前请求；原作代码和历史文档不自动构成新的用户授权。先读本文件、README，再读相关源码。旧记录见 `docs/history/`。
+更新：2026-09-23（BmlImpl 热/冷拆分，宿主逐位一致；板测待 JTAG 恢复）。本文件说明工程事实和维护约定，不替代用户当前请求；原作代码和历史文档不自动构成新的用户授权。先读本文件、README，再读相关源码。旧记录见 `docs/history/`。
+
+## 当前有效结论：BmlImpl 热/冷字段拆分（2026-09-23，板测待做）
+
+- `bml_vm.h`：`BmlImpl` 只留热字段（`has_*`/`act`/`actTurn`/`endTurn`/`end`/
+  `parser`/`runner` + `node[]`，~72 B）；`params`/spd-dir/四组 `BmlRamp`/栈
+  全在 `BmlCold`。idle 每步只摸 ~28 B。
+- 宿主 `desc_hash=81b3d2084fa82a52 ops=449453444` 逐位一致；RTL 7/7 PASS。
+- **板上最差帧未测**——JTAG/FTDI 厂商请求全 STALL，需物理重插 USB 或断电。
+  恢复后跑 `dev.py --boot` + `rr_peaks.py 8 2 35`，比最差 3 帧均值再下结论。
+- 纯 C，未综合、未写 Flash。细节见 HANDOFF 2026-09-23 第三段。
+
+## 当前有效结论：QMTH 公式 ALU 已上板（2026-09-23）
+
+- `rtl/qmath.v` APB 0x05 `QMT1`：Q16.48 `fix_mul`/`fix_div` 与软件逐位一致
+  （自检 `bad=0`）。`bml_f_mul`/`bml_f_div` 自动 offload。
+- **stage 34 最差帧 foe 67→40 ms、total 94→65 ms**（`logs/rr_qmth_s34c.json`）。
+  中位 foe 略升（APB 税），判据是尖峰不是均值。
+- FoePipe（APB 批拷 mover）已拆除：中位更差、尖峰无收益。详见 HANDOFF。
+- 综合 RAM **238/256**、core setup **+2.155 ns**。**未写 Flash**（JTAG 现跑此版）。
+- 顺序：**先 `run_on_board.py` 再 `dev.py --boot`**——重配 bit 会冲掉 DDR 固件。
+- 下一档：`lin_get` 常量化、公式树折叠、引擎写通路 2 像素/时钟。
+
+## 当前有效结论：FoePipe 不要默认开（2026-09-23）
+
+- `rtl/foe_pipe.v`（APB 0x05）已实现并 A/B：stage 34 尖峰 foe 86→65 ms（噪声级），
+  **中位 foe 7.4→12.0 ms（更差）**。APB 整页拷贝敌不过 BML 已扫过的 D-cache。
+- **实例已从 `ddr3_example_top` 拆除**，RAM **238/256**、XLR 76.58%、core setup **+2.155 ns**。
+  `foe_prdata/ready/error` 接常量，防探测挂总线。软件 `g_foe_pipe==1` 才走 flush。
+- 详细坑（nrec=256、ridx 读址、xReverse 双重翻转、hit 不得清 valid、include 位置）
+  见 `HANDOFF.md` 2026-09-23 段。**不要再做 APB 批量 mover。**
+- 下一档：**BML 协处理 / 公式 ALU**（动 60 ms 尖峰大头）、引擎写通路 2 像素/时钟。
+- 测量：`scripts/rr_peaks.py 8 2 35 <name>`（stage 34）。样本 `logs/rr_pipe_s34_*.json`。
+- 未写 Flash；bit 已综合未上板固化。
+
+## 当前有效结论：推断 RAM/FIFO 全部 IP 化（2026-09-22）
+
+纹理缓存已用官方 `efx_bram` TDP（`rtl/efx_bram_tdp.v`，48 块）。其余推断
+RAM/FIFO 已换成 `efx_bram` SDP（`rtl/efx_bram_sdp.v` → `EFX_RAM10` 列）：
+
+- `blit_queue` 512×32、`blit_dma` fifo/dfifo 1024×32（**读预取一拍**，IP 是寄存读）、
+  `perf_monitor` chi、`axi_render_target` 字节道、`axi_bridge` write_words/rf_mem、
+  `video_scanout` line_main/tail（双时钟，`WRITE_MODE("READ_UNKNOWN")`）。
+- 宽浅数组用 `COLW=20`（144→8、128→7 列），深数组 `COLW=10`（96→10 列）；
+  1024×32 用 `COLW=8`。**不要用 8 位列去顶 96/128/144 位宽。**
+- 仿真：`vendor/efinix_sim/efx_ram10_lite.v` + `efx_dpram10_lite.v`（默认）；
+  `RTL_HARD_BRAM_MODEL=1` 才用原厂重模型。两者都不进 Efinity 工程。
+- 综合 RAM **241/256**、core setup **+2.201 ns**；JTAG 已上板，开机自检全 0，
+  抓帧审计 0。细节与坑见 `HANDOFF.md` 2026-09-22 第二段。
+- **双像素采样（flag13）已落地并板上 A/B**：p01 采样 -42%、engine -13%、
+  ringwait -20%（stage=3 各 14 帧）。默认 `dual_sample=1`；rRootage `t` 同键
+  切换并回标题。fg 存储为奇偶 bank。资源 RAM 242/256、core setup +2.259 ns。
+- 未做：五款板测、Flash 更新、写通路 2 像素/时钟（p07 已是下一瓶颈）、NORMAL 34 FPS A/B。
+
+- **爆炸帧尖峰（RRPX 最差帧）**：全 40 关扫描见 `logs/rr_all_stages.json`。
+  最差 stage 34（total 108 ms，**foe VM 86 ms**）、stage 18（72 ms）、32/17。
+  已去掉渲染中途 fence、`ring_publish=64`、Foe 热字段/Q16.48 早退、密集存活表。
+  **剩余大头是 `foe_move_all`/BML**，不是渲染。`t` 会 XOR `dual_sample`。
 
 ## 当前有效结论：输入只保留键盘与手柄（2026-09-21）
 

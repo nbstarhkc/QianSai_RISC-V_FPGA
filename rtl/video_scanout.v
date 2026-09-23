@@ -1,4 +1,5 @@
 `timescale 1ns/1ps
+`include "rtl/efx_bram_sdp.v"
 // 1280x720@60 RGB scanout with a 2x integer upscale from a 640x360 framebuffer.
 // Prefetched line banks cross clock domains only after the completed-line toggle has
 // synchronized. Present/base uses a held-data mailbox.
@@ -143,19 +144,17 @@ wire [BANK_BITS-1:0] src_bank=src_row[BANK_BITS-1:0];
 wire bank_good=ready[src_bank] && ready_row[src_bank]==src_row && ready_epoch[src_bank]==epoch;
 // HDMI needs only RGB. Split each 160-beat row into 128+32 so block RAM does
 // not reserve 256 beats per row; both read ports retain one-cycle latency.
-reg [95:0] line_main[0:LINE_BANKS*128-1];
-reg [95:0] line_tail[0:LINE_BANKS*32-1];
-reg [95:0] main_word,tail_word;
+// Official efx_bram SDP with dual clocks (write on core clk, read on pixel_clk).
+// line_main 1024x96 -> 10 x 1024x10; line_tail 256x96 -> 5 x 512x20.
+wire [95:0] main_word_r,tail_word_r;
+wire [95:0] main_word=main_word_r, tail_word=tail_word_r;
 reg src_tail;
 wire [95:0] line_word=src_tail ? tail_word : main_word;
 wire [23:0] pixel_sel=src_lane==0 ? line_word[23:0] :
                        src_lane==1 ? line_word[47:24] :
                        src_lane==2 ? line_word[71:48] : line_word[95:72];
-always @(posedge pixel_clk) begin
- main_word<=line_main[{src_bank,src_beat[6:0]}];
- tail_word<=line_tail[{src_bank,src_beat[4:0]}];
- src_tail<=src_beat[7];
-end
+always @(posedge pixel_clk) src_tail<=src_beat[7];
+// Write side (core clk) is bound after the fetch FSM signals are declared.
 assign rgb=de ? (pixel_good ? pixel_sel : (enabled ? 24'hff00ff : 24'h000000)) : 24'h000000;
 always @(posedge pixel_clk) begin
  if(pixel_reset) begin
@@ -227,6 +226,28 @@ reg [15:0] req_epoch[0:3];
 reg [1:0] req_head,req_tail;
 reg [2:0] req_count;
 reg [31:0] core_cycles,fetch_stamp;
+wire line_wr = (state==2) && rvalid;
+wire [95:0] line_wdata = {rdata[119:96],rdata[87:64],rdata[55:32],rdata[23:0]};
+efx_bram_sdp #(.WIDTH(96),.AW(10),.COLW(10),.WRITE_MODE("READ_UNKNOWN")) u_line_main(
+ .clk(clk),.rclk(pixel_clk),
+ .we(line_wr && !beat_idx[7]),.we_byte(12'hfff),
+ .waddr({fetching_row[BANK_BITS-1:0],beat_idx[6:0]}),.wdata(line_wdata),
+ .re(1'b1),.raddr({src_bank,src_beat[6:0]}),.rdata(main_word_r)
+);
+efx_bram_sdp #(.WIDTH(96),.AW(8),.COLW(20),.WRITE_MODE("READ_UNKNOWN")) u_line_tail(
+ .clk(clk),.rclk(pixel_clk),
+ .we(line_wr && beat_idx[7]),.we_byte(12'hfff),
+ .waddr({fetching_row[BANK_BITS-1:0],beat_idx[4:0]}),.wdata(line_wdata),
+ .re(1'b1),.raddr({src_bank,src_beat[4:0]}),.rdata(tail_word_r)
+);
+// synthesis translate_off
+// TB probe (tb_mux): 128-bit view of each beat, alpha forced 0. Not synthesised.
+reg [127:0] line_ram [0:LINE_BANKS*256-1];
+always @(posedge clk) if(line_wr)
+ line_ram[{fetching_row[BANK_BITS-1:0], beat_idx}] <=
+  {8'h00, line_wdata[95:72], 8'h00, line_wdata[71:48],
+   8'h00, line_wdata[47:24], 8'h00, line_wdata[23:0]};
+// synthesis translate_on
 wire req_pop=state==0 && req_count!=0 && ddr_ready;
 wire req_arrived=request_sync!=request_seen;
 wire req_push=req_arrived && (req_count<4 || req_pop);
@@ -236,12 +257,6 @@ wire [31:0] row_off={21'b0,next_row,11'b0}+{23'b0,next_row,9'b0};
 wire line_done=state==2 && rvalid && beat_idx==159 && beat_in_burst==31;
 wire finish_error=line_done && (line_error || rresp!=0 || !rlast);
 always @(posedge clk) begin
- if(state==2 && rvalid) begin
-  if(beat_idx[7]) line_tail[{fetching_row[BANK_BITS-1:0],beat_idx[4:0]}]<=
-    {rdata[119:96],rdata[87:64],rdata[55:32],rdata[23:0]};
-  else line_main[{fetching_row[BANK_BITS-1:0],beat_idx[6:0]}]<=
-    {rdata[119:96],rdata[87:64],rdata[55:32],rdata[23:0]};
- end
  if(reset) begin
   state<=0; araddr<=0; beat_in_burst<=0; beat_idx<=0; line_error<=0;
   request_meta<=0; request_sync<=0; request_seen<=0;

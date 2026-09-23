@@ -300,9 +300,26 @@ extern uint32_t g_n_fragdraw, g_n_seg, g_t_line, g_t_ec;
 #ifdef RR_WIDE_PROF
 uint32_t g_rw_mul, g_rw_div, g_rw_udiv, g_rw_isqrt, g_rw_grad;
 uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
+/* 每次真正做乘/除（去掉 ×1/×0 早退）都计数，不论走 QMTH 还是软件；
+ * g_t_vm = foe_move_all 里 bml_impl_run 的 rdcycle 周期（VM 占 foe 段多少）。 */
+uint32_t g_p_fmul, g_p_fdiv, g_t_vm;
 #endif
 uint32_t g_sec[16];
+/* Per-frame maxima (ticks) over the telemetry window. Averages hide explosion
+   spikes; RRPX reports these so we tune worst-case frames, not mean FPS. */
+uint32_t g_sec_max[16];
+uint32_t g_frame_max;      /* worst whole-frame wall time this window */
+uint32_t g_n_cmd_max, g_n_frag_max;
+/* Ring back-pressure attributed to the section that was running when the CPU
+   blocked: g_sec[i] alone cannot tell which drawing phase starves the engine. */
+uint32_t g_stall[16];
+/* Frame-loop phase totals (ticks). The section timers only cover the logic step
+   and render_frame, so a frame that exceeds their sum is spending the rest in
+   the input poll, the batch handoff or the 60 Hz pacing loop. */
+uint32_t g_loop[4];
+extern uint32_t stage_eng[8];
 static uint32_t g_sec_t;
+static uint32_t g_stall_t;
 /* 时间源：默认 CLINT（墙钟 10ns/tick）；-DRR_SEC_RDCYCLE 改用 CPU 的 rdcycle。
  * 两者差异巨大 ⇒ CLINT 读被总线仲裁拖慢，分节数据量的是墙钟而不是 CPU 忙碌。 */
 #ifdef RR_SEC_RDCYCLE
@@ -310,8 +327,10 @@ static inline uint32_t sec_clock(void) { uint32_t c; __asm__ volatile("rdcycle %
 #else
 static inline uint32_t sec_clock(void) { return blit2_hal_tick(); }
 #endif
-#define SEC(i)  do { uint32_t _t = sec_clock(); g_sec[i]   += _t - g_sec_t; g_sec_t = _t; } while (0)
-#define SECU(i) do { uint32_t _t = sec_clock(); g_sec[8+(i)] += _t - g_sec_t; g_sec_t = _t; } while (0)
+#define SEC(i)  do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[i]   += _t - g_sec_t; \
+                     g_stall[i] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)
+#define SECU(i) do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[8+(i)] += _t - g_sec_t; \
+                     g_stall[8+(i)] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)
 #else
 #include <time.h>
 static double g_sec_us[16];
@@ -326,7 +345,7 @@ static void render_frame(void)
     int i;
     d2_begin_frame(blit2_fb(g_back_fb));
 #ifdef RR_BOARD
-    g_sec_t = sec_clock();
+    g_sec_t = sec_clock(); g_stall_t = stage_eng[0];
 #else
     g_sec_clk = clock();
 #endif
@@ -459,6 +478,9 @@ static void render_frame(void)
     else if (g_shell_status == 2) gameover_draw();  /* GAME OVER 文字 */
 #endif
     SEC(6);   /* 6 = HUD/文字 */
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+    d2_flush_boxes();
+#endif
 }
 
 /* ---------------- PPM 输出 ---------------- */

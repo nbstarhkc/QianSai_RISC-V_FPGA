@@ -1,4 +1,5 @@
 `timescale 1ns/1ps
+`include "rtl/efx_bram_sdp.v"
 module blit_queue #(parameter FAST_FILL=0, parameter TILE_BUFFER=0)(
  input wire clk, reset, ddr_ready,
  input wire [15:0] paddr,
@@ -52,10 +53,10 @@ reg [639:0] staging, packed_command;
 reg packing;
 reg [4:0] pack_index;
 reg [3:0] read_slot;
-reg [31:0] fifo_read;
 // A narrow 512x32 store replaces the shallow 16x640 memory. Snapshot first,
 // then serialize, so software may prepare the next descriptor concurrently.
-(* ram_style = "block" *) reg [31:0] fifo [0:511];
+// Official efx_bram SDP (2 x EFX_RAM10 512x16). The IP read port is already
+// registered and holds while re=0, so fifo_read is just that output.
 reg [31:0] total_cycles,completed,first_error;
 // ===========================================================================
 // DDR command-ring fetch: burst a 20-word (80 B, 16 B-aligned) descriptor per
@@ -217,10 +218,12 @@ wire [8:0] fifo_read_address=pop ? {rp,5'd0} : {read_slot,index+5'd1};
 wire        fifo_wen   = packing || (f_wr && !packing);
 wire [8:0]  fifo_waddr = packing ? {wp,pack_index} : {wp,f_idx};
 wire [31:0] fifo_wdin  = packing ? packed_command[31:0] : f_wdata;
-always @(posedge clk)
- if(fifo_wen) fifo[fifo_waddr]<=fifo_wdin;
-always @(posedge clk)
- if(fifo_read_enable) fifo_read<=fifo[fifo_read_address];
+wire [31:0] fifo_read;
+efx_bram_sdp #(.WIDTH(32),.AW(9),.COLW(16)) u_cmd_fifo(
+ .clk(clk),.rclk(clk),
+ .we(fifo_wen),.we_byte(4'hf),.waddr(fifo_waddr),.wdata(fifo_wdin),
+ .re(fifo_read_enable),.raddr(fifo_read_address),.rdata(fifo_read)
+);
 always @(posedge clk) begin
  if(reset) begin
   enabled<=0; fault<=0; state<=Q_IDLE; wp<=0; rp<=0; index<=0; count<=0;

@@ -60,9 +60,15 @@ SECTIONS {
      the 96 KiB actor heap and the stage index plane here, far above the affine
      window and out of the 12 KiB OCR region. */
   *qb_*.o(.bss .bss.* .sbss .sbss.* COMMON)
-  *gc_common.o(.bss .bss.* .sbss .sbss.* COMMON)
-  *hub.o(.bss .bss.* .sbss .sbss.* COMMON)
-  *runtime.o(.bss.kenemies)
+ *gc_common.o(.bss .bss.* .sbss .sbss.* COMMON)
+ *hub.o(.bss .bss.* .sbss .sbss.* COMMON)
+ *runtime.o(.bss.kenemies)
+  /* Kit 的 CPU 专用状态（轨迹/死亡/朝向/排序键/运行时计数）：只被 CPU 读写，
+     affine 引擎从不把它们当源数据，放在高 DDR 可以把 5 MiB 应用窗口腾出约
+     100 KiB（窗口此前只剩约 2 KiB，任何代码增长都会溢出）。 */
+  *visual.o(.ddr_bss .ddr_bss.*)
+  *runtime.o(.ddr_bss .ddr_bss.*)
+  *render.o(.ddr_bss .ddr_bss.*)
  } >gchram
  .bss (NOLOAD) : {
   . = ALIGN(4); __bss_start = .; *(.bss .bss.* .sbss .sbss.*) *(COMMON)

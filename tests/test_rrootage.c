@@ -13,8 +13,16 @@
 
 static unsigned frames,affines,modes_seen,seen[4];
 uint32_t eng_cycles,stage_eng[8];
+/* FNV-1a over every emitted primitive: lets the legacy and FPU line-math
+   variants be compared command-for-command (see RR_LEGACY_LINEMATH). */
+static uint64_t desc_hash=1469598103934665603ULL;
+static uint64_t desc_ops;
+static void dh(uint64_t v){desc_hash=(desc_hash^v)*1099511628211ULL;desc_ops++;}
 /* Diagnostics the board adapter reports; the host model has no command ring. */
 uint32_t ring_flushes,ring_stalls,ring_flush_ticks;
+uint32_t ring_sw_slots=64u,ring_publish=16u;
+int telemetry_begin(void){return 1;}   /* host: no UART, report straight through */
+void telemetry_end(void){}
 #define CASE_FRAMES 600
 static int last_x,moves;
 extern void rr_test_stage(int,int);
@@ -25,7 +33,12 @@ GcInput gc_poll(void){
     if(frames>=160*CASE_FRAMES+2){in.back=1;return in;}
     if(frames>=2){
         unsigned test=(frames-2)/CASE_FRAMES,phase=(frames-2)%CASE_FRAMES;
-        if(!phase){rr_test_stage(test%40,test/40);last_x=ship.x;}
+        if(!phase){
+            if(test&&test<=160)
+                printf("stage %u mode %u hash %016llx ops %llu\n",test%40,test/40,
+                       (unsigned long long)desc_hash,(unsigned long long)desc_ops);
+            rr_test_stage(test%40,test/40);last_x=ship.x;
+        }
         if(phase==10){assert(ship.x>last_x);moves++;}
         if(phase==200||phase==250||phase==350)boss_damage(100000);
         in.pad=16|((phase%120)<60?2:1);in.rise=phase==0?16:0;
@@ -46,12 +59,30 @@ int gc_inflate(const uint8_t* p,uint32_t n,void* dst,uint32_t total,const uint32
 }
 void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t c){
     (void)c;assert(fb!=host_front);assert(w&&h&&x+w<=640&&y+h<=360);
+    dh(fb);dh(x);dh(y);dh(w);dh(h);dh(c);
 }
 void blit_affine(uint32_t src,uint32_t fb,const Affine* a,uint32_t tint,uint32_t add){
     (void)tint;assert(fb!=host_front);assert(a->w&&a->h&&a->x+a->w<=560&&a->y+a->h<=360);
     assert(a->x>=80&&a->tw&&a->tw<=64&&a->th&&a->th<=64);
     assert(src>=RR_ATLAS_BASE&&src+a->tw*a->th*4<=RR_CELL_END);
     assert((add&0xc0000000)!=0);affines++;
+    dh(src);dh(fb);dh(a->x);dh(a->y);dh(a->w);dh(a->h);dh((uint32_t)a->u);dh((uint32_t)a->v);
+    dh((uint32_t)a->du);dh((uint32_t)a->dv);dh((uint32_t)a->ru);dh((uint32_t)a->rv);
+    dh((uint32_t)a->tw);dh((uint32_t)a->th);dh(tint);dh(add);
+}
+/* The adapter now submits affine primitives through the scalar entry point;
+   hash exactly the same 16 values so the command stream stays comparable. */
+void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,
+                         int32_t u,int32_t v,int32_t du,int32_t dv,int32_t ru,int32_t rv,
+                         uint32_t twth,uint32_t tint,uint32_t add){
+    uint32_t tw=twth&0xffffu,th=twth>>16;
+    assert(fb!=host_front);assert(w&&h&&x+w<=560&&y+h<=360);
+    assert(x>=80&&tw&&tw<=64&&th&&th<=64);
+    assert(src>=RR_ATLAS_BASE&&src+tw*th*4<=RR_CELL_END);
+    assert((add&0xc0000000)!=0);affines++;
+    dh(src);dh(fb);dh(x);dh(y);dh(w);dh(h);dh((uint32_t)u);dh((uint32_t)v);
+    dh((uint32_t)du);dh((uint32_t)dv);dh((uint32_t)ru);dh((uint32_t)rv);
+    dh(tw);dh(th);dh(tint);dh(add);
 }
 int main(void){
     uint64_t seed=0x79b431e54323ULL;
@@ -78,5 +109,6 @@ int main(void){
     mode=2;player_init(2);ship.x=ship.y=ship.invCnt=0;lives=2;fe.py=fe.y=0;
     assert(player_foe_hit(&fe)==1&&lives==2&&ship.absEng==1);
     printf("rRootage: 160 stage/mode combinations, held movement, %u checked DMA transforms PASS\n",affines);
+    printf("desc_hash=%016llx ops=%llu\n",(unsigned long long)desc_hash,(unsigned long long)desc_ops);
     return 0;
 }

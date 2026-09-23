@@ -95,6 +95,38 @@ def build(init=False, rr_prof=False):
     # peripheral reads).
     rr_prof_opts = (['-DRR_BOSS_PROF', '-DRR_BULLET_PROF', '-DRR_FRAG_PROF', '-DRR_WIDE_PROF']
                     if rr_prof else [])
+    # Diagnostic only: keep the fragment loop but skip the line drawing, to split
+    # an explosion frame's CPU cost into loop/data reads vs line geometry.
+    if os.environ.get('RR_FRAG_NOOP'):
+        rr_prof_opts += ['-DRR_FRAG_NOOP']
+    if os.environ.get('RR_FRAG_SAMPLE'):
+        rr_prof_opts += ['-DRR_FRAG_SAMPLE']
+    # A/B the line math implementation (integer libgcc vs hardware double).
+    if os.environ.get('RR_LEGACY_LINEMATH'):
+        rr_prof_opts += ['-DRR_LEGACY_LINEMATH']
+    if os.environ.get('RR_LINE_SPLIT'):
+        rr_prof_opts += ['-DRR_LINE_SPLIT']
+    # Diagnostic only: dump the 32 PER1 engine/shared-port event counters from
+    # the rRootage telemetry so the engine bottleneck can be attributed on board
+    # (sampler vs write beats vs DDR read/write stalls).
+    if os.environ.get('RR_ENGINE_PROF'):
+        rr_prof_opts += ['-DRR_ENGINE_PROF']
+    # A/B the load-time BulletML constant fold (see bml_fold_pool in bml_vm.c):
+    # set RR_NO_FOLD=1 to build the "fold off" arm for a same-conditions board
+    # comparison. The two arms must produce identical desc_hash on host.
+    if os.environ.get('RR_NO_FOLD'):
+        rr_prof_opts += ['-DRR_NO_FOLD']
+    # A/B the QMTH APB leaf on the same bitstream: RR_NO_QMTH=1 compiles the
+    # leaf out so bml_f_mul/bml_f_div take the bit-identical software path.
+    if os.environ.get('RR_NO_QMTH'):
+        rr_prof_opts += ['-DRR_NO_QMTH']
+    # Fixed-length perf replay: records per-frame phase timings into perf_rows[]
+    # and prints the RR_WIDE_PROF / *PROF counters (g_p_lin, g_rw_mul, ...) that
+    # are otherwise unreachable -- frame_sim.c gates every one of those prints on
+    # RR_PERF_REPLAY, and nothing in this repo ever defined it. Set RR_PERF=1 to
+    # build the instrumented image used to attribute per-frame cost on board.
+    if os.environ.get('RR_PERF'):
+        rr_prof_opts += ['-DRR_PERF_REPLAY']
     rr_opts += rr_prof_opts
     for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format']:
         game_center_sources.append((rr+'/'+n+'.c',rr_opts,'rr_'+n+'.o'))

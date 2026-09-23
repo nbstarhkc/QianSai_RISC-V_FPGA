@@ -1,5 +1,585 @@
 # 当前交接：投射物槽位分区修正（2026-09-18 接续）
 
+## 2026-09-23 第三段：BmlImpl 热/冷字段拆分（本段最新，板测待做）
+
+针对「每子弹每逻辑步 ~2500 周期」的访存开销，把 `BmlImpl`（~300 B 冷热交错）
+拆成：
+
+| 块 | 内容 | 谁摸 |
+| --- | --- | --- |
+| `BmlImpl`（热，~72 B） | `has_*` / `end` / `act` / `actTurn` / `endTurn` / `parser` / `runner` + `node[]` 游走 | idle 每步只摸开头 ~28 B（1 条 cache line）；`has_*` 时 +`runner` |
+| `BmlCold`（冷） | `params[8]` / `nparams` / spd-dir 状态 / 四组 `BmlRamp` / 调用栈 | idle 不摸；`has_*` 时 `bml_changes` 进冷区取 ramp（热+冷=2 线）；命令解释才摸 params/栈 |
+
+`Cmd.impls[4]` 因此是 4×~72 B 连续热区，而不是 4×~300 B 冷热交错。出生
+`bml_impl_init` 也不再整块 memset：只清热区 + 冷区 valid/tops（ramp/栈留脏，
+由 `has_*`/tops=0 门控）。
+
+### 验证
+
+- **宿主逐位一致**：`scripts/test_rrootage.py` 160 组合 PASS，
+  **`desc_hash=81b3d2084fa82a52 ops=449453444`**（与黄金标准相同，玩法未变）。
+- RTL 回归 **7/7 PASS**（`logs/rtl_hotcold/`）：tb_math_accel / tb_bridge /
+  tb_bridge2 / tb_bridge_read / tb_bridge_stream / tb_bridge_wr / tb_perf_apb。
+- **板上最差帧未测**：JTAG/FTDI 当前不可用（见下）。**不能在拿到
+  `rr_peaks.py 8 2 35` 最差 3 帧均值之前下性能结论。**
+
+### JTAG/FTDI 阻塞（需人工）
+
+OpenOCD 开设备时 `ftdi_usb_reset`（SIO_RESET 控制传输）全部
+**LIBUSB_ERROR_PIPE (STALL)**，连 READ_EEPROM 也 STALL；`libusb_reset_device`
+（USB port reset）本身成功，但芯片不认厂商请求。已试：COM 开合、cfgmgr32
+reenumerate、libusb clear-halt + SIO_RESET/PURGE + 双 port reset —— 均无效。
+历史里「vendor reset + clear-halt」能救的是 **bulk 超时**（控制传输还活着）；
+现在控制传输也死了，**只能物理重插 USB 或板子断电重启**。恢复后顺序：
+
+```
+C:\Python314\python.exe scripts\dev.py --boot --observe 2 --log logs\rr_hotcold_boot.uart.log
+C:\Python314\python.exe scripts\rr_peaks.py 8 2 35 rr_hotcold_s34
+```
+
+与改前基线比 **最差 3 帧均值**（total/foe，标注弹数）。改前参考（lin_get+
+原生乘+折叠后）：total ~63k µs、foe ~38.5k µs；QMTH 单帧 mx total 65024 /
+foe 39725。纯 C 改动，**未综合、未写 Flash**。
+
+## 2026-09-23 第二段：QMTH 公式 ALU（Q16.48 乘除）——尖峰显著下降
+
+`rtl/qmath.v` 挂 APB **0x05**（签名 `QMT1`），做与 `rr_fix_mul`/`rr_fix_div`
+逐位一致的 Q16.48 乘（64×64→128，+2⁴⁷，>>48）和除（`n=|a|<<48+|b|/2`，
+128 步恢复余数，取 `q.lo`）。`bml_f_mul`/`bml_f_div` 探测到即走硬件。
+启动自检 10 组含边界：**`[rr] qmth=1 selftest bad=0`**
+（`logs/rr_qmth_s34c.uart.log`）。
+
+### stage 34 同负载（弹 350–425、cmds ~730，RRPX 最差帧）
+
+| | foe p50 µs | foe mx µs | total mx µs |
+| --- | ---: | ---: | ---: |
+| 纯软件（`rr_pipe_s34_aboff`） | 7369 | 67499 | 93910 |
+| **QMTH（`rr_qmth_s34c`）** | 8603 | **39725** | **65024** |
+| 历史基线 | — | 86473 | 107810 |
+
+**尖峰 foe −41%、total −31%**（用户判据是最差帧）。中位略差是 APB 税，
+可接受。FoePipe 同期已证明 APB **批拷**不赚；QMTH 是**每条 mul/div 一次
+短事务**，负载形态不同。
+
+### 坑
+
+1. `mul_q` 拼位必须是 `{hi[47:0], lo[63:48]}`（=`(hi<<16)|(lo>>48)` 的 64 位），
+   误写成 `{hi[15:0],…}` 会在 `FIX_ONE*FIX_ONE` 上得到 0。
+2. 除法要 **128 步** 取 `q.lo` 才与 `rr_u128_div64` 一致；64 步在 `n_hi≥b` 时错。
+3. **JTAG 重配 bit 会冲掉 DDR 固件**，必须 `run_on_board.py` 之后再 `dev.py --boot`。
+4. 自检打印 64 位用 `%08x%08x` 拆高低字；板端 `%ld` 只有 32 位。
+5. `qmth_selftest` 挂在首次 `bml_f_mul`（进 rRootage 才触发）。
+
+资源：RAM **238/256**、XLR 79.99%、core setup **+2.155 ns**。
+未写 Flash。下一档：`lin_get` 仍走 double、公式树常量折叠、引擎 2 像素/时钟。
+
+## 2026-09-23：FoePipe 实测负收益，默认关闭
+
+并行 mover `rtl/foe_pipe.v`（APB 0x05 `FEP1`，256×7 字段 BRAM）已跑通并
+完成 stage 34 同负载 A/B。**结论：APB 整页拷贝不赚，已从顶层拆除实例，
+14×M9K 归还，RAM 回到 238/256。** 软件路径为默认；`g_foe_pipe==1` 才走
+`foe_pipe_flush`（代码保留，勿在 APB 批量拷贝形态下默认打开）。
+
+### A/B（stage 34 NORMAL，`scripts/rr_peaks.py 8 2 35`，弹 200–400）
+
+| | foe p50 µs | foe mx µs | total mx µs | fps 最差 |
+| --- | ---: | ---: | ---: | ---: |
+| 基线（`logs/rr_all_stages.json`） | — | 86473 | 107810 | 34 |
+| FoePipe ON（`logs/rr_pipe_s34_fix.json`） | 11970 | 64669 | 90246 | 31 |
+| FoePipe OFF（`logs/rr_pipe_s34_aboff.json`） | **7369** | 67499 | 93910 | 31 |
+
+尖峰差在噪声内；**中位 foe 反而 +62%**。根因：每帧 4 页×256×7 字 APB 写+读
++等待，而 BML 本就整记录扫 `foes[]`，拷贝是纯加法。60 ms 尖峰大头仍是 BML。
+
+### 实现时踩过的坑（再做 mover/流式 DMA 必读）
+
+1. **`nrec=256` 时 `nrec[7:0]==0`**，比较 `m_i >= nrec[7:0]` 会 0 条完成。用 9 位 `m_done`。
+2. **读回地址必须跟 `ridx`**，写流用 `sidx`。共用 `sidx` 时 256 槽全读成第 0 槽，
+   flags=0 → 整池被清（板上 `bullets=0`）。
+3. **`fe->mx` 已乘 `xReverse`**，硬件不得再按 flag 取反。
+4. **硬件不得在 AABB 命中时清 valid**：`player_foe_hit` 还要 IKA 吸收 / GW 反射 /
+   swept + `player_destroy`。只允许打 `hw_hit` 标，软件收尾。
+5. `foe_pipe.v` 必须 `\`include` 在**文件顶层**，塞进 `ddr3_example_top` 模块体
+   会报 nested module。
+6. 实例端口是 `pslverr` 不是 `pslverror`；`prdata` 只能组合或时序一处驱动。
+7. 软件 FPIPE 访问要自带 `#define REG`；`g_foe_pipe` 用 `==1`，不要用真值
+   （`-1` 强制 SW 时也是真）。
+
+综合（无 foe_pipe）：map/interface/pnr/pgm PASS，RAM **238/256**，XLR 76.58%，
+core setup **+2.155 ns**。RTL 回归 `tb_bridge*`/`tb_perf_apb` 全 PASS
+（`logs/rtl_foe_pipe2/`）。固件自检全 0、underflow/AXI 0。**未写 Flash。**
+
+下一档仍是 **BML 协处理 / 公式 ALU**（`fx_eval` 递归 + Q16.48 `rr_wide` 乘除 +
+`lin_get` 浮点复刻），以及引擎写通路 2 像素/时钟。勿再投入 APB 批量 mover。
+
+## 2026-09-22 第四段：爆炸帧尖峰（RRPX）与全 40 关扫描
+
+用户指出“不能只测平常帧率”，并指定第 6 行第 3 列黄块（= `g_hot_stages` 的
+**stage 18**）最卡。本轮只盯**最差帧**（`RRPX us/worst`），并扫了 NORMAL 全 40 关。
+
+### 测量修正（先于任何优化）
+
+- 独立分项 max 来自不同帧，会掩盖尖峰；改为**最差帧整帧快照**。
+- 快照原先在 `rr_frame_begin`（logic 之后），`el` 却从 `rr_poll` 起算 ⇒
+  **弹幕 VM（`foe_move_all`）整段落在 `other`**。改到 `rr_poll` 后归位。
+- `other` 不是丢时间，是 SECU 逻辑分节。
+
+### 全 40 关最差帧（NORMAL，各约 5 s 战斗，`logs/rr_all_stages.json`）
+
+| 排名 | stage | total µs | foe | bullet | boss | cmds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | **34** | **107810** | **86473** | 10488 | 7669 | 561 |
+| 2 | **18**（黄） | 72213 | 37198 | 20431 | 10472 | 993 |
+| 3 | 32 | 71497 | 43332 | 12050 | 12043 | 732 |
+| 4 | 17（黄） | 64597 | 37798 | 11405 | 11393 | 666 |
+| 5 | 30 | 59262 | 37238 | 8398 | 9753 | 588 |
+| … | 0–11 多数 | 13–24 ms | ≤7 ms | 小 | 7–10 ms | ≤365 |
+
+黄块 18 在第 6 行第 3 列（MODE 行为第 1 行）。`other` 已全部为 0。
+
+### 2026-09-22 追加：BmlImpl 出生 memset
+
+爆炸帧出生风暴里每个 ml_impl_init 都 memset 整块 **~1.5 KiB**（大头是
+
+efStack/
+epeatStack）。改为只清 **header**（offsetof(BmlImpl, repeatStack)）
+并显式 
+epeatTop/refTop/depth=0。stage 18 实测：**foe 中位 4.9→3.3 ms**、
+最差帧 foe **68→58 ms**、total **112→101 ms**，无 underflow。
+
+试过并回退（会 underflow，勿轻易重试）：
+unner_setup 懒装 vtable（arena 未清零
+时调用野指针）、copy_spawn 部分拷贝、oe_live_idx 密集表、清 g_cmd_used。
+**underflow 计数在 FPGA 不重配置时跨固件粘住**，验证前必须先重配 bit。
+
+### 2026-09-22 追加二：foe/BML 热路径直击（stage 34）
+
+在 86 ms 量级 foe 尖峰上只做**直接有效**的项，编译失败就修到过：
+
+| 项 | 作用 |
+| --- | --- |
+| g_bml_turn 替代 get_turn 函数指针 | 每 impl 每帧少 2 次间接调用 |
+| ml_next 预计算兄弟表 | 
+un_sub 树游走 O(1) |
+| oe_unit_to_deg / spd_to_* 整数化 | 去掉 double 乘除 |
+| 自机命中粗 AABB | 爆炸帧先丢掉远弹 |
+| NORMAL 跳过 shots_foe_hit | 该模式下本来恒 0 |
+| ml_impl_run 等待路径捷径 | 多数弹每帧只判 turn |
+
+**stage 34 最差 foe：86 → 62–72 ms**（与场次波动比约 -20%），total 峰 ~88–98 ms。
+试过并回退：BML_MAX_STACK/CMD_MAX_IMPL 缩容（会截断 repeat/多 top action，
+**改玩法**，禁止）。剩余尖峰是**爆炸帧 BML fire/create 风暴 + 多步追赶**，
+下一步只能做 BmlImpl 冷热分离或公式常量折叠，不能砍深度/命令数。
+
+### 2026-09-22 追加三：最大程度压 create 风暴 / 画弹
+
+**foe（60–86 ms）能砍的与不能砍的**
+
+| 手段 | 效果 | 状态 |
+| --- | --- | --- |
+| 出生少拷 64 B（无 morph 时跳过 idx/barrage 表） | create 风暴访存 | 已做 |
+| runner vtable 只装一次（arena 先清零） | 每出生少 16 次写指针 | 已做 |
+| BmlImpl 只清 header | 每出生少 1.3 KiB memset | 已做 |
+| 等待路径 / $rand 空转捷径 | 常态弹每帧几条指令 | 已做 |
+| 自机命中 AABB、NORMAL 跳过 IKA/GW | 远弹不再做扫掠 | 已做 |
+| **距离裁剪 BML/create** | **不行**：屏外弹照样布弹幕 | — |
+| **减弹/减 repeat 深度** | **不行**：改玩法 | 已回退 |
+| **BmlImpl 冷热分离**（BmlCold 栈外置） | 弹 run 只摸 ~250 B 热区 | **已做** |
+| 公式常量折叠 | 小头 | 未做 |
+
+**bullet（10–28 ms）**：每条命令固定成本 ≈ 映射 2 次 /3 + 环 20 字 + 层级调用。
+已做：同 2×2 缓存 step、屏外/零尺寸早退、标量 bbox。再往下是 **64 位 W 口双像素提交**
+（RTL）或合并同变换命令（有叠放顺序风险）。
+
+stage 34 最差：foe **~61 ms**、bullet **~12 ms**、total **~87 ms**（场次有波动）。\n原 86 ms foe → 61 ms（软件侧安全项已吃尽；再降要改算法/硬件 cache）。
+
+### 2026-09-22 追加四：回收浪费片上资源
+
+| 项 | 改法 | 回收 |
+| --- | --- | --- |
+| perf pre/chi 352 B 占 3 M9K | 改扁平寄存器 pre_flat/chi_flat | **+3 M9K** |
+| write_words 144b 含 16b strobe | 数据 128b BRAM + strobe 进 FF | **+1 M9K** |
+| w_strb 解包数组又推成 RAM | 打成 w_strb_flat | （含上项） |
+| perf 读 FSM 三拍 | chi 组合可读后压成一拍 | 少一截 XLR |
+
+**RAM 242/256 → 238/256（空 18）**，core setup **+2.028 ns**。
+	b_perf_apb/	b_bridge* PASS，JTAG 上板自检全 0。
+
+其余 MEM：texture 48、OCR 32、I$ 24、D$ 10、rf_mem 7、line 15、DDR FIFO 等——
+浅宽阵列在「列宽≤20、深度对齐 512」下已是**最优**，再抠只能改读拍数。
+DSP 40：FPU 9 + 双 tint 8 + pixel_op 5 + math_accel 4 + texture 3（ector_accel 在用）。
+XLR 76%：FPU/USB/DDR 控制器占大头，双采样第二条 tint 不可合（合了就退回 1 像素/拍）。
+
+### 2026-09-22 追加五：恢复原版 interval 限速（治「只有几帧」）
+
+根因：
+r_loop.inc 逻辑步长写死 16 ms，**没读 oe_move_all 算出的 interval**。
+原版弹数 >180 时 interval 升到 32 ms（慢动作降负载）；我们忽略它，卡顿时仍按
+16 ms 一步、每显示帧最多 5 步 oe_move_all → 死亡螺旋，观感就是几帧。
+
+已改为 step_ticks = interval * 100000（CLINT 10 ns/tick，16→1.6e6）。
+stage 34 持续 40 s：**fps 中位 48、最低 32、最高 59**（此前尖峰窗常见 25–36）。
+爆炸尖峰仍在（foe 峰 ~60 ms），但不再拖成持续几帧。
+
+### 2026-09-22 Flash 固化
+
+按用户明确要求烧写 Flash（改过 RTL，配置+应用都写）：
+
+- application **4,864,428 B** @ 0x00200000，独立读回一致
+- configuration **960,351 B** @ 0x00000000，独立读回一致
+- Flash→DDR→OCR 启动：8 项自检全 0，35 份 hub 报告，underflow/axi 全 0
+- 证据：`logs/flash_20260923_114445/`、`logs/flash_boot_uart.log`
+- **未做物理断电冷启动**（脚本是 JTAG 恢复后从 Flash 启动）；存档区未写
+
+### 已做（高收益）
+
+1. **`d2_flush_boxes` 不再中途 `blit_fence`**。原 CPU 画 HUD 矩形前整引擎等待，
+   爆炸帧记成 45–74 ms `other`。现为**渲染末尾有序 SOLID**（`push_cmd`），
+   由 `blit_batch_end` 一次排空。标题 300 框曾改到 fence 后 CPU 绘制，
+   **导致 underflow=8**（present 前太慢）——已回退为引擎 SOLID。
+2. **`ring_publish` 16→64**：每 64 条一次整 cache 写回（16 时爆炸帧约 64 次/帧）。
+3. **`Foe` 热字段前置**（64 B）+ `speedRank==FIX_ONE` 跳过两次 Q16.48 乘
+   + `bml_f_mul` 恒等/零元早退 + `rr_fix_mul` 32×64 快路径。
+4. **`emit_cell_ang` 四角标量展开**（去 128 B 栈数组）；弹幕屏外早退。
+5. **密集存活表** `foe_live_idx[]`；BML 全 end 后清 `g_cmd_used`（**BATTERY 除外**，
+   否则电池不再换弹）。
+6. 峰值遥测：`RRPX us/worst`（含 `other`/`cmds`/`frags`）。
+
+### 剩余瓶颈（按数据）
+
+**`foe_move_all`（BulletML VM）** 在爆炸/铺屏帧仍 37–86 ms，是唯一还超过一帧
+预算的大头。其内是 BML 公式树（Q16.48 `rr_fix_mul`）、`copy_spawn` 224 B、
+`runner_setup` memset、以及一次逻辑步内海量 create。下一档要做的是
+BML 求值/出生路径（不是渲染）。
+
+渲染侧：bullet 峰 10–28 ms（1000+ 仿射提交）、boss 稳定 8–12 ms。
+
+### 工具
+
+- `scripts/rr_peaks.py <down> <right> <secs>`：stage = 4*down+right（18 → 4 下 2 右）。
+- `scripts/rr_sweep_stages.py 5 rr_all_stages 0 39`：全关扫描。
+- `t` 回标题且 **XOR `dual_sample`**；复测 on 需确认 `[rr] dual_sample=1`。
+
+## 2026-09-22 第三段：双像素采样落地并板上 A/B（上一段）
+
+按 PER1「采样是节拍源」把 `blit_dma` 的仿射采样改成 **2 像素/时钟**（`cfg_flags[13]`，
+固件 `dual_sample`，默认 1，rRootage `t` 同键 A/B——注意 `t` 同时回标题）。
+
+### 实现
+
+- `sprite_cache` B 口（已留）接第二 UV（`+du,+dv`）；第二条 `sprite_tint`。
+- fg 像素存储拆 **奇偶 bank**（每 bank 一个 `efx_bram_sdp` 写口）：逻辑下标 `i`
+  落在 bank `i[0]` 的字 `{buf,i[7:1]}`。双采样同拍写 even/odd；写引擎仍 1 像素/时钟
+  预取读，按 `pref_idx[0]` 延迟一拍选 bank。
+- 奇数尾拍只发 A；`sample_received += (tint_valid_b?2:1)`。
+- BG 网格（`grid_mode`）同样双发（两路 UV 查找）。
+- **不要**再给 IP 读输出多打一拍；**不要**用 `we_byte` 常 1 当总使能。
+
+### 板上 A/B（同 boot、同 stage=3、各 14 个 status=1 战斗报告，`RR_ENGINE_PROF=1`）
+
+| 指标 | dual on | dual off | 变化 |
+| --- | ---: | ---: | ---: |
+| p01 R_SAMPLE 事件时钟 | 16.7e6 | 28.6e6 | **-42%** |
+| p00 引擎忙 事件时钟 | 46.0e6 | 52.8e6 | **-13%** |
+| p01/p00 | 36% | 54% | 采样占比下降 |
+| p07 写 beat | 15.2e6 | 15.2e6 | 不变（预期） |
+| RRP engine µs | 7665 | 8806 | **-12.9%** |
+| RRP boss µs | 6735 | 7580 | **-11%** |
+| RRP ringwait µs | 3195 | 4014 | **-20%** |
+| fps | 59 | 59 | 本关已顶到节拍 |
+
+证据：`logs/rr_d2_on.json` / `logs/rr_d2_off.json`、`logs/rr_d2_on.uart.log` 等。
+仿真：`tb_affine` 新增 flag13 黄金帧（含奇宽尾拍）PASS；`tb_fetch/blit/queue` PASS。
+
+### 资源 / 时序
+
+RAM **242/256**、XLR 44798、DSP 40（第二条 tint 乘法器）、core setup **+2.063 ns**。
+已 JTAG 上板，开机自检全 0。
+
+### 下一档（按新数据）
+
+1. **写通路 2 像素/时钟**：p07=15.2e6 已与 p01 同级；需把引擎 W 口从 32 位加宽到
+   64 位（`blit_dma`→`axi_bridge`）+ 双 `pixel_operator`。预计 engine 再 -2~3 ms。
+2. **CPU boss 绘制 6.7 ms**：精灵构造器/更少访存（HANDOFF 前文有分解）。
+3. 重关卡 NORMAL 34 的 FPS A/B（本轮 stage=3 已顶 59，要看掉帧关）。
+
+## 2026-09-22 第二段：剩余推断 RAM/FIFO 全部换成 Efinix 标准 IP（上一段）
+
+接上一段纹理缓存 `efx_bram` TDP，本轮把设计里其余推断 RAM/FIFO 换成
+`efx_bram`（`EFX_RAM10` 列）/ 官方 FIFO 语义，并用等价行为模型跑回归。
+
+### 落地内容
+
+- **`vendor/efinix_sim/efx_ram10_lite.v`**：`EFX_RAM10` 轻量行为模型
+  （1/2/4/5/8/10/16/20 位宽、独立 WCLK/RCLK、RE 保持、16/20 位双字节写使能）。
+  `scripts/test_rtl.py` 默认用它；`RTL_HARD_BRAM_MODEL=1` 才换原厂模型。
+- **`rtl/efx_bram_sdp.v`**：通用简单双口封装（参数 `WIDTH/AW/COLW/WRITE_MODE`）。
+  - `COLW=8/10`：1024 深；`COLW=16/20`：512 深（块数 `ceil(WIDTH/COLW)`）
+  - `we` 总写使能 + `we_byte` 字节掩码；`re=0` 时读口保持
+  - 双时钟：写 `clk`、读 `rclk`；**异步口必须 `WRITE_MODE("READ_UNKNOWN")`**
+    （同拍 `READ_FIRST` 仅限同钟）
+- **消费者（一次一个，逐像素/门禁对拍）**：
+  | 模块 | 数组 | 配置 | 块数 |
+  | --- | --- | --- | --- |
+  | `blit_queue` | 512×32 命令 FIFO | COLW=16 | 2 |
+  | `blit_dma` | fifo/dfifo 1024×32 | COLW=8 + **预取读** | 4+4 |
+  | `perf_monitor` | chi 32×24 | COLW=8 | 3 |
+  | `axi_render_target` | 5 bank × 1024×32 | 4 字节道 COLW=8 | 20 |
+  | `axi_bridge` | write_words 65×144 | COLW=20 | 8 |
+  | `axi_bridge` | rf_mem 64×128 | COLW=20 | 7 |
+  | `video_scanout` | line_main 1024×96 | COLW=10 双时钟 | 10 |
+  | `video_scanout` | line_tail 256×96 | COLW=20 双时钟 | 5 |
+
+  宽浅数组用 20 位列（比用户笔记里的 10 位列更省），深数组 10 位列。
+  **不要用 8 位列去顶 96/128/144 位宽**（会把 256 块吃满）。
+
+### blit_dma 读时序（关键）
+
+原来 `op_src = fifo[src_idx]` 是组合读。IP 读是寄存输出，直接替换会让
+`pixel_operator` 拿到错数据。改为**预取一拍**：
+
+- `W_WA` 预取 index 0；`W_WD` 每拍 `op_in_valid && op_in_ready` 预取 index+1
+- 反压时地址保持；`pref_re = (W_WA) || (W_WD && !solid)`
+- 读口输出即 `op_src/op_dst`（不要再打一拍）
+
+### 其它坑
+
+- `we_byte` 必须在 `we=1` 时才作字节掩码；`we=0` 绝不写。曾把 `we_byte=4'hf`
+  常接导致 `we=0` 仍写穿、仿真挂死。
+- 地址端口用 `wire [CAW-1:0] x = waddr;` 零扩展，**不要** `waddr[8:0]` 越界切片，
+  也不要 `{{(CAW>AW){1'b0}},waddr}`（CAW==AW 时是零宽拼接，读出全 X）。
+- `{{(COLW-CW){1'b0}}, data}` 同理，CW==COLW 时非法；直接 `wire [COLW-1:0] p = data[HI:LO]`。
+- 双时钟 `video_scanout` 的 `EFX_RAM10` 异步口只接受 `WRITE_MODE="READ_UNKNOWN"`。
+- TB 探针：`video_scanout` 内 `line_ram` 为 translate_off 调试镜像（供 `tb_mux`），
+  不进综合。`tb_mux` 的 `line_ram` 层次引用是旧 128 位行缓存 API。
+- IP 读输出本身就是原来的 `xxx <= mem[addr]`，**不要**再 `xxx <= ip_rdata` 多打一拍。
+
+### 验证
+
+- RTL 回归（轻量模型）：`tb_blit` `tb_blit2` `tb_affine` `tb_fetch` `tb_queue`
+  `tb_bridge` `tb_bridge2` `tb_bridge_read` `tb_bridge_stream` `tb_bridge_wr`
+  `tb_target_pipeline` `tb_perf_apb` `tb_mux2` `tb_mux_protocol` `tb_math_accel`
+  `tb_affine_bridge` **全 PASS**。`tb_integration` 重（历史即近 900 s 超时边界），
+  本轮未在窗口内跑完；`tb_mux` 因行缓存探针变慢/旧 API 超时，像素等价已由
+  `tb_affine`/`tb_fetch` 黄金帧覆盖。
+- 综合布线 pgm 全 PASS。资源 **RAM 241/256**（改前 240）、XLR 44423/60800、
+  DSP 35/160；**core setup +2.201 ns**（改前 +2.510，仍为正）。
+- 已 **JTAG 配置新 bit** 并下载固件 4,862,340 B：开机自检全 0
+  （fpu/copy24/copy20u/fill24/edge/bledge/blend32）、`queue/ring/affine/triple_buffer=1`，
+  大厅起来，`underflow=0 axi=0`。抓帧 `logs/frames/ip_bram_hub.bmp`
+  **hub reference audit 0 / pixel audit 0**。
+- 五款板测、Flash 更新**未做**。bit SHA 与 map 报告见 `outflow/`。
+
+### 下一步（未做）
+
+1. 五款板测 + rRootage 重关卡 A/B（引擎性能目标不变）。
+2. `blit_dma` 双像素采样（flag13 + 2×tint + 口 FIFO 每拍 2 像素）——上一段
+   已留好 sprite_cache 第二采样口，读时序现已理顺，可以接着做。
+3. `tb_mux` 探针改到新 96 位 main/tail 结构；`tb_integration` 压时。
+
+
+## 2026-09-22：纹理缓存改用官方 efx_bram 真双口 IP
+
+用户指出上一轮"加第二读口需要 +48 块 RAM"的结论不成立，并展示了 Efinity
+efx_bram 的 True Dual-port 配置界面。核实后确认用户是对的：
+
+- 上一轮的推算假设"2 读 + 1 写三个端口必须同拍"，所以要么复制缓存、要么缩容。
+  实际 `blit_dma` 的填充只发生在 `CACHE_START/CACHE_WAIT`，采样只在 `R_SAMPLE`，
+  **两者互斥**，因此端口 A 可以"填充时写、采样时读"，端口 B 只读，两个物理端口
+  足够做 2 像素/时钟，**不需要额外 RAM**。
+- 已用官方生成器实测分解（`efx_bram` 6.5，Ti60F225，SPEED）：
+  `8192x32` TDP = 32 列 × EFX_DPRAM10(1bit/13 位地址) = **32 块**；
+  `4096x32` TDP = 16 列 × EFX_DPRAM10(2bit/12 位地址) = **16 块**；合计仍是 48 块。
+- 实现：新增 `rtl/efx_bram_tdp.v`（按官方分解直接例化 EFX_DPRAM10 硬核，
+  READ_FIRST、OUTPUT_REG=0），`rtl/sprite_cache.v` 改为使用这两个 IP 模块，
+  并保留端口 B 采样接口（`sample_valid_b/u_b/v_b → pixel_valid_b/pixel_b`）。
+  仿真用硬核模型 `vendor/efinix_sim/efx_dpram10.v`（只进 Icarus 源列表，
+  不进 Efinity 工程，综合仍映射到器件原语）。
+- 验证：`tb_sprite_cache`（含新增双口同拍采样）、`tb_affine`（54 组黄金帧）、
+  `tb_fetch`、`tb_blit`、`tb_blit2`、`tb_queue` 全部 PASS。
+  **注意：EFX_DPRAM10 行为模型很重，Icarus 每个用例从约 30 s 涨到约 5 min。**
+- 已量好的引擎瓶颈（NORMAL 34，375 命令、70.3 万 bbox 像素/帧，PER1 每帧）：
+  p00 引擎忙 10.02 ms、**p01 R_SAMPLE 采样 5.86 ms**、p07 写 beat 3.13 ms、
+  p0a 读引擎等空闲块 2.58 ms、p08 等写响应 2.2 ms、p04 背景读 beat 1.97 ms、
+  p02 纹理装载 0.72 ms、**p06 写通道反压 = 0**。结论：采样侧是节拍源，
+  双采样器正是对症的一项；诊断口已加 `RR_ENGINE_PROF`（build_firmware.py 环境变量）
+  在 rRootage 遥测里打印 32 个 PER1 计数器，rRootage 内 `t` 键可 A/B `dual_sample`。
+- **未完成**：`blit_dma` 的双采样数据通路（64 位 fifo + 2 条 tint + 2 拍写）本轮
+  曾改到一半：sprite_cache 侧正确（双口同拍采样测试通过），但 64 位 fifo 版本的
+  `tb_affine`/`tb_fetch` 仍有 61/21 处像素差异，已把 `blit_dma.v` 回退到 HEAD
+  保持引擎正确；flag13（bit13）与第二采样端口的接口已经留好。下一步先修 64 位
+  fifo 的块边界/打包，再做综合与上板。未改 RTL 之外的东西、未综合、未写 Flash。
+
+
+## 2026-09-21 第三段：rRootage 爆炸/弹幕卡顿（最新）
+
+用户反馈"主要是 boss 弹幕爆炸的时候很卡"。本轮先补帧循环分段计时（`RRL us/frame
+poll/logic/render/pace/sections/total`），再按测量改了四处，**只动 C 侧**：未改
+RTL、未重新综合、未写 Flash、未提交。详细记录与证据见
+`game_center/docs/rrootage-perf-20260921b.md`。
+
+同板同关同输入 35 秒：**中位 54→59 FPS（本会话起点 58→59），最低 46→56（起点 51）**。
+
+1. **遥测逐字节阻塞写串口**（58 fps 天花板的真正来源）：每 60 帧约 810 B 走 `putc_`
+   阻塞路径，230400 baud ≈ 43 µs/字节 ≈ 28 ms/次，摊到每帧 458 µs，正好等于
+   "帧周期 17.13 ms − 节拍 16.67 ms"。改用 4096 B 异步 TX 环后帧周期 16.70 ms。
+   （固件 fps 是整数除法，满速 60.00 会显示成 59。）
+2. **HUD 点阵字改 CPU 直绘**：战斗帧 272 条命令里 68 条是 `d2_box`。现在排队到帧末
+   `d2_flush_boxes()`：fence → `sync_cache` → 按 `rr_map_box()` 同一映射写像素 →
+   `sync_cache`。`hud` 分节 1620 → **292 µs**，引擎命令少 25%。队列满时先 flush 再
+   退回引擎命令（标题界面实测最多 331 条）。
+3. **线段/三角形数学改硬件双精度**：`emit_line_c` 原来每条线 4 次 `__divdi3` + 位循环
+   开方，爆炸帧几百条碎片线就是毫秒级。改为 1×`fsqrt.d` + 3×`fdiv.d`
+   （`rr_fastmath.h`），并逐位验证等价：新增 `tests/test_rr_fastmath.c`（随机+边界
+   比对）与 `scripts/test_rrootage.py` 的命令流哈希（160 组合 ×600 帧、26,933,857 条
+   DMA 变换，新旧哈希相同 `79c799331ce4c01e`）。`frag` 中位 1804→1396、峰值
+   8973→6333 µs。
+4. **`randN(0)` 除零（既有缺陷）**：round 5（关卡 20–23）会让 `wx=0`；原版 x86 直接
+   崩溃，板上 RISC-V 静默返回垃圾巡逻点。现在除数为 0 时用 1，仍消耗一个随机数，
+   MT19937 序列不变。顺带补齐主机回归缺的桩（该回归此前因缺符号一直没跑）。
+
+验证：主机 160 组合 ×600 帧 PASS 且命令流与旧整数实现逐位一致；新增数学单元测试
+PASS；五款板测 `logs/rr_math_gc.json`/`logs/rr_math_gc.uart.log` 全 PASS，欠载/AXI
+全零；抓图 `logs/frames/rr_fpu_math/{rrootage,rrootage_title}.bmp`（HUD 与标题字完整）。
+
+剩余：`frag` 峰值 ~6.3 ms、`bullet` 峰值 ~4.4 ms 是"每命令 13 µs CPU + ~20 µs 引擎固定
+开销"乘以命令数，再降需要减少命令数（改画面）或改 RTL 每命令开销（器件逻辑已满）；
+`ringwait` 仍 ~3.2 ms/帧。
+
+### 同日追加：爆炸帧专项（用户反馈"弹幕爆炸依旧很卡"）
+
+专门测爆炸帧后发现真正的大头是**热路径里的一次 `memset`**：
+
+1. `n`（丢弃全部描述符）下爆炸帧 `frag` 仍有 9 ms 级 ⇒ 与引擎无关。
+2. 新增碎片计数与抽样计时（`RRF`/`RRF2`/`RRF3`）得到每碎片 ≈ 40 µs，其中
+   `emit_seg_i`（包围盒+描述符+提交）占 21 µs；把碎片路径做成微基准（`v` 键）
+   在屏内坐标下同样 3732 ticks ⇒ 是代码本身的开销，不是缓存/争用。
+3. 反汇编发现 `emit_seg_i` 每次调用都走一次 libc `memset(dd,0,80)`，而 20 个字里
+   只有 `dd[7]/dd[8]` 没赋值。
+
+改动（都逐位等价）：`emit_seg_i`/`emit_cell_ang`/`emit_tri_i` 的 `memset` 改成显式清
+两个字；`emit_seg_i` 四角循环改标量展开（栈帧 128→80 B）。
+
+**结果（同板同关同输入 35 s）：fps 59/59/59（无掉帧），frag 中位/峰值
+1396/6333 → 1238/5246 µs，boss 中位/峰值 8166/9157 → 7730/8948 µs；五款回归
+`logs/rr_memset_gc.json` 全 PASS、欠载/AXI 全零；主机命令流哈希不变
+（`323c1a0facb201b8`）。** 证据 `logs/rr_memset2_prof.json`、`logs/rr_memset_gc.json`。
+
+另外发现：**这颗核执行 `rdcycle` 会陷入异常并挂死**（诊断版一加就整机静默，
+去掉即恢复）——`RR_SEC_RDCYCLE` 选项是地雷，计时一律用 CLINT。
+
+### 同日追加二：重关卡实测、提交链合并、硬件余量
+
+**此前测速一直跑第 0 关（弹幕稀）**。按用户提示用标题网格导航到重关卡实测
+（`logs/rr_stage.py`：`k` 切模式、`w/d` 走格子、`f` 开局）：
+
+| 关卡 | 改前 fps 中位/最低 | 改后 | 主要分节 |
+| --- | --- | --- | --- |
+| NORMAL 34 | 49 / 30 | **55 / 33** | boss 8.4ms、bullet 3.2（峰值 8.1）、foe 峰值 11.8 |
+| PSY 17 | 48 / 20 | 47 / 21 | bullet 5.8（峰值 12.3）、boss 8.4 |
+| NORMAL 0 | 59 / 59 | 59 / 59 | — |
+
+**改动（逐位等价）**：新增 `blit_affine_scalars()`（hw.c）与 `rr_submit_affine()`
+（rr_port.c），四个 emit 函数直接以标量传原始 640×480 字段，映射+环槽写入全在局部
+变量完成，去掉"20 字描述符数组 + 静态 Affine"两次内存往返。主机 160 组合×600 帧
+命令流哈希不变（`323c1a0facb201b8`）；微基准单碎片命令 3732 → 2236 ticks（-40%）；
+五款回归 `logs/rr_fused_gc.json` 全 PASS。
+
+**器件余量（当前板载 bit 的 place 报告）**：XLR 44186/60800（余 16614）、
+DSP 36/160（余 124）、RAM 240/256（余 16）。HANDOFF 里"器件已满"是 9/18 某次
+DEPTH=4+NCTX=4 实验的状态，不是当前配置。
+
+**内存系统实测**（`c` 键）：64B/4KiB 工作集 44 cycle/op，8KiB 掉到 104（D-cache 4KiB
+**1 路**，一超容量就颠簸），32KiB 105。但 foe(224KiB)/frag(53KiB) 数组远超可行缓存
+⇒ 放大 D-cache 收益有限，真正的墙是"每次访存 ~13 周期"。
+
+**下一步硬件方向（结论）**：CPU 访存受限 ⇒ 硬件只该"替 CPU 少访存"。最值得做的是
+**命令构造卸载**：CPU 只写 ~8 个紧凑字段，硬件算包围盒/映射/描述符并直接送进引擎
+取指 FIFO，每命令访存 ~30 → ~8 次，预计再省 3–5 ms/帧；改动集中在取指单元 +
+一个 APB 从端，不动互联。放大 D-cache、加深读队列（9/18 已实测中性）都不建议。
+
+### 同日追加三：硬件加速可行性实测（结论有修正）+ 窗口腾空
+
+按"加硬件"继续做，先用实测把候选逐个排除，**结论与上一条的估计有修正**：
+
+1. **引擎已到结构上限**：纹理缓存 `sprite_cache` 用 BRAM 存 48 KiB（≈43 个 RAM 块，
+   全器件 288 KiB），且明确是"1 像素/时钟"采样。实测引擎 ≈1.2 cycle/px（58 万
+   像素/帧 ≈ 9.6 ms）⇒ 加宽采样器需要第二份缓存，**RAM 不够**（只剩 16 块）。
+2. **"命令搬到片上 FIFO"这条不成立**：RTL 里 APB 命令 FIFO 本来就存在
+   （`ring_toggle()` 可在两条提交路径间切换），上一轮已实测它比 DDR 环更慢
+   （每命令约 1432 cycle），所以 9/20 才改用 DDR 环。
+3. **应用窗口（5 MiB）已经满了**：任何代码增长都会让 `.ddr_bss` 跨 4 KiB 对齐边界，
+   直接溢出 1984 B。已把 Kit 的 CPU 专用状态（`visual.o` 61 KiB + `runtime.o`
+   32 KiB + `render.o` 11 KiB 的 `.ddr_bss`）搬进高 DDR 的 `.gcram_bss` ——
+   引擎从不把它们当源数据。**窗口余量 2 KiB → 106 KiB**，五款回归
+   `logs/rr_gcram_gc.json` 全 PASS、欠载/AXI 全零。
+4. **三角函数表收缩（16 KiB → 4 KiB，逐位等价）实测中性**：NORMAL 34 关 55→54、
+   PSY 47→47（噪声内）⇒ D-cache 局部性不是重关卡的限制。改动保留（省内存、
+   数值不变，主机哈希 `323c1a0facb201b8` 不变），但不计入收益。
+
+**修正后的硬件结论**：能真正帮到重关卡的是**把 CPU 侧几何（包围盒/矩阵/映射）
+搬进硬件**的"精灵构造器"：CPU 只写 ~8 个紧凑字段（cell、中心、角度、缩放、
+alpha/blend），硬件算矩阵+包围盒+描述符并送进引擎取指 FIFO，预计每命令 CPU
+从 ~22 µs 降到 ~5 µs，重关卡 3–5 ms/帧。代价：约 2–3k XLR + 几个 DSP + 2–4 个
+RAM 块（sin/cos 表或 CORDIC），并且**五个游戏都要改到新接口**（用户要求一起适配）。
+这是多步 RTL 工作（模块+tb+综合+上板），本轮先把窗口腾空、把不成立的方案排除。
+
+### 同日追加四：`b` 键相邻帧 A/B 给出决定性分解（NORMAL 34 关）
+
+`b` 让相邻帧交替跑"真实提交"与"只算几何+映射"（不写描述符、不敲门铃、引擎空转），
+两臂采样同一场战斗：
+
+| 分节 | A 真实 | B 只几何+映射 | 差 |
+| --- | ---: | ---: | ---: |
+| boss | 11370 µs | 6730 | **4640**（其中 ring 反压 3990） |
+| bullet | 3209（峰值 12877） | 3007（11853） | 202 |
+| frag | 1700 | 1620 | 80 |
+| engine | 9516 | 0 | — |
+
+**结论（修正了"先搬映射"的想法）**：
+
+1. boss 段 11.4 ms = **几何+映射 6.7 ms + 引擎反压 4.0 ms + 描述符/环 0.6 ms**。
+   合并提交链之后，"映射"只剩约 1.8 µs/命令（字段已在寄存器里），**把映射搬进
+   硬件最多值 0.8 ms/帧，不值得做**（实测用的 `z` 诊断路径还会让引擎拒帧）。
+2. 真正的大头是两处：**引擎吞吐**（9.5 ms 忙 → 4.0 ms 反压串在 CPU 关键路径上）
+   与 **CPU 几何**（6.7 ms，每命令约 14.6 µs）。
+3. 引擎侧唯一可行的加速是**双像素采样**：纹理缓存是 M9K 推断出来的 BRAM
+   （48 KiB，真双口），加第二个采样器只需多一个读口 + 第二组 u/v 累加器 + 写通路
+   每拍打包 2 像素，**不需要额外 RAM**；预计引擎 9.5 → 6 ms，反压 4 → 1.5 ms。
+4. CPU 侧几何需要"精灵构造器"（每命令 8 个紧凑字段），预计 6.7 → 2 ms。
+
+两项都是多步 RTL（模块+tb+综合+上板）。本轮已完成：提交链合并（重关卡 49→56）、
+窗口腾空（2 KiB→106 KiB）、把不成立的方案用实测排除。
+
+### 同日追加五：本轮收尾状态与下一步的准确边界
+
+**已完成并验证（板载固件 4,862,244 B 与源码一致）**：
+
+- 提交链合并（`blit_affine_scalars` + `rr_submit_affine`）：重关卡 NORMAL 34
+  49 → 55–56 FPS；微基准单碎片命令 3732 → 2236 ticks；主机 160 组合×600 帧
+  命令流哈希 `323c1a0facb201b8` 逐位不变。
+- `emit_cell` 轴对齐缩放逆矩阵（`b==0 && c==0`，boss 最频繁原语 `d2_star`/
+  `emit_cell_rs`）省掉 2 次浮点除法：boss 8426 → 8298 µs，逐位等价（哈希不变）。
+- 窗口腾空 2 KiB → 106 KiB（Kit CPU 专用 `.ddr_bss` 搬 gchram）；
+  三角函数表 16 KiB → 4 KiB（逐位等价，实测中性）。
+- 五款回归 `logs/rr_inv_gc.json` 全 PASS、91 份报告欠载/AXI 全零。
+
+**下一步（已量好、未动 RTL）**：按收益排序
+
+1. **双像素采样器**（收益最大、五个游戏自动受益、不需改游戏代码）——**但被 RAM 卡住，
+   修正记录**：上一轮我写"加第二读口不需要额外 RAM"是**错的**。资源报告实测：
+   `+texture_cache:sprite_cache` 占 **48 块 M9K**，全器件 256 块、已用 240、**只剩 16**。
+   采样要 2 读 + 加载要 1 写 = 3 个访问口，而一块 M9K 只有 2 口，所以要么**复制一份
+   缓存（+48 块，装不下）**，要么把缓存缩到 4 个小条目 + 1 个大条目（×2 = 42 块，能
+   装下但 85 个图集 cell 会严重颠簸）。SoC 侧也查过了，没有可回收的浪费：
+   I-cache 24 + D-cache 10 + OCR 32 + FPU 12 + AXI FIFO 22 ≈ 100 块，都是必需的。
+   ⇒ **要做得先决定"缩纹理缓存"这个取舍**，否则这条不成立。
+   改动面（若做）：`sprite_cache`（第二采样地址/输出）、`blit_dma` 的 `R_SAMPLE`
+   （双 u/v 累加器、行尾/奇数拍边界）、`sprite_tint`、`fg_mem` 双写口、写通路每拍
+   打包 2 像素、`tests/tb_*` 与 `tb_fetch` 模型。判据：引擎忙 9.5 → ~6 ms、
+   反压 4 → 1.5 ms、重关卡再 +3–6 FPS。**资源已由 efx_bram TDP 复用端口解决，
+   读时序已由本轮 IP 化理顺，下一段可以直接做双采样。**
+
 ## 2026-09-21：手柄按键补全 + 板载按键移除 + 操作说明（最新）
 
 **收尾：Flash 已写、已推送。** 应用 4 854 508 B @0x200000、配置 899 585 B @0

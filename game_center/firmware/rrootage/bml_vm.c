@@ -13,13 +13,78 @@
 #include "rr_wide.h"
 
 #ifdef RR_WIDE_PROF
-extern uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
+extern uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir, g_p_fmul, g_p_fdiv;
 #define PCNT(x) do { g_p_##x++; } while (0)
 #else
 #define PCNT(x) do { } while (0)
 #endif
 
 #include <string.h>
+#include <stddef.h>
+
+int g_bml_turn;
+
+/* One-shot QMTH vs software check (prints once on first bml_f_mul). */
+#ifdef RR_BOARD
+static bml_grad_t lin_grad(int firstX, int lastX, fix_t firstY, fix_t lastY);
+static fix_t lin_get(int firstX, int lastX, fix_t firstY, fix_t lastY, bml_grad_t g, int x);
+static void qmth_selftest(void)
+{
+    static int done;
+    static const int64_t av[] = {
+        1, -1, 3, -3, 281474976710656LL /* FIX_ONE */, 281474976710656LL/2,
+        123456789, -987654321, 0, 100
+    };
+    static const int64_t bv[] = {
+        1, 2, -2, 3, 281474976710656LL, 7,
+        999999999, 3, 5, -10
+    };
+    int i, bad = 0;
+    if (done) return;
+    done = 1;
+    if (!rr_qmth_present()) { rr_printf("[rr] qmth=0\n"); return; }
+    for (i = 0; i < 10; i++) {
+        int64_t a = av[i], b = bv[i];
+        int64_t sm = rr_fix_mul(a, b), hm = rr_qmth_op(a, b, 1);
+        int64_t sd = (b == 0) ? 0 : rr_fix_div(a, b), hd = (b == 0) ? 0 : rr_qmth_op(a, b, 2);
+        if (sm != hm) { rr_printf("[rr] qmth mul %d sw=%08x%08x hw=%08x%08x\n", i,
+            (unsigned)((uint64_t)sm>>32),(unsigned)sm,
+            (unsigned)((uint64_t)hm>>32),(unsigned)hm); bad++; }
+        if (sd != hd) { rr_printf("[rr] qmth div %d sw=%08x%08x hw=%08x%08x\n", i,
+            (unsigned)((uint64_t)sd>>32),(unsigned)sd,
+            (unsigned)((uint64_t)hd>>32),(unsigned)hd); bad++; }
+    }
+    rr_printf("[rr] qmth=1 selftest bad=%d\n", bad);
+#ifdef RR_WIDE_PROF
+    {   /* 一次性周期基准（诊断构建）：APB 叶子 vs 软件、以及 lin_get 的 double 往返。
+         * 操作数取真实的 Q16.48 量级（>2^32），软件走完整 64x64 路径。
+         * blit2_hal_tick 为 10 ns/tick = 1 个核心周期。 */
+        extern uint32_t blit2_hal_tick(void);
+        static volatile int64_t sink;
+        const int64_t ba = 0x3B3333333333LL, bb = 0x059999999999LL;
+        uint32_t t0, c_qm, c_sm, c_qd, c_sd, c_lin;
+        int64_t s = 0;
+        t0 = blit2_hal_tick(); for (i = 0; i < 256; i++) s ^= rr_qmth_op(ba + i, bb, 1); c_qm = blit2_hal_tick() - t0;
+        t0 = blit2_hal_tick(); for (i = 0; i < 256; i++) s ^= rr_fix_mul(ba + i, bb);    c_sm = blit2_hal_tick() - t0;
+        t0 = blit2_hal_tick(); for (i = 0; i < 256; i++) s ^= rr_qmth_op(ba + i, bb, 2); c_qd = blit2_hal_tick() - t0;
+        t0 = blit2_hal_tick(); for (i = 0; i < 256; i++) s ^= rr_fix_div(ba + i, bb);    c_sd = blit2_hal_tick() - t0;
+        t0 = blit2_hal_tick();
+        {   /* 每帧求值（gradient 已在设段时算好）—— 与改前的 383 cyc/次 对比 */
+            const int64_t ly = ba + ((int64_t)977 << 20);
+            const bml_grad_t g0 = lin_grad(0, 60, ba, ly);
+            for (i = 0; i < 256; i++) s ^= lin_get(0, 60, ba, ly, g0, i % 60);
+        }
+        c_lin = blit2_hal_tick() - t0;
+        sink = s;
+        rr_printf("[rr] bench cyc/op: qmul %u smul %u qdiv %u sdiv %u lin %u\n",
+                  c_qm / 256u, c_sm / 256u, c_qd / 256u, c_sd / 256u, c_lin / 256u);
+    }
+#endif
+}
+#endif
+
+#define BML_NEXT_CAP 64
+static uint32_t g_next_sib[160][BML_NEXT_CAP];
 
 /* ---------------------------------------------------------------- 数值 */
 /* 乘除都做 round-half-away-from-zero。为什么不是截断：原版是 double 的
@@ -27,10 +92,14 @@ extern uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
  * 0.5/60 的 double 略小于 1/120，但 ×15 后双精度舍入恰好得到 0.125，
  * 于是 (int)(0.125*512)=64）。截断会丢掉这个"拉回"，实测就是
  * side_cracker/aim_accel_90deg 这类 1 单位偏差。 */
-fix_t bml_f_mul(fix_t a, fix_t b)
+/* 纯软件的乘/除。运行期只作为 QMTH 缺席时的兜底，但**加载期折叠必须**走这里：
+ * bml_fold_pool 在解析 barrage 时调用，那时 QMTH 叶子尚未被 qmth_selftest 探过，
+ * 而且宿主测试进程根本没有那段 MMIO。两个实现逐位一致（selftest 证的正是这件事），
+ * 所以折出来的常量与运行期在板上算出来的完全相同。 */
+static inline fix_t bml_sw_mul(fix_t a, fix_t b)
 {
 #ifdef RR_BOARD
-    return (fix_t)rr_fix_mul(a, b);          /* 精确整数实现（RV32 无 rr_wide） */
+    return (fix_t)rr_fix_mul(a, b);
 #else
     rr_wide v = (rr_wide)a * (rr_wide)b;
     if (v >= 0) return (fix_t)((v + (FIX_ONE >> 1)) / FIX_ONE);
@@ -38,27 +107,113 @@ fix_t bml_f_mul(fix_t a, fix_t b)
 #endif
 }
 
-fix_t bml_f_div(fix_t a, fix_t b)
+static inline fix_t bml_sw_div(fix_t a, fix_t b)
 {
+    if (b == 0) return 0;                 /* 原版是 double inf/nan；这里退化为 0 */
 #ifdef RR_BOARD
     return (fix_t)rr_fix_div(a, b);
 #else
-    rr_wide n;
-    int neg;
-    rr_uwide an, ab, q;
-    if (b == 0) return 0;                 /* 原版是 double inf/nan；这里退化为 0 */
-    n = (rr_wide)a * FIX_ONE;
-    neg = ((n < 0) != (b < 0));
-    an = (rr_uwide)(n < 0 ? -n : n);
-    ab = (rr_uwide)(b < 0 ? -b : b);
-    q = (an + ab / 2) / ab;
-    return (fix_t)(neg ? -(int64_t)q : (int64_t)q);
+    {
+        rr_wide n = (rr_wide)a * FIX_ONE;
+        int neg = ((n < 0) != (b < 0));
+        rr_uwide an = (rr_uwide)(n < 0 ? -n : n);
+        rr_uwide ab = (rr_uwide)(b < 0 ? -b : b);
+        rr_uwide q = (an + ab / 2) / ab;
+        return (fix_t)(neg ? -(int64_t)q : (int64_t)q);
+    }
 #endif
+}
+
+fix_t bml_f_mul(fix_t a, fix_t b)
+{
+    if (a == FIX_ONE) return b;
+    if (b == FIX_ONE) return a;
+    if (a == 0 || b == 0) return 0;
+    PCNT(fmul);
+#ifdef RR_BOARD
+    qmth_selftest();
+    if (rr_qmth_present()) return (fix_t)rr_qmth_op(a, b, 1);
+#endif
+    return bml_sw_mul(a, b);
+}
+
+fix_t bml_f_div(fix_t a, fix_t b)
+{
+    if (b == 0) return 0;
+    PCNT(fdiv);
+#ifdef RR_BOARD
+    if (rr_qmth_present()) return (fix_t)rr_qmth_op(a, b, 2);
+#endif
+    return bml_sw_div(a, b);
 }
 
 fix_t bml_f_abs(fix_t a) { return a < 0 ? -a : a; }
 
 int bml_f_to_int(fix_t a) { return (int)(a / FIX_ONE); }
+
+/* ---------------------------------------------------------------- 常量折叠 */
+/* 加载期把"纯常量子树"求值成一个 BML_F_const，原地改写公式池。
+ *
+ * 为什么安全（三条都要成立，缺一不可）：
+ *   1. 用的是与解释器**同一个** bml_f_mul/bml_f_div（精确整数 + round-half-
+ *      away），折出来的常量与原来逐位一致 —— 不是"数学上相等"，是同一段代码。
+ *   2. 子树里只要出现 rand/rank/param 就**不折**。$rand 每次求值都抽新数
+ *      （见文件头注释第 3 条），折掉它会让 MT19937 的抽取序列整体错位，
+ *      之后所有子弹的方向都会变 —— 那是改玩法。
+ *   3. 池是按"子在前、父在后"的顺序烘出来的（同一个池索引可被多个父共享），
+ *      所以一趟正向线性扫描就能保证子节点的折叠结果已经就绪，不需要递归、
+ *      也不会重复求值。
+ *
+ * 调用点：bml_parse() 末尾。两条真实路径（foe_sim.c 的 g_blob[][]、
+ * rr_port.c 的 DDR barrage[]）传来的都是可写内存；blob 本身是解压出来的
+ * 副本，不是 flash 里的 __const 区。 */
+static void bml_fold_pool(BmlFNode* pool, uint32_t count)
+{
+    uint32_t i;
+    if (!pool || count > BML_MAX_FNODES) return;
+    for (i = 0; i < count; i++) {
+        BmlFNode* n = &pool[i];
+        fix_t v;
+        int folded = 0;
+        switch (n->op) {
+        case BML_F_add:
+        case BML_F_sub:
+        case BML_F_mul:
+        case BML_F_div:
+            /* 两侧都已是 BML_F_const 才算纯常量；lhs/rhs 必须在本节点之前，
+             * 否则（畸形 blob）跳过而不是读未初始化的槽。 */
+            if (n->lhs >= i || n->rhs >= i) break;
+            if (pool[n->lhs].op != BML_F_const) break;
+            if (pool[n->rhs].op != BML_F_const) break;
+            {
+                fix_t a = pool[n->lhs].constVal;
+                fix_t b = pool[n->rhs].constVal;
+                /* 必须走 bml_sw_*：bml_f_mul/bml_f_div 在 RR_BOARD 下会先去探
+                 * QMTH 的 APB 寄存器，而加载期那段 MMIO 既没准备好（宿主测试
+                 * 里更是根本不存在）——实测就是在这里 SEGV 的。两者结果逐位
+                 * 相同，所以折叠值不受影响。 */
+                if (n->op == BML_F_add)      v = a + b;
+                else if (n->op == BML_F_sub) v = a - b;
+                else if (n->op == BML_F_mul) v = bml_sw_mul(a, b);
+                else                         v = bml_sw_div(a, b);
+                folded = 1;
+            }
+            break;
+        case BML_F_neg:
+            if (n->lhs >= i) break;
+            if (pool[n->lhs].op != BML_F_const) break;
+            v = -pool[n->lhs].constVal;
+            folded = 1;
+            break;
+        default:
+            continue;              /* const / rand / rank / param：原样留下 */
+        }
+        if (!folded) continue;         /* 子树不全常量：保持原样 */
+        n->op = BML_F_const;
+        n->constVal = v;
+        n->lhs = n->rhs = BML_NULL;   /* 折完就不再是树节点 */
+    }
+}
 
 /* ---------------------------------------------------------------- 载入 */
 int bml_parse(BmlParser* p, const uint8_t* blob, int length)
@@ -92,6 +247,30 @@ int bml_parse(BmlParser* p, const uint8_t* blob, int length)
     p->fpool = (const BmlFNode*)(blob + off);
     off += h->formulaCount * (uint32_t)sizeof(BmlFNode);
     if ((int)off > length) return -8;
+    {   static int sib_slot; uint32_t* ns=g_next_sib[sib_slot]; uint32_t i,k;
+        sib_slot=(sib_slot+1)%160;
+        for(i=0;i<h->nodeCount && i<BML_NEXT_CAP;i++) ns[i]=BML_NULL;
+        for(i=0;i<h->nodeCount && i<BML_NEXT_CAP;i++){
+            const BmlNode* n=&p->nodes[i];
+            for(k=0;k<n->childCount;k++){
+                uint32_t c=p->children[n->firstChild+k];
+                if(c<BML_NEXT_CAP) ns[c]=(k+1<n->childCount)?p->children[n->firstChild+k+1]:BML_NULL;
+            }
+        }
+        p->next_sib=ns;
+    }
+    /* const 只是"只读"的口头承诺：调用方给的都是可写副本（g_blob / DDR barrage），
+     * 折叠是就地改写那些副本，不是改 flash。 */
+    /* RR_NO_FOLD 用来做折叠前/折叠后的 A/B：
+     *   宿主测试里走 getenv（同一份二进制跑两次断言，比 desc_hash）；
+     *   板端走编译期开关（scripts/build_firmware.py --no-fold），因为固件没有
+     *   getenv。两条路径都只影响"折不折"，不影响别的。 */
+#ifdef RR_HOST_TEST
+    if (getenv("RR_NO_FOLD")) return 0;
+#endif
+#ifndef RR_NO_FOLD
+    bml_fold_pool((BmlFNode*)(uintptr_t)p->fpool, h->formulaCount);
+#endif
     return 0;
 }
 
@@ -108,6 +287,7 @@ uint32_t bml_get_child(const BmlParser* p, uint32_t node, int name)
 
 uint32_t bml_next(const BmlParser* p, uint32_t node)
 {
+    if (p->next_sib && node < BML_NEXT_CAP) return p->next_sib[node];
     const BmlNode* n = &p->nodes[node];
     const BmlNode* par;
     uint32_t k;
@@ -133,7 +313,7 @@ static fix_t fx_eval(const BmlImpl* im, uint32_t idx)
     case BML_F_rand:  return im->runner->get_rand(im->runner);
     case BML_F_rank:  return im->runner->get_rank(im->runner);
     case BML_F_param:
-        if ((int)n->paramId < im->nparams) return im->params[n->paramId];
+        if ((int)n->paramId < im->cold->nparams) return im->cold->params[n->paramId];
         return FIX_ONE;                       /* Param::value() 的 default 1 */
     case BML_F_add: return fx_eval(im, n->lhs) + fx_eval(im, n->rhs);
     case BML_F_sub: return fx_eval(im, n->lhs) - fx_eval(im, n->rhs);
@@ -160,13 +340,12 @@ static fix_t bml_number(const BmlImpl* im, uint32_t node)
  * 而游戏侧是 (int)(value*512) 这类截断 —— 差一点就会掉一个单位。
  * 因此这里也必须"先除后乘"，且乘法向零截断（不是四舍五入），以贴住 double 的
  * 截断方向。实测这是 oval/allround/forward_3way 三个 1 单位偏差的根因。 */
-static fix_t lin_get(int firstX, int lastX, fix_t firstY, fix_t lastY, int x)
+/* gradient：设段时算一次（与原版 LinearFunc 构造时算 gradient_ 一致）。
+ * 表达式与原先每帧重算的完全相同，所以缓存下来的值逐位相同。 */
+static bml_grad_t lin_grad(int firstX, int lastX, fix_t firstY, fix_t lastY)
 {
-    PCNT(lin);
     int dx = lastX - firstX;
-    rr_wide g;
-    fix_t v;
-    if (dx == 0) return lastY;              /* 原版 gradient 为 inf/nan；退化 */
+    if (dx == 0) return 0;                  /* lin_get 在 dx==0 时直接返回 lastY */
     /* 复刻原版"先算 gradient 再乘"：gradient = dy/dx（Q16.48 截断），
      * value = firstY + gradient*(x-firstX)。1/3 这种除不尽的 gradient 会略小于
      * 精确值，乘回 dx 后仍略小于 dy —— 与原版 double 同侧，于是
@@ -179,10 +358,23 @@ static fix_t lin_get(int firstX, int lastX, fix_t firstY, fix_t lastY, int x)
 #ifdef RR_BOARD
     /* 板端：用 double 复刻 double（2^-56 的有效精度足以把 0.125 这类值拉回整数，
      * 见上面的注释；Q16.48 整数路径才是不够的那个）。 */
-    g = (rr_wide)(lastY - firstY) * 18446744073709551616.0 / (rr_wide)dx;
-    v = (fix_t)((g * (rr_wide)(x - firstX) + 9223372036854775808.0) / 18446744073709551616.0);
+    return (rr_wide)(lastY - firstY) * 18446744073709551616.0 / (rr_wide)dx;
 #else
-    g = ((rr_wide)(lastY - firstY) << 64) / dx;
+    return ((rr_wide)(lastY - firstY) << 64) / dx;
+#endif
+}
+
+static fix_t lin_get(int firstX, int lastX, fix_t firstY, fix_t lastY,
+                     bml_grad_t g, int x)
+{
+    PCNT(lin);
+    fix_t v;
+    if (lastX == firstX) return lastY;      /* 原版 gradient 为 inf/nan；退化 */
+#ifdef RR_BOARD
+    /* ×2^-64 与原先的 /2^64 逐位相同：两者都是对同一个精确实数
+     * (g*t + 2^63)·2^-64 的正确舍入（2 的幂缩放），只是 fmul 比 fdiv 快得多。 */
+    v = (fix_t)((g * (rr_wide)(x - firstX) + 9223372036854775808.0) * 0x1p-64);
+#else
     v = (fix_t)((g * (x - firstX) + ((rr_wide)1 << 63)) >> 64);
 #endif
     return firstY + v;
@@ -192,42 +384,47 @@ static fix_t lin_get(int firstX, int lastX, fix_t firstY, fix_t lastY, int x)
 static void bml_changes(BmlImpl* im)
 {
     BmlRunner* r = im->runner;
-    int now = r->get_turn(r);
+    int now = g_bml_turn;
+    if (!(im->has_changeDir | im->has_changeSpeed | im->has_accelx | im->has_accely)) return;
 
     if (im->has_changeDir) {
-        if (now >= im->cd_lastX) {
-            r->do_change_direction(r, im->cd_lastY);
+        if (now >= im->cold->cd.lastX) {
+            r->do_change_direction(r, im->cold->cd.lastY);
             im->has_changeDir = 0;
         } else {
-            r->do_change_direction(r, lin_get(im->cd_firstX, im->cd_lastX,
-                                              im->cd_firstY, im->cd_lastY, now));
+            r->do_change_direction(r, lin_get(im->cold->cd.firstX, im->cold->cd.lastX,
+                                              im->cold->cd.firstY, im->cold->cd.lastY,
+                                              im->cold->cd.g, now));
         }
     }
     if (im->has_changeSpeed) {
-        if (now >= im->cs_lastX) {
-            r->do_change_speed(r, im->cs_lastY);
+        if (now >= im->cold->cs.lastX) {
+            r->do_change_speed(r, im->cold->cs.lastY);
             im->has_changeSpeed = 0;
         } else {
-            r->do_change_speed(r, lin_get(im->cs_firstX, im->cs_lastX,
-                                          im->cs_firstY, im->cs_lastY, now));
+            r->do_change_speed(r, lin_get(im->cold->cs.firstX, im->cold->cs.lastX,
+                                          im->cold->cs.firstY, im->cold->cs.lastY,
+                                          im->cold->cs.g, now));
         }
     }
     if (im->has_accelx) {
-        if (now >= im->ax_lastX) {
-            r->do_accel_x(r, im->ax_lastY);
+        if (now >= im->cold->ax.lastX) {
+            r->do_accel_x(r, im->cold->ax.lastY);
             im->has_accelx = 0;
         } else {
-            r->do_accel_x(r, lin_get(im->ax_firstX, im->ax_lastX,
-                                     im->ax_firstY, im->ax_lastY, now));
+            r->do_accel_x(r, lin_get(im->cold->ax.firstX, im->cold->ax.lastX,
+                                     im->cold->ax.firstY, im->cold->ax.lastY,
+                                     im->cold->ax.g, now));
         }
     }
     if (im->has_accely) {
-        if (now >= im->ay_lastX) {
-            r->do_accel_y(r, im->ay_lastY);
+        if (now >= im->cold->ay.lastX) {
+            r->do_accel_y(r, im->cold->ay.lastY);
             im->has_accely = 0;
         } else {
-            r->do_accel_y(r, lin_get(im->ay_firstX, im->ay_lastX,
-                                     im->ay_firstY, im->ay_lastY, now));
+            r->do_accel_y(r, lin_get(im->cold->ay.firstX, im->cold->ay.lastX,
+                                     im->cold->ay.firstY, im->cold->ay.lastY,
+                                     im->cold->ay.g, now));
         }
     }
 }
@@ -248,11 +445,11 @@ static fix_t bml_get_direction(BmlImpl* im, uint32_t dirNode, int prevChange)
         } else if (type == BML_T_relative) {
             dir += r->get_bullet_direction(r);
         } else if (type == BML_T_sequence) {
-            if (!im->prevDir_valid) {
+            if (!im->cold->prevDir_valid) {
                 dir = 0;
                 isDefault = 1;
             } else {
-                dir += im->prevDir;
+                dir += im->cold->prevDir;
             }
         } else {
             isDefault = 1;                    /* aim */
@@ -264,8 +461,8 @@ static fix_t bml_get_direction(BmlImpl* im, uint32_t dirNode, int prevChange)
     while (dir < 0) dir += 360 * FIX_ONE;
 
     if (prevChange) {
-        im->prevDir = dir;
-        im->prevDir_valid = 1;
+        im->cold->prevDir = dir;
+        im->cold->prevDir_valid = 1;
     }
     return dir;
 }
@@ -280,12 +477,12 @@ static fix_t bml_get_speed(BmlImpl* im, uint32_t spdNode)
         if (type == BML_T_relative) {
             spd += im->runner->get_bullet_speed(im->runner);
         } else if (type == BML_T_sequence) {
-            if (!im->prevSpd_valid) spd = FIX_ONE;
-            else spd += im->prevSpd;
+            if (!im->cold->prevSpd_valid) spd = FIX_ONE;
+            else spd += im->cold->prevSpd;
         }
     }
-    im->prevSpd = spd;
-    im->prevSpd_valid = 1;
+    im->cold->prevSpd = spd;
+    im->cold->prevSpd_valid = 1;
     return spd;
 }
 
@@ -293,16 +490,16 @@ static void bml_set_speed(BmlImpl* im)
 {
     uint32_t s = bml_get_child(im->parser, im->act, BML_N_speed);
     if (s == BML_NULL) return;
-    im->spd = bml_get_speed(im, s);
-    im->spd_valid = 1;
+    im->cold->spd = bml_get_speed(im, s);
+    im->cold->spd_valid = 1;
 }
 
 static void bml_set_direction(BmlImpl* im)
 {
     uint32_t d = bml_get_child(im->parser, im->act, BML_N_direction);
     if (d == BML_NULL) return;
-    im->dir = bml_get_direction(im, d, 1);
-    im->dir_valid = 1;
+    im->cold->dir = bml_get_direction(im, d, 1);
+    im->cold->dir_valid = 1;
 }
 
 /* ---------------------------------------------------------------- 命令 */
@@ -311,22 +508,22 @@ static void bml_run_bullet(BmlImpl* im)
     const BmlParser* p = im->parser;
     bml_set_speed(im);
     bml_set_direction(im);
-    if (!im->spd_valid) {
-        im->spd = im->runner->get_default_speed(im->runner);
-        im->spd_valid = 1;
-        im->prevSpd = im->spd;
-        im->prevSpd_valid = 1;
+    if (!im->cold->spd_valid) {
+        im->cold->spd = im->runner->get_default_speed(im->runner);
+        im->cold->spd_valid = 1;
+        im->cold->prevSpd = im->cold->spd;
+        im->cold->prevSpd_valid = 1;
     }
-    if (!im->dir_valid) {
-        im->dir = im->runner->get_aim_direction(im->runner);
-        im->dir_valid = 1;
-        im->prevDir = im->dir;
-        im->prevDir_valid = 1;
+    if (!im->cold->dir_valid) {
+        im->cold->dir = im->runner->get_aim_direction(im->runner);
+        im->cold->dir_valid = 1;
+        im->cold->prevDir = im->cold->dir;
+        im->cold->prevDir_valid = 1;
     }
 
     if (bml_get_child(p, im->act, BML_N_action) == BML_NULL &&
         bml_get_child(p, im->act, BML_N_actionRef) == BML_NULL) {
-        im->runner->create_simple_bullet(im->runner, im->dir, im->spd);
+        im->runner->create_simple_bullet(im->runner, im->cold->dir, im->cold->spd);
     } else {
         const BmlNode* act = &p->nodes[im->act];
         BmlState st;
@@ -340,9 +537,9 @@ static void bml_run_bullet(BmlImpl* im)
             uint32_t c = p->children[act->firstChild + k];
             if (p->nodes[c].name == BML_N_actionRef) st.nodes[st.node_count++] = c;
         }
-        st.nparams = im->nparams;
-        memcpy(st.params, im->params, sizeof(fix_t) * BML_MAX_PARAMS);
-        im->runner->create_bullet(im->runner, &st, im->dir, im->spd);
+        st.nparams = im->cold->nparams;
+        memcpy(st.params, im->cold->params, sizeof(fix_t) * BML_MAX_PARAMS);
+        im->runner->create_bullet(im->runner, &st, im->cold->dir, im->cold->spd);
     }
     im->act = BML_NULL;
 }
@@ -351,8 +548,8 @@ static void bml_run_fire(BmlImpl* im)
 {
     const BmlParser* p = im->parser;
     uint32_t b;
-    im->spd_valid = 0;                                   /* shotInit() */
-    im->dir_valid = 0;
+    im->cold->spd_valid = 0;                             /* shotInit() */
+    im->cold->dir_valid = 0;
     bml_set_speed(im);
     bml_set_direction(im);
     b = bml_get_child(p, im->act, BML_N_bullet);
@@ -393,8 +590,8 @@ static void bml_run_repeat(BmlImpl* im)
         im->act = BML_NULL;
         return;
     }
-    if (im->repeatTop >= BML_MAX_STACK) { im->act = BML_NULL; return; }
-    rep = &im->repeatStack[im->repeatTop++];
+    if (!im->cold || im->cold->repeatTop >= BML_MAX_STACK) { im->act = BML_NULL; return; }
+    rep = &im->cold->repeatStack[im->cold->repeatTop++];
     rep->ite = 0;
     rep->end = timesNum;
     rep->act = action;
@@ -430,14 +627,14 @@ static void bml_run_ref(BmlImpl* im, const uint32_t* table)
 
     nn = bml_get_parameters(im, refnode, newparams);   /* 先求新参数（可能用 $rand）*/
 
-    if (im->refTop >= BML_MAX_STACK) { im->act = BML_NULL; return; }
-    e = &im->refStack[im->refTop++];
+    if (!im->cold || im->cold->refTop >= BML_MAX_STACK) { im->act = BML_NULL; return; }
+    e = &im->cold->refStack[im->cold->refTop++];
     e->node = refnode;
-    e->nparams = im->nparams;
-    memcpy(e->params, im->params, sizeof(fix_t) * BML_MAX_PARAMS);
+    e->nparams = im->cold->nparams;
+    memcpy(e->params, im->cold->params, sizeof(fix_t) * BML_MAX_PARAMS);
 
-    memcpy(im->params, newparams, sizeof(fix_t) * BML_MAX_PARAMS);
-    im->nparams = nn;
+    memcpy(im->cold->params, newparams, sizeof(fix_t) * BML_MAX_PARAMS);
+    im->cold->nparams = nn;
     im->act = table[im->parser->nodes[refnode].refID];
 }
 
@@ -455,15 +652,18 @@ static void bml_run_change_direction(BmlImpl* im)
         int finalTurn = im->actTurn + term;
         fix_t dirFirst = im->runner->get_bullet_direction(im->runner);
         if (type == BML_T_sequence) {
-            im->cd_firstX = im->actTurn; im->cd_lastX = finalTurn;
-            im->cd_firstY = dirFirst;    im->cd_lastY = dirFirst + (fix_t)((rr_wide)dir * term);
+            im->cold->cd.firstX = im->actTurn; im->cold->cd.lastX = finalTurn;
+            im->cold->cd.firstY = dirFirst;
+            im->cold->cd.lastY = dirFirst + (fix_t)((rr_wide)dir * term);
         } else {
             fix_t sp1 = dir - dirFirst;
             fix_t sp2 = (sp1 > 0) ? sp1 - 360 * FIX_ONE : sp1 + 360 * FIX_ONE;
             fix_t sp = (bml_f_abs(sp1) < bml_f_abs(sp2)) ? sp1 : sp2;
-            im->cd_firstX = im->actTurn; im->cd_lastX = finalTurn;
-            im->cd_firstY = dirFirst;    im->cd_lastY = dirFirst + sp;
+            im->cold->cd.firstX = im->actTurn; im->cold->cd.lastX = finalTurn;
+            im->cold->cd.firstY = dirFirst;    im->cold->cd.lastY = dirFirst + sp;
         }
+        im->cold->cd.g = lin_grad(im->cold->cd.firstX, im->cold->cd.lastX,
+                                  im->cold->cd.firstY, im->cold->cd.lastY);
         im->has_changeDir = 1;
     }
     im->act = BML_NULL;
@@ -482,10 +682,12 @@ static void bml_run_change_speed(BmlImpl* im)
         spd = (fix_t)((rr_wide)bml_number(im, spdNode) * term)
               + im->runner->get_bullet_speed(im->runner);
     }
-    im->cs_firstX = im->actTurn;
-    im->cs_lastX = im->actTurn + term;
-    im->cs_firstY = im->runner->get_bullet_speed(im->runner);
-    im->cs_lastY = spd;
+    im->cold->cs.firstX = im->actTurn;
+    im->cold->cs.lastX = im->actTurn + term;
+    im->cold->cs.firstY = im->runner->get_bullet_speed(im->runner);
+    im->cold->cs.lastY = spd;
+    im->cold->cs.g = lin_grad(im->cold->cs.firstX, im->cold->cs.lastX,
+                              im->cold->cs.firstY, im->cold->cs.lastY);
     im->has_changeSpeed = 1;
     im->act = BML_NULL;
 }
@@ -508,8 +710,10 @@ static void bml_run_accel(BmlImpl* im)
             if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
-            im->ax_firstX = im->actTurn; im->ax_lastX = finalTurn;
-            im->ax_firstY = firstSpd;    im->ax_lastY = finalSpd;
+            im->cold->ax.firstX = im->actTurn; im->cold->ax.lastX = finalTurn;
+            im->cold->ax.firstY = firstSpd;    im->cold->ax.lastY = finalSpd;
+            im->cold->ax.g = lin_grad(im->cold->ax.firstX, im->cold->ax.lastX,
+                                      im->cold->ax.firstY, im->cold->ax.lastY);
             im->has_accelx = 1;
         }
         if (hnode != BML_NULL) {
@@ -521,8 +725,10 @@ static void bml_run_accel(BmlImpl* im)
             if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
-            im->ay_firstX = im->actTurn; im->ay_lastX = finalTurn;
-            im->ay_firstY = firstSpd;    im->ay_lastY = finalSpd;
+            im->cold->ay.firstX = im->actTurn; im->cold->ay.lastX = finalTurn;
+            im->cold->ay.firstY = firstSpd;    im->cold->ay.lastY = finalSpd;
+            im->cold->ay.g = lin_grad(im->cold->ay.firstX, im->cold->ay.lastX,
+                                      im->cold->ay.firstY, im->cold->ay.lastY);
             im->has_accely = 1;
         }
     } else {
@@ -535,8 +741,10 @@ static void bml_run_accel(BmlImpl* im)
             if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
-            im->ax_firstX = im->actTurn; im->ax_lastX = finalTurn;
-            im->ax_firstY = firstSpd;    im->ax_lastY = finalSpd;
+            im->cold->ax.firstX = im->actTurn; im->cold->ax.lastX = finalTurn;
+            im->cold->ax.firstY = firstSpd;    im->cold->ax.lastY = finalSpd;
+            im->cold->ax.g = lin_grad(im->cold->ax.firstX, im->cold->ax.lastX,
+                                      im->cold->ax.firstY, im->cold->ax.lastY);
             im->has_accelx = 1;
         }
         if (vnode != BML_NULL) {
@@ -548,8 +756,10 @@ static void bml_run_accel(BmlImpl* im)
             if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
-            im->ay_firstX = im->actTurn; im->ay_lastX = finalTurn;
-            im->ay_firstY = firstSpd;    im->ay_lastY = finalSpd;
+            im->cold->ay.firstX = im->actTurn; im->cold->ay.lastX = finalTurn;
+            im->cold->ay.firstY = firstSpd;    im->cold->ay.lastY = finalSpd;
+            im->cold->ay.g = lin_grad(im->cold->ay.firstX, im->cold->ay.lastX,
+                                      im->cold->ay.firstY, im->cold->ay.lastY);
             im->has_accely = 1;
         }
     }
@@ -599,10 +809,18 @@ static void bml_run_sub(BmlImpl* im)
             uint32_t pp = im->parser->nodes[prev].parent;
             if (pp != BML_NULL &&
                 im->parser->nodes[pp].name == BML_N_bulletml) {
-                im->refTop--;
-                prev = im->refStack[im->refTop].node;
-                im->nparams = im->refStack[im->refTop].nparams;
-                memcpy(im->params, im->refStack[im->refTop].params,
+                if (im->cold->refTop <= 0) {
+                    /* 空栈：说明这个 bulletml 根节点不是被 ref 调用进来的
+                     * （push 在 bml_run_ref，只有在栈满时才拒绝）。原版这里
+                     * 没有检查，refTop 会变成 -1 然后读 refStack[-1] —— 越界，
+                     * UBSan 实测抓到。退化处理与 push 端保持一致：结束该 action。 */
+                    im->act = BML_NULL;
+                    break;
+                }
+                im->cold->refTop--;
+                prev = im->cold->refStack[im->cold->refTop].node;
+                im->cold->nparams = im->cold->refStack[im->cold->refTop].nparams;
+                memcpy(im->cold->params, im->cold->refStack[im->cold->refTop].params,
                        sizeof(fix_t) * BML_MAX_PARAMS);
             }
         }
@@ -611,13 +829,13 @@ static void bml_run_sub(BmlImpl* im)
         while (im->act == BML_NULL) {
             uint32_t par = im->parser->nodes[prev].parent;
             if (par != BML_NULL && im->parser->nodes[par].name == BML_N_repeat) {
-                BmlRepeat* rep = &im->repeatStack[im->repeatTop - 1];
+                BmlRepeat* rep = &im->cold->repeatStack[im->cold->repeatTop - 1];
                 rep->ite++;
                 if (rep->ite < rep->end) {
                     im->act = rep->act;
                     break;
                 } else {
-                    im->repeatTop--;
+                    im->cold->repeatTop--;
                 }
             }
             im->act = par;
@@ -628,10 +846,16 @@ static void bml_run_sub(BmlImpl* im)
                 uint32_t pp = im->parser->nodes[prev].parent;
                 if (pp != BML_NULL &&
                     im->parser->nodes[pp].name == BML_N_bulletml) {
-                    im->refTop--;
-                    prev = im->act = im->refStack[im->refTop].node;
-                    im->nparams = im->refStack[im->refTop].nparams;
-                    memcpy(im->params, im->refStack[im->refTop].params,
+                    if (im->cold->refTop <= 0) {
+                        /* 同上一处：空栈不能 pop，否则读 refStack[-1]。
+                         * 这里已经是"回退到父节点"的收尾阶段，直接把 act 收干净。 */
+                        im->act = BML_NULL;
+                        break;
+                    }
+                    im->cold->refTop--;
+                    prev = im->act = im->cold->refStack[im->cold->refTop].node;
+                    im->cold->nparams = im->cold->refStack[im->cold->refTop].nparams;
+                    memcpy(im->cold->params, im->cold->refStack[im->cold->refTop].params,
                            sizeof(fix_t) * BML_MAX_PARAMS);
                 }
             }
@@ -640,18 +864,30 @@ static void bml_run_sub(BmlImpl* im)
     }
 }
 
-void bml_impl_init(BmlImpl* im, const BmlParser* p, BmlRunner* r,
+void bml_impl_init(BmlImpl* im, BmlCold* cold, const BmlParser* p, BmlRunner* r,
                    const BmlState* st)
 {
     int i;
-    memset(im, 0, sizeof(*im));
+    memset(im, 0, offsetof(BmlImpl, cold));
+    im->cold = cold;
+    if (cold) {
+        /* Zero only the live cold prefix. Stacks stay dirty (tops=0 means
+           unread); ramps stay dirty (has_*=0 means unread); params/prev* are
+           overwritten below / gated by *_valid=0. Spawns used to memset the
+           whole ~1.5 KiB record — this is the same idea one level deeper. */
+        cold->spd_valid = cold->dir_valid = 0;
+        cold->prevSpd_valid = cold->prevDir_valid = 0;
+        cold->repeatTop = 0;
+        cold->refTop = 0;
+        cold->depth = 0;
+    }
     im->parser = p;
     im->runner = r;
     im->node_count = st->node_count;
     for (i = 0; i < st->node_count && i < BML_MAX_ACTIONS; i++)
         im->node[i] = st->nodes[i];
-    im->nparams = st->nparams;
-    memcpy(im->params, st->params, sizeof(fix_t) * BML_MAX_PARAMS);
+    im->cold->nparams = st->nparams;
+    memcpy(im->cold->params, st->params, sizeof(fix_t) * BML_MAX_PARAMS);
 
     /* 原版构造时对 node_ 里每个节点 setParent(0)（共享树的可变副作用） */
     for (i = 0; i < im->node_count; i++)
@@ -667,29 +903,24 @@ int bml_impl_is_end(const BmlImpl* im) { return im->end; }
 void bml_impl_run(BmlImpl* im)
 {
     PCNT(impl);
-    if (im->parser == NULL) return;          /* 未初始化的 impl（防御） */
-    if (im->act != BML_NULL && im->act >= im->parser->hdr->nodeCount) {
-        im->end = 1;                         /* 脏 act：结束这个 impl 而不是崩 */
-        return;
-    }
-    if (bml_impl_is_end(im)) return;
-
-    bml_changes(im);
-    im->endTurn = im->runner->get_turn(im->runner);
-
-    /* 等待最后的 wait / change 系 */
+    if (im->parser == NULL || im->end) return;
+    /* Idle/wait path: most live bullets sit here every tick. */
     if (im->act == BML_NULL) {
-        if (!bml_is_turn_end(im)) {
-            if (!im->has_changeDir && !im->has_changeSpeed &&
-                !im->has_accelx && !im->has_accely) {
-                im->end = 1;
-            }
+        im->endTurn = g_bml_turn;
+        if (im->has_changeDir | im->has_changeSpeed | im->has_accelx | im->has_accely) {
+            bml_changes(im);
+        } else if (im->actTurn <= g_bml_turn) {
+            im->end = 1;
         }
         return;
     }
+    if (im->act >= im->parser->hdr->nodeCount) { im->end = 1; return; }
+
+    bml_changes(im);
+    im->endTurn = g_bml_turn;
 
     im->act = im->node[im->actIte];
-    if (im->actTurn == -1) im->actTurn = im->runner->get_turn(im->runner);
+    if (im->actTurn == -1) im->actTurn = g_bml_turn;
 
     bml_run_sub(im);
 

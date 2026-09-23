@@ -12,7 +12,16 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [f"rtl/{name}.v" for name in (
     "axi_render_target", "blit_dma", "blit_queue", "axi_bridge_128", "axi_read_mux",
     "pixel_operator", "sprite_cache", "sprite_tint", "video_scanout", "perf_monitor",
-    "math_accel")]
+    "math_accel", "efx_bram_tdp", "efx_bram_sdp")]
+# Simulation-only models of the hard EFX_DPRAM10 / EFX_RAM10 blocks the
+# generated IP wraps. Default to the lightweight behavioural equivalents so the
+# regression stays fast; set RTL_HARD_BRAM_MODEL=1 to run against Efinix's
+# bit-accurate models (same ports, ~10x slower). Neither file is in the Efinity
+# project list, so synthesis always maps the device primitive.
+if os.environ.get("RTL_HARD_BRAM_MODEL"):
+    SOURCES += ["vendor/efinix_sim/efx_dpram10.v", "E:/Efinity/sim_models/verilog/efx_ram10.v"]
+else:
+    SOURCES += ["vendor/efinix_sim/efx_dpram10_lite.v", "vendor/efinix_sim/efx_ram10_lite.v"]
 GATES = ["tb_mux", "tb_mux2", "tb_bridge", "tb_bridge2", "tb_bridge_read", "tb_bridge_stream",
          "tb_bridge_wr", "tb_blit", "tb_blit2", "tb_queue", "tb_affine", "tb_fetch"]
 

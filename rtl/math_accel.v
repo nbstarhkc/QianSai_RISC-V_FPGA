@@ -51,9 +51,12 @@ module math_accel (
     wire [32:0] product_y={17'b0,yabs}*{17'b0,speedabs};
     wire [33:0] square_sum={17'b0,xabs}*{17'b0,xabs} + {17'b0,yabs}*{17'b0,yabs};
 
-    /* Square-root datapath: two input bits per iteration. */
+    /* Square-root datapath: two input bits per iteration. The pair is rem*4+2
+       bits, so the trial value must be 4*root+1 ({root,2'b01}); 2*root+1 made
+       almost every length too large (isqrt(10000)=120), slowing all hardware-
+       normalised vectors by up to ~17% versus the exact software fallback. */
     wire [19:0] sqrt_pair={sqrt_rem[17:0],sqrt_n[2*step+1 -:2]};
-    wire [18:0] sqrt_test={2'b00,sqrt_root,1'b1};
+    wire [19:0] sqrt_test={1'b0,sqrt_root,2'b01};
     wire sqrt_take=sqrt_pair>=sqrt_test;
 
     /* Restoring division for both output axes in parallel. */

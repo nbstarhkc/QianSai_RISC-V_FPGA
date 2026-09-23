@@ -164,9 +164,13 @@ int shots_foe_hit(Foe* fe);          /* shot_sim.c：IKA 吸收 / GW 反射 */
 
 /* Swept hit test: 64-bit intermediates keep fast bullets from overflowing.
  * Distance to a segment divides the squared projection by length squared once. */
+extern int mode;
 int player_foe_hit(Foe* fe)
 {
-    if(shots_foe_hit(fe))return 1; /* IKA absorption/GW reflection protects the ship. */
+    if(mode!=0 && shots_foe_hit(fe))return 1;
+    { int64_t adx=(int64_t)fe->x-ship.x, ady=(int64_t)fe->y-ship.y;
+      if(adx<0)adx=-adx; if(ady<0)ady=-ady;
+      if(adx>8000 || ady>8000) return 0; }
     int64_t bmx=(fe->x-fe->px)>>2,bmy=(fe->y-fe->py)>>2;
     int64_t sx=(ship.x-fe->px)>>2,sy=(ship.y-fe->py)>>2;
     int64_t length=bmx*bmx+bmy*bmy,projection=bmx*sx+bmy*sy;

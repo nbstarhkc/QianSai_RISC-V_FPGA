@@ -1,5 +1,6 @@
 """Run original rRootage game + real main-engine adapter with sanitizers (WSL)."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 
@@ -12,6 +13,10 @@ with tempfile.TemporaryDirectory(prefix='rr-test-') as tmp:
           '-fsanitize=address,undefined','-fno-sanitize-recover=all',
           '-I'+str(RR),'-Ifirmware','-Igame_center/firmware',
           '-Iembedded_sw/soc/bsp/efinix/EfxSapphireSoc/include']
+    # RR_TEST_EXTRA lets the same run be repeated with a different line-math
+    # implementation (e.g. -DRR_LEGACY_LINEMATH) so the emitted command stream
+    # can be compared hash-for-hash.
+    opts += [t for t in os.environ.get('RR_TEST_EXTRA','').split() if t]
     objs=[]
     for name in ('bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format'):
         obj=tmp/(name+'.o');objs.append(str(obj))

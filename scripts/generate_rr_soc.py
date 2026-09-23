@@ -21,9 +21,17 @@ def main():
     ap.add_argument('--ocr-kib', type=int, choices=(32,64), default=32)
     ap.add_argument('--icache-kib', type=int, choices=(4,8,16,32), default=16)
     ap.add_argument('--icache-ways', type=int, choices=(1,2,4,8), default=4)
+    # Defaults reproduce the active core (D$ 4 KiB direct-mapped, no custom
+    # instruction port). --custom-instruction exposes the CPU's custom-0
+    # opcode as an external command/response port for a coupled accelerator.
+    ap.add_argument('--dcache-kib', type=int, choices=(4,8,16), default=4)
+    ap.add_argument('--dcache-ways', type=int, choices=(1,2,4), default=1)
+    ap.add_argument('--custom-instruction', action='store_true')
     args = ap.parse_args()
     if args.icache_kib*1024//args.icache_ways>4096:
         ap.error('Sapphire supports at most 4 KiB per instruction-cache way')
+    if args.dcache_kib*1024//args.dcache_ways>4096:
+        ap.error('Sapphire supports at most 4 KiB per data-cache way')
     out = args.out.resolve()
     if out.exists():
         raise SystemExit(f'Refusing to overwrite existing candidate: {out}')
@@ -36,6 +44,9 @@ def main():
     conf['conf']['OCRSize'] = str(args.ocr_kib*1024)
     conf['conf']['ICacheSize'] = str(args.icache_kib*1024)
     conf['conf']['ICACHEWAY'] = str(args.icache_ways)
+    conf['conf']['DCacheSize'] = str(args.dcache_kib*1024)
+    conf['conf']['DCACHEWAY'] = str(args.dcache_ways)
+    conf['conf']['CustomInstruction'] = "1'b1" if args.custom_instruction else "1'b0"
     settings.write_text(json.dumps(conf, indent=4)+'\n', encoding='utf-8')
     for name in ('riscv_hdmi.xml', 'riscv_hdmi.peri.xml'):
         shutil.copy2(ROOT/name, out/name)

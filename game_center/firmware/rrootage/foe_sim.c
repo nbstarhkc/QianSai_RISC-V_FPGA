@@ -202,17 +202,17 @@ int foe_deg_to_unit_raw(fix_t deg)
 
 int foe_spd_to_int(fix_t spd)
 {
-    return (int)(((rr_wide)spd * COMMAND_SCREEN_SPD_RATE) / FIX_ONE);
+    return (int)(spd / ((fix_t)1 << 39));
 }
 
 fix_t foe_unit_to_deg(int d)
 {
-    return (fix_t)(((rr_wide)d * 360 * FIX_ONE) / DIV);
+    return (fix_t)((int64_t)d * 360 * ((int64_t)1 << 38));
 }
 
 fix_t foe_spd_to_fix(int spd)
 {
-    return (fix_t)(((rr_wide)spd * FIX_ONE) / COMMAND_SCREEN_SPD_RATE);
+    return (fix_t)((int64_t)spd * ((int64_t)1 << 39));
 }
 
 /* ---------------------------------------------------------------- sctbl
@@ -268,6 +268,13 @@ Foe* foes;
 Foe foes[FOE_MAX];
 #endif
 int nowait = 0;
+int g_foe_pipe = 0; /* 0 = software (default); 1 = HW mover. Auto-probe off: A/B
+                     * showed APB bulk copy makes p50 worse and barely helps peaks. */
+#ifndef REG
+#define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#endif
+#define FPIPE(o) REG(0xF8100500u+(o))
+static int foe_pipe_flush(int nf);
 int processSpeedDownBulletsNum = 180;
 int interval = 16;
 fix_t g_aim_fix = 90 * FIX_ONE;
@@ -275,8 +282,9 @@ fix_t g_aim_fix = 90 * FIX_ONE;
 static int foeIdx = FOE_MAX;
 #define CMD_MAX_IMPL 4
 typedef struct Cmd {
-    BmlImpl impls[CMD_MAX_IMPL];
-    int     count;
+    BmlImpl  impls[CMD_MAX_IMPL];
+    BmlCold  colds[CMD_MAX_IMPL];
+    int      count;
 } Cmd;
 #ifndef RR_BOARD
 static BmlRunner g_runner[FOE_MAX];
@@ -296,6 +304,12 @@ void foe_pools_init(void)
     g_cmd_p     = (Cmd*)rr_arena_alloc(sizeof(Cmd) * FOE_MAX, 8);
     g_cmd_used_p= (uint8_t*)rr_arena_alloc((uint32_t)FOE_MAX, 8);
     if (!foes || !g_runner_p || !g_cmd_p || !g_cmd_used_p) rr_printf("[rr] DDR arena full!\n");
+    else {
+        /* Must be zero: runner_setup installs the callback vtable only when
+           get_bullet_direction is NULL. */
+        memset(g_runner_p, 0, sizeof(BmlRunner) * (size_t)FOE_MAX);
+        memset(g_cmd_used_p, 0, (size_t)FOE_MAX);
+    }
 }
 #endif
 static int     g_last_tick = 0;
@@ -383,7 +397,7 @@ static void cmd_init_top(Cmd* c, int foe_index, const BmlParser* p)
         st.node_count = 1;
         st.nodes[0] = p->topActions[k];
         st.nparams = 0;
-        bml_impl_init(&c->impls[k], p, &g_runner[foe_index], &st);
+        bml_impl_init(&c->impls[k], &c->colds[k], p, &g_runner[foe_index], &st);
     }
 }
 
@@ -450,7 +464,25 @@ static fix_t cb_speed_y(BmlRunner* r)
 static void runner_setup(int idx)
 {
     BmlRunner* r = &g_runner[idx];
-    memset(r, 0, sizeof(*r));
+    if (!r->get_bullet_direction) {
+        /* First use of this slot only (arena is zeroed in foe_pools_init). */
+        r->get_bullet_direction = cb_bullet_direction;
+        r->get_aim_direction = cb_aim_direction;
+        r->get_bullet_speed = cb_bullet_speed;
+        r->get_default_speed = cb_default_speed;
+        r->get_rank = cb_rank;
+        r->get_rand = cb_rand;
+        r->get_turn = cb_turn;
+        r->create_simple_bullet = cb_create_simple;
+        r->create_bullet = cb_create_active;
+        r->do_vanish = cb_vanish;
+        r->do_change_direction = cb_change_direction;
+        r->do_change_speed = cb_change_speed;
+        r->do_accel_x = cb_accel_x;
+        r->do_accel_y = cb_accel_y;
+        r->get_bullet_speed_x = cb_speed_x;
+        r->get_bullet_speed_y = cb_speed_y;
+    }
     r->user = &foes[idx];
     r->get_bullet_direction = cb_bullet_direction;
     r->get_aim_direction = cb_aim_direction;
@@ -473,7 +505,31 @@ static void runner_setup(int idx)
 /* foe.cc: *fe = *foe; 再覆盖出生字段 */
 static void copy_spawn(Foe* fe, Foe* parent, int d, int spd, int color)
 {
-    *fe = *parent;
+    if (parent->morphCnt == 0) {
+        /* Explosion create-storm: skip morphIdx[8]+morphBarrage[8] (~64 B).
+           Draw still needs morphBulletShape/Size — copy those explicitly. */
+        fe->xReverse = parent->xReverse;
+        fe->cntTotal = parent->cntTotal;
+        fe->fireCnt = parent->fireCnt;
+        fe->speedRank = parent->speedRank;
+        fe->rank = parent->rank;
+        fe->morphCnt = 0;
+        fe->morphHalf = parent->morphHalf;
+        fe->morphType = parent->morphType;
+        fe->morphRank = parent->morphRank;
+        fe->morphBulletShape[0] = parent->morphBulletShape[0];
+        fe->morphBulletShape[1] = parent->morphBulletShape[1];
+        fe->morphBulletShape[2] = parent->morphBulletShape[2];
+        fe->morphBulletSize[0] = parent->morphBulletSize[0];
+        fe->morphBulletSize[1] = parent->morphBulletSize[1];
+        fe->morphBulletSize[2] = parent->morphBulletSize[2];
+        fe->barrage = parent->barrage;
+        fe->ikaType = parent->ikaType;
+        fe->limiter = parent->limiter;
+        fe->grzRng = parent->grzRng;
+    } else {
+        *fe = *parent;
+    }
     fe->px = fe->x = parent->x;
     fe->py = fe->y = parent->y;
     fe->vx = fe->vy = 0;
@@ -541,7 +597,7 @@ static void add_foe_active(Foe* parent, int d, int spd, int color, const BmlStat
     idx = foe_index_of(fe);
     runner_setup(idx);
     g_cmd[idx].count = 1;
-    bml_impl_init(&g_cmd[idx].impls[0], foe_barrage(parent->barrage), &g_runner[idx], st);
+    bml_impl_init(&g_cmd[idx].impls[0], &g_cmd[idx].colds[0], foe_barrage(parent->barrage), &g_runner[idx], st);
     g_cmd_used[idx] = 1;
     foe_mark(fe, ACTIVE_BULLET);
     fe->shapeType = (fe->morphCnt > 0) ? 0 : 1;
@@ -633,7 +689,10 @@ void foe_clear_zako(void)
 int foe_move_all(int tick)
 {
     int i, nf = 0;
+    /* HW mover left disabled on purpose -- see A/B in HANDOFF. Re-enable only
+     * after a design that does not bulk-copy foes[] over APB every frame. */
     g_last_tick = tick;
+    { extern int g_bml_turn; g_bml_turn = tick; }
     for (i = 0; i < FOE_MAX; i++) {
         Foe* fe = &foes[i];
         if (!foe_live_flag[i]) continue;
@@ -652,7 +711,15 @@ int foe_move_all(int tick)
                 /* foe.cc: IKA_ALTERNATE(_SHOT) 的电池换弹幕时翻色 */
                 if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) fe->color ^= 1;
             }
+#ifdef RR_WIDE_PROF
+            {   /* CLINT tick (10 ns). NOT rdcycle: this Sapphire core traps on it
+                 * (illegal instruction -> the game hung at the first combat bullet). */
+                extern uint32_t g_t_vm; uint32_t tv0 = blit2_hal_tick();
+                for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);
+                g_t_vm += blit2_hal_tick() - tv0; }
+#else
             for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);
+#endif
             if (fe->spc == NOT_EXIST_TMP) { foe_remove_forced(fe); continue; }
             if (fe->cntTotal < 8 /* LIMITER_VANISH_CNT */ &&
                 (fe->spc == ACTIVE_BULLET || fe->spc == BULLET) &&
@@ -670,18 +737,29 @@ int foe_move_all(int tick)
             /* foe.cc: (int)(( ((sctbl[d]*spd)>>8) + vel.x) * speedRank) */
             int mx0 = (sctbl_get(fe->d) * fe->spd) >> 8;
             int my0 = -((sctbl_get(fe->d + 256) * fe->spd) >> 8);
-            fix_t mxq, myq;
             int mx, my;
-            mxq = ((fix_t)(mx0 + fe->vx)) * FIX_ONE;
-            myq = ((fix_t)(my0 + fe->vy)) * FIX_ONE;
-            mxq = bml_f_mul(mxq, fe->speedRank);
-            myq = bml_f_mul(myq, fe->speedRank);
-            mx = (int)(mxq / FIX_ONE);
-            my = (int)(myq / FIX_ONE);
+            if (fe->speedRank == FIX_ONE) {
+                /* Default rank: two 128-bit Q16.48 muls dominate the move loop */
+                mx = mx0 + fe->vx;
+                my = my0 + fe->vy;
+            } else if (fe->speedRank == 0) {
+                mx = my = 0;
+            } else {
+                /* bml_f_mul(m*2^48, r) = round_half_away(m*r*2^48 / 2^48) = m*r
+                 * exactly: the product is a multiple of 2^48, so the rounding
+                 * never engages (the x1/x0 early-outs give the same values too).
+                 * A native 32x64 multiply is therefore bit-identical, and skips
+                 * two QMTH APB round trips (82 cycles each, measured) per bullet;
+                 * these two calls were ~90% of all Q16.48 muls at stage 34. */
+                fix_t mxq = (fix_t)(mx0 + fe->vx) * fe->speedRank;
+                fix_t myq = (fix_t)(my0 + fe->vy) * fe->speedRank;
+                mx = (int)(mxq / FIX_ONE);
+                my = (int)(myq / FIX_ONE);
+            }
             fe->mx = mx * fe->xReverse;
             fe->my = my;
-            fe->x += fe->mx;
-            fe->y += my;
+            if (g_foe_pipe == 1) { fe->px = fe->x; fe->py = fe->y; }
+            else { fe->x += fe->mx; fe->y += fe->my; }
         }
         if (fe->spc != BATTERY) {
             int amx = fe->mx < 0 ? -fe->mx : fe->mx;
@@ -695,7 +773,9 @@ int foe_move_all(int tick)
                 fe->slowMvCnt = 0;
             }
         }
-        /* foe.cc: 命中自机 / IKA 吸收 / GW 反射（放在移动之后、越界移除之前） */
+        /* foe.cc: 命中自机 / IKA 吸收 / GW 反射（放在移动之后、越界移除之前）。
+         * pipe 开启时位置还在硬件里，碰撞放到 foe_pipe_flush 回写之后，避免改玩法。 */
+        if (g_foe_pipe == 1) continue;   /* nf 在 flush 里数 */
         if (g_foe_ship_hit && fe->spc != BATTERY && g_foe_ship_hit(fe)) {
             foe_remove_forced(fe);
             continue;
@@ -711,10 +791,84 @@ int foe_move_all(int tick)
         nf++;
     }
 
+    if (g_foe_pipe == 1) nf = foe_pipe_flush(0);
     interval = 16;
     if (!nowait && nf > processSpeedDownBulletsNum) {
         interval += (nf - processSpeedDownBulletsNum) * 16 / processSpeedDownBulletsNum;
         if (interval > 32) interval = 32;
+    }
+    return nf;
+}
+
+/* Stream foes[] through the hardware mover, then finish the software-only
+ * side effects (IKA absorb / GW reflect / swept ship hit / oob). Hardware may
+ * pre-flag the 8000 AABB reject and clear valid on field oob — never on hit. */
+static int foe_pipe_flush(int nf)
+{
+    unsigned i, j;
+    extern int mode;
+    /* caller passes 0; this function owns the live count when pipe is on */
+    if (g_foe_pipe != 1) return nf;
+    for (j = 0; j < FOE_MAX; j += 256) {
+        unsigned page = 0;
+        FPIPE(0x24) = 0;
+        for (i = 0; i < 256; i++) {
+            unsigned k = j + i;
+            Foe* fe;
+            if (k >= FOE_MAX) break;
+            fe = &foes[k];
+            if (!foe_live_flag[k]) {
+                unsigned z; for (z = 0; z < 7; z++) FPIPE(0x28) = 0;
+                page++; continue;
+            }
+            FPIPE(0x28) = (uint32_t)fe->x;
+            FPIPE(0x28) = (uint32_t)fe->y;
+            FPIPE(0x28) = (uint32_t)fe->mx;
+            FPIPE(0x28) = (uint32_t)fe->my;
+            FPIPE(0x28) = (fe->xReverse ? 2u : 0u) | 1u;
+            FPIPE(0x28) = (uint32_t)fe->px;
+            FPIPE(0x28) = (uint32_t)fe->py;
+            page++;
+        }
+        while (page < 256) { unsigned z; for (z = 0; z < 7; z++) FPIPE(0x28) = 0; page++; }
+        FPIPE(0x08) = (uint32_t)ship.x;
+        FPIPE(0x0c) = (uint32_t)ship.y;
+        FPIPE(0x10) = 8000;                 /* player_foe_hit AABB early-out */
+        FPIPE(0x14) = (uint32_t)(FIELD_WIDTH_8 / 2);
+        FPIPE(0x18) = (uint32_t)(FIELD_HEIGHT_8 / 2);
+        FPIPE(0x1c) = 256;
+        FPIPE(0x04) = 1;
+        while (FPIPE(0x04) & 1u) { }
+        FPIPE(0x24) = 0;
+        for (i = 0; i < 256; i++) {
+            unsigned k = j + i;
+            Foe* fe;
+            uint32_t nx, ny, fl, px, py;
+            if (k >= FOE_MAX) break;
+            fe = &foes[k];
+            nx = FPIPE(0x2c); ny = FPIPE(0x2c);
+            (void)FPIPE(0x2c); (void)FPIPE(0x2c);
+            fl = FPIPE(0x2c);
+            px = FPIPE(0x2c); py = FPIPE(0x2c);
+            if (!foe_live_flag[k]) continue;
+            if (!(fl & 1u)) { foe_remove_forced(fe); continue; }
+            fe->px = (int)px; fe->py = (int)py;
+            fe->x = (int)nx; fe->y = (int)ny;
+            /* hw_hit (bit2) is the 8000 AABB early-out only. IKA/GW still need
+             * a full player_foe_hit call; NORMAL can skip the certain miss. */
+            if (mode != 0 || (fl & 4u)) {
+                if (g_foe_ship_hit && fe->spc != BATTERY && g_foe_ship_hit(fe)) {
+                    foe_remove_forced(fe);
+                    continue;
+                }
+            }
+            if (fe->px < -FIELD_WIDTH_8 / 2 || fe->px >= FIELD_WIDTH_8 / 2 ||
+                fe->py < -FIELD_HEIGHT_8 / 2 || fe->py >= FIELD_HEIGHT_8 / 2) {
+                foe_remove_forced(fe);
+                continue;
+            }
+            nf++;
+        }
     }
     return nf;
 }

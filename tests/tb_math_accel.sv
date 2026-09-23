@@ -33,19 +33,19 @@ module tb_math_accel;
         end
     endtask
 
+    /* Reference floor(sqrt(n)) by binary search on root*root <= n. Deliberately
+       NOT the digit recurrence the RTL uses: the previous reference copied the
+       RTL's trial value (2*root+1 instead of 4*root+1), so both were wrong in
+       the same way and the test passed while 99.99% of lengths were too large. */
     function automatic [16:0] isqrt(input [31:0] n);
-        integer i;
-        reg [19:0] rem, test;
-        reg [16:0] root;
+        reg [63:0] lo, hi, mid;
         begin
-            rem=0; root=0;
-            for(i=15;i>=0;i=i-1) begin
-                rem={rem[17:0],n[2*i+1 -:2]};
-                test={2'b00,root,1'b1};
-                if(rem>=test) begin rem=rem-test; root={root[15:0],1'b1}; end
-                else root={root[15:0],1'b0};
+            lo=0; hi=64'd65536;
+            while(lo<hi) begin
+                mid=(lo+hi+1)>>1;
+                if(mid*mid<=n) lo=mid; else hi=mid-1;
             end
-            isqrt=root;
+            isqrt=lo[16:0];
         end
     endfunction
 

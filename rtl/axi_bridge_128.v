@@ -1,4 +1,5 @@
 `include "rtl/axi_render_target.v"
+`include "rtl/efx_bram_sdp.v"
 `timescale 1ns/1ps
 // AXI width bridge: 32-bit narrow side (blit_dma) <-> 128-bit full-width side
 // (the SoC DDR master port).
@@ -88,9 +89,9 @@ reg [127:0] w_acc;
 reg [15:0] w_accs;
 // At most 65 words cover an unaligned 256-beat request. No entry needs reset:
 // the entire burst is gathered before W_SEND can read it.
-reg [143:0] write_words[0:64];
+// Official efx_bram SDP, 8 x EFX_RAM10 512x20 columns (144 bits).
 reg [6:0] w_store_index,w_read_index;
-reg [143:0] w_payload;
+wire [143:0] w_payload;
 reg w_awdone,w_out_valid,w_out_last,w_fill;
 reg [31:0] w_fill_color;
 reg [15:0] w_first_mask,w_last_mask,w_fill_mask;
@@ -105,9 +106,23 @@ wire w_take=e_wvalid&&e_wready;
 wire w_fetch=wst==W_SEND&&(!w_out_valid||s_wready)&&{2'b0,w_read_index}<w_groups;
 wire [127:0] w_packed=w_acc|({96'b0,e_wdata}<<{w_lane,5'b0});
 wire [15:0] w_packed_strb=w_accs|({12'b0,e_wstrb}<<{w_lane,2'b0});
-always @(posedge clk)
- if(w_take&&w_word_ends)write_words[w_store_index]<={w_packed_strb,w_packed};
-always @(posedge clk)if(w_fetch&&!w_fill)w_payload<=write_words[w_read_index];
+wire [127:0] write_words_data;
+wire w_words_re = w_fetch && !w_fill;
+// Strobe is 16 bits x 65 -- keep it in FFs so the RAM is 7x20b (was 8).
+// Flat FF: an unpacked [0:64] array re-infers as one M9K.
+reg [1039:0] w_strb_flat;
+reg [15:0] w_strb_q;
+efx_bram_sdp #(.WIDTH(128),.AW(7),.COLW(20)) u_write_words(
+ .clk(clk),.rclk(clk),
+ .we(w_take&&w_word_ends),.we_byte(16'hffff),
+ .waddr(w_store_index[6:0]),.wdata(w_packed),
+ .re(w_words_re),.raddr(w_read_index[6:0]),.rdata(write_words_data)
+);
+always @(posedge clk) begin
+  if(w_take&&w_word_ends) w_strb_flat[w_store_index[6:0]*16 +: 16] <= w_packed_strb;
+  if(w_words_re) w_strb_q <= w_strb_flat[w_read_index[6:0]*16 +: 16];
+end
+assign w_payload = {w_strb_q, write_words_data};
 assign s_awaddr={w_base[31:4],4'b0};
 assign s_awlen=w_groups[7:0]-8'd1;
 assign s_awsize=3'd4;
@@ -196,7 +211,7 @@ reg        r_occ  [0:NCTX-1];          // context occupied
 reg        r_aw   [0:NCTX-1];          // wide AR accepted upstream
 reg        r_rr   [0:NCTX-1];          // all wide words received (RLAST)
 reg [1:0]  r_rsp  [0:NCTX-1];          // latched RRESP per context
-reg [127:0] rf_mem [0:NCTX*RF_DEPTH-1];
+// Official efx_bram SDP, 7 x EFX_RAM10 512x20 columns (128 bits).
 reg [3:0]  rf_wp [0:NCTX-1], rf_rp [0:NCTX-1];
 reg [4:0]  rf_cnt[0:NCTX-1];
 reg [9:0]  rf_win[0:NCTX-1], rf_head[0:NCTX-1];
@@ -247,7 +262,7 @@ wire [31:0] d_off = {28'b0,r_base[dh][3:0]} + {23'b0,r_dl[dh],2'b00};
 wire [1:0]  d_lane= d_off[3:2];
 wire        d_more= r_dl[dh] < r_nb[dh];
 wire        d_hok = r_occ[dh] && (rf_cnt[dh]!=0) && (rf_head[dh]=={3'b0,d_off[10:4]});
-reg [127:0] d_word;
+wire [127:0] d_word;
 reg d_valid;
 assign      e_rvalid = d_more && d_hok && d_valid;
 assign      e_rlast  = e_rvalid && (r_dl[dh]==r_nb[dh]-9'd1);
@@ -260,7 +275,14 @@ wire        rf_pop   = dl_hand && ((d_off[3:0]==4'd12) || (r_dl[dh]==r_nb[dh]-9'
 // then sustains one narrow beat per clock without a bubble at word boundaries.
 wire d_load=(!d_valid||rf_pop)&&(rf_cnt[dh]>(rf_pop?5'd1:5'd0));
 wire [3:0] d_next=rf_rp[dh]+(rf_pop?4'd1:4'd0);
-always @(posedge clk)if(d_load)d_word<=rf_mem[dh*RF_DEPTH+d_next];
+wire [127:0] rf_rdata;
+efx_bram_sdp #(.WIDTH(128),.AW(6),.COLW(20)) u_rf_mem(
+ .clk(clk),.rclk(clk),
+ .we(rf_push),.we_byte(16'hffff),
+ .waddr({rsel,rf_wp[rsel]}),.wdata(s_rdata),
+ .re(d_load),.raddr({dh,d_next}),.rdata(rf_rdata)
+);
+assign d_word = rf_rdata;
 always @(posedge clk)begin
  if(reset)d_valid<=0;
  else if(d_load)d_valid<=1;
@@ -289,7 +311,6 @@ always @(posedge clk) begin
   if(ar_hand) r_aw[isel]<=1;
   // push a returning wide word into the receiving context ring
   if(rf_push) begin
-   rf_mem[rsel*RF_DEPTH + rf_wp[rsel]]<=s_rdata;
    rf_wp[rsel]<=rf_wp[rsel]+4'd1;
    rf_win[rsel]<=rf_win[rsel]+10'd1;
    if(s_rlast) r_rr[rsel]<=1;

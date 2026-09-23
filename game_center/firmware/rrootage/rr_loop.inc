@@ -20,7 +20,9 @@ int rr_game_main(void)
     unsigned frame=0,logic=0;
     rr_printf("[rr] ready: 40 stages, 4 modes, 68 barrages\n");
     for(;;){
+        uint32_t l0=blit2_hal_tick();
         RrInput in=rr_poll();
+        uint32_t l1=blit2_hal_tick();
         if(in.back) return 0;
         if(in.ch=='r') { rr_begin_stage(g_actual_stage,g_actual_mode);g_status=ST_INGAME; }
         if(in.ch=='t') { rr_init_title(); }
@@ -32,10 +34,18 @@ int rr_game_main(void)
         g_in_btn|=(in.rise&16)!=0;g_in_btn2|=(in.rise&32)!=0;
         player_set_input(g_in_dx,g_in_dy,(in.pad&16)!=0);
         uint32_t now=blit2_hal_tick(),delta=now-previous;previous=now;
+        /* Original foe.cc: interval is 16 ms, raised to 32 when the bullet
+           count exceeds processSpeedDownBulletsNum (slow-mo under load).
+           Hardcoding 16 ms ignored that and ran up to 5 full foe_move_all
+           steps per display frame -- the death-spiral behind 'only a few FPS'.
+           CLINT is 10 ns/tick so 1 ms = 100000 ticks. */
+        uint32_t step_ticks=(uint32_t)interval*100000u;
+        if(step_ticks<160000u)step_ticks=160000u;
+        if(step_ticks>3200000u)step_ticks=3200000u;
         if(delta>8000000u)delta=8000000u;
         remainder+=delta;
-        unsigned steps=remainder/1600000u;
-        remainder%=1600000u;
+        unsigned steps=remainder/step_ticks;
+        remainder%=step_ticks;
         for(unsigned step=0;step<steps;step++,logic++){
         g_sec_t=sec_clock();
         switch (g_status) {
@@ -116,9 +126,14 @@ int rr_game_main(void)
             frag_move();SECU(4);
             bg_move();
         }
+        uint32_t l2=blit2_hal_tick();
         rr_frame_begin();
         g_back_fb=0; /* blit2_fb() names the safe back buffer selected by main. */
         render_frame();rr_frame_end();
+        uint32_t l3=blit2_hal_tick();
+        g_loop[0]+=l1-l0;              /* rr_poll (UART + gamepad) */
+        g_loop[1]+=l2-l1;              /* input handling + logic steps */
+        g_loop[2]+=l3-l2;              /* render + handoff + pacing loop */
         if((frame++%60)==0){
             int bullets=0;
             for(int i=0;i<FOE_MAX;i++)if(foe_live_flag[i]&&foes[i].spc!=BATTERY)bullets++;

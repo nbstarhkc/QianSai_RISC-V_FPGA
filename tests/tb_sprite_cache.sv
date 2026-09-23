@@ -15,6 +15,10 @@ reg sample_valid=0;
 reg signed [31:0] sample_u=0,sample_v=0;
 wire pixel_valid;
 wire [31:0] pixel;
+reg sample_valid_b=0;
+reg signed [31:0] sample_u_b=0,sample_v_b=0;
+wire pixel_valid_b;
+wire [31:0] pixel_b;
 sprite_cache dut(.*);
 integer beat=0,left=0,requests=0,cycles=0;
 reg [31:0] cursor=0;
@@ -54,6 +58,22 @@ task sample(input integer x,input integer y);
   if(pixel!==expected)$fatal(1,"cached pixel source=%h xy=%0d,%0d got=%h expected=%h",source,x,y,pixel,expected);
  end
 endtask
+// Both ports at once: lane A and lane B may sit anywhere in the same tile.
+task sample2(input integer x0,input integer y0,input integer x1,input integer y1);
+ reg [31:0] e0,e1;
+ begin
+  e0=(x0<0||y0<0||x0>=width||y0>=height)?0:contents(source+(y0*width+x0)*4);
+  e1=(x1<0||y1<0||x1>=width||y1>=height)?0:contents(source+(y1*width+x1)*4);
+  @(negedge clk);sample_u=x0*65536+32768;sample_v=y0*65536+32768;
+                 sample_u_b=x1*65536+32768;sample_v_b=y1*65536+32768;
+                 sample_valid=1;sample_valid_b=1;
+  @(negedge clk);sample_valid=0;sample_valid_b=0;
+  while(!(pixel_valid&&pixel_valid_b))@(negedge clk);
+  if(pixel!==e0||pixel_b!==e1)
+   $fatal(1,"dual sample src=%h A=%0d,%0d B=%0d,%0d got=%h/%h expected=%h/%h",
+          source,x0,y0,x1,y1,pixel,pixel_b,e0,e1);
+ end
+endtask
 integer i,old_requests;
 initial begin
  repeat(4)@(negedge clk);reset=0;
@@ -74,6 +94,10 @@ initial begin
  inject_error=1;load(30,32,32,0,1);inject_error=0;
  if(active)$fatal(1,"error reported before read drained");
  load(30,32,32,0,0);sample(31,31);
+ // Dual-port sampling on both small and large tiles, including out-of-range
+ // lanes and lanes whose two coordinates live at opposite tile corners.
+ for(i=0;i<8;i=i+1)begin load(i,32,32,0,0);sample2(0,0,31,31);sample2(7,19,0,31);sample2(-1,0,32,0);end
+ load(21,64,64,0,0);sample2(0,0,63,63);sample2(63,0,0,63);sample2(64,0,1,1);
  $display("PASS: 8 cache slots, high slot addresses, victim wrap, large isolation, shape, invalidation and error recovery");
  $finish;
 end

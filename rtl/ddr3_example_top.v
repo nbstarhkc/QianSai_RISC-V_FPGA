@@ -12,6 +12,7 @@
 //***************************************************************/
 `include "ddr3_controller/ddr3_parameter.vh"
 `include "rtl/perf_monitor.v"
+`include "rtl/qmath.v"
 
 `define Efinity_Debug
 `timescale 1ps/1ps
@@ -456,6 +457,8 @@ wire blit_error, video_error, perf_error;
 wire video_select=apb_paddr[15:8]==8'h01;
 wire perf_select=apb_paddr[15:8]==8'h02;
 wire math_select=apb_paddr[15:8]==8'h03;
+wire foe_select=apb_paddr[15:8]==8'h05;
+wire [31:0] foe_prdata; wire foe_ready, foe_error;
 // The standalone USB experiment used page 8'h02; here 8'h02 is PER1 and 8'h03
 // is the math accelerator, so the autonomous gamepad host lives on 8'h04.
 wire usb_select=apb_paddr[15:8]==8'h04;
@@ -463,10 +466,10 @@ wire [31:0] usb_prdata;
 wire usb_ready, usb_error, usb_oe;
 wire [31:0] math_prdata;
 wire math_ready, math_error;
-assign apb_prdata=usb_select ? usb_prdata : math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
-assign apb_pslverror=usb_select ? usb_error : math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
+assign apb_prdata=foe_select ? foe_prdata : usb_select ? usb_prdata : math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
+assign apb_pslverror=foe_select ? foe_error : usb_select ? usb_error : math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
 wire blit_ready;
-assign apb_pready=usb_select ? usb_ready : math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
+assign apb_pready=foe_select ? foe_ready : usb_select ? usb_ready : math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
 assign usb_dp_oe=usb_oe;
 assign usb_dm_oe=usb_oe;
 usb_gamepad_host usb_host (
@@ -519,6 +522,11 @@ math_accel u_math_accel(
  .clk(user_clk),.reset(soc_reset),
  .paddr(apb_paddr[7:0]),.psel(apb_psel&&math_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(math_prdata),.pready(math_ready),.pslverr(math_error));
+/* Page 0x05: QMTH Q16.48 mul/div leaf for BulletML (was foe_pipe). */
+qmath u_qmath(
+ .clk(user_clk),.reset(soc_reset),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel&&foe_select),.penable(apb_penable),.pwrite(apb_pwrite),
+ .pwdata(apb_pwdata),.prdata(foe_prdata),.pready(foe_ready),.pslverr(foe_error));
 
 soc u_sapphire_soc(
     .userInterruptA(dma_irq),
@@ -660,7 +668,7 @@ blit_queue #(.FAST_FILL(1),.TILE_BUFFER(0)) u_blit_dma( // tile path disabled at
     .m_fill(dma_fill),.m_fill_color(dma_fill_color),
     .perf_events(perf_events[15:0]),
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
-    .paddr(apb_paddr), .psel(apb_psel && !video_select && !perf_select && !math_select && !usb_select), .penable(apb_penable), .pwrite(apb_pwrite),
+    .paddr(apb_paddr), .psel(apb_psel && !video_select && !perf_select && !math_select && !usb_select && !foe_select), .penable(apb_penable), .pwrite(apb_pwrite),
     .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(blit_ready), .pslverror(blit_error),
     .m_awaddr(dma_awaddr),
     .m_awlen(dma_awlen),

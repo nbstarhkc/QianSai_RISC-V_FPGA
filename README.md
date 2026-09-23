@@ -14,7 +14,7 @@
 命令环 16→64 槽后，同关 35 秒战斗帧率中位 **43→46 FPS**（范围 40..58，仍非全程 60），
 ring 反压等待 4.98→3.63 ms；main/Kit 固定 384 敌人 58..59 FPS 未退步，
 五款操作回归全 PASS、欠载/AXI 全零。命令环改的是 RTL，已重新综合并 JTAG 上板
-（XLR 72.67%、RAM 240/256、core setup +2.286 ns）。
+（XLR 73.06%、RAM 241/256、core setup +2.201 ns；推断 RAM/FIFO 已全部换 Efinix efx_bram/EFX_RAM10 IP）。
 测量方法、A/B 对照与剩余瓶颈见
 [rRootage 命令环记录](game_center/docs/rrootage-ring64-20260920.md)。
 FPGA 内自主 USB 全速主机（WHEELTEC 接收器，D+/D- 走 J28）已并入同一工程，

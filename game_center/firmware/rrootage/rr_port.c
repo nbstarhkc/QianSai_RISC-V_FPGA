@@ -4,6 +4,7 @@
 #include "rr_board.h"
 #include "atlas_table.h"
 #include "barrage_table.h"
+#include "rr_fastmath.h"   /* 诊断：量 fsqrt.d 与整数开方的实际周期 */
 #include <string.h>
 
 Blit2 blit2;
@@ -14,10 +15,15 @@ static uint8_t arena[10u*1024u*1024u] __attribute__((aligned(16)));
 static uint8_t barrage[RR_BARRAGE_BLOB_SIZE] __attribute__((aligned(8)));
 static uint32_t bg_params[24];
 extern uint32_t g_sec[16];
+extern uint32_t g_stall[16];
+extern uint32_t g_sec_max[16];
+extern uint32_t g_frame_max, g_n_cmd_max, g_n_frag_max;
+extern uint32_t g_loop[4];
 extern int d2_cmd_count(void);          /* draw2_sim.c: descriptors emitted this frame */
 extern long d2_bbox_pixels(void);       /* draw2_sim.c: summed command bounding boxes */
 /* Cost ladder for the descriptor path (see rr_board.h). */
 int rr_diag_stage;
+int rr_diag_nomap;   /* diag: skip the 640x480->480x360 map (measurement only) */
 static uint32_t ladder_desc[16][20]
     __attribute__((section(".ddr_bss"),aligned(64)));
 /* Paired A/B: alternate the diagnostic mode every rendered frame and keep two
@@ -27,6 +33,9 @@ static const uint8_t ab_pairs[][2]={{0,1},{0,2},{0,3},{0,5}};
 static const char* const ab_names[]={"real/map","real/stores","real/probe","real/nosplit"};
 static uint32_t ab_sum[2][16],ab_n[2],ab_parity;
 static uint32_t ab_prev[16];
+static uint32_t rr_frame_sec0[16];
+static uint32_t rr_nfrag0;
+extern uint32_t g_n_fragdraw2;
 static void rr_diag_apply(int mode){
     rr_diag_mode=mode;
     rr_diag_stage=(mode==1)?1:(mode==2)?2:0;
@@ -35,31 +44,6 @@ static void rr_diag_apply(int mode){
 }
 /* 'c' memory-latency probe: same 64-byte working set in the three states the
    rRootage path touches (high-DDR CPU scratch, application DDR, on-chip RAM). */
-/* 'v' submission microbenchmark: one fixed 16x16 affine descriptor, timed over
-   N commands with only two timer reads. Ladder: 1 = map math only, 2 = plus the
-   20 descriptor stores into the scratch ring, 0 = the real ring (adds the APB
-   doorbell, cache publishes and engine back-pressure). */
-static void rr_pushbench(void){
-    uint32_t desc[20]={
-        BL2_AFFINE,RR_ATLAS_BASE,rr_fb,16,16,64,FB_STRIDE,0,0,255,
-        0x10000,0,0,0x10000,0,0,16,16,AF_ADD,8};
-    for(int stage=1;stage<=2;stage++){
-        rr_diag_stage=stage;
-        uint32_t t0=tick();
-        for(int i=0;i<2000;i++)blit2_desc_write(i,desc);
-        uint32_t t1=tick();
-        rr_printf("[rr] pushbench stage=%d %u ticks/op\n",stage,(t1-t0)/2000u);
-    }
-    rr_diag_stage=0;
-    {
-        uint32_t t0=tick();
-        for(int i=0;i<2000;i++)blit2_desc_write(i,desc);
-        blit_fence();
-        uint32_t t1=tick();
-        rr_printf("[rr] pushbench real    %u ticks/op\n",(t1-t0)/2000u);
-    }
-}
-
 static void rr_membench(void){
     static volatile uint32_t scratch[16] __attribute__((section(".ddr_bss"),aligned(64)));
     volatile uint32_t* regions[3]={(volatile uint32_t*)(uintptr_t)0x02a40000u,
@@ -82,6 +66,31 @@ static void rr_membench(void){
     }
     /* Peripheral reads in the same units (10 ns ticks): the command ring's
        back-pressure loop and every section timer depend on these. */
+    {   /* 冷访问：64 KiB 数组、步长 64 B —— 每次都是新 cache line，量的是
+           D-cache miss 的真实代价（碎片路径每帧几百次随机访问）。 */
+        static uint32_t cold[16384] __attribute__((section(".gcram"),aligned(64)));
+        uint32_t sum=0,c,t0,t1;
+        for(int i=0;i<16384;i++)cold[i]=(uint32_t)i;
+        t0=tick();
+        for(int i=0;i<4000;i++)sum+=cold[(i*16)&16383];
+        t1=tick();c=(t1-t0)/4000u;
+        rr_printf("[rr] membench cold64 walk=%u cyc/op sum=%u\n",c,sum);
+        /* 工作集大小扫描：4 KiB 正好是 D-cache 容量（1 路），8 KiB 就是 2 倍。
+           这条曲线决定"放大 D-cache"值不值得做 IP 重生成。 */
+        {
+            const unsigned sizes[4]={64u,4096u,8192u,32768u};
+            const char* nm[4]={"64B","4KiB","8KiB","32KiB"};
+            volatile uint32_t* vc=cold;   /* volatile: 防止编译器把访问消掉 */
+            for(int s=0;s<4;s++){
+                unsigned n=sizes[s]/4u;
+                t0=tick();
+                for(int i=0;i<4000;i++)sum+=vc[(unsigned)(i*16u)%n];
+                t1=tick();c=(t1-t0)/4000u;
+                rr_printf("[rr] membench walk %s=%u cyc/op\n",nm[s],c);
+            }
+        }
+        usum+=sum;
+    }
     t0=tick();
     for(int i=0;i<1000;i++)usum+=B(0x60);
     t1=tick();
@@ -103,14 +112,32 @@ static void rr_membench(void){
 
 /* 'n' drop every descriptor, 'm' submit probe, 'j' cost-ladder step,
    'o' one segment per line, 'b' cycle the paired A/B pair. */
+static void rr_pushbench(void);
 void rr_diag_key(char c){
     switch(c){
     case 'c': rr_membench(); break;
     case 'v': rr_pushbench(); break;
+    /* 'g' cycles the software ring depth: 64 -> 32 -> 16 -> 8 -> 64. Safe A/B
+       for how much the remaining ring back-pressure actually costs.
+       NOTE: diagnostic keys must avoid gc_poll's mapped characters
+       (a d w s f j k x space q p %), otherwise the key also acts as game input. */
+    case 'g':
+        ring_sw_slots = ring_sw_slots==64u?32u : ring_sw_slots==32u?16u :
+                        ring_sw_slots==16u?8u : 64u;
+        rr_printf("[rr] ring_sw_slots=%u\n",ring_sw_slots);
+        break;
+    /* 'e' cycles the tail-publish batch: 16 -> 8 -> 4 -> 32 -> 64 -> 16. */
+    case 'e':
+        ring_publish = ring_publish==16u?8u : ring_publish==8u?4u :
+                       ring_publish==4u?32u : ring_publish==32u?64u : 16u;
+        rr_printf("[rr] ring_publish=%u\n",ring_publish);
+        break;
     case 'n': rr_diag_nopush^=1; rr_printf("[rr] nopush=%d\n",rr_diag_nopush); break;
     case 'm': rr_diag_prof^=1;   rr_printf("[rr] submitprobe=%d\n",rr_diag_prof); break;
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
     case 'o': rr_diag_nosplit^=1; rr_printf("[rr] nosplit=%d\n",rr_diag_nosplit); break;
+    /* 't' A/Bs the RTL dual sampler (flag13) inside one boot. */
+    case 't': dual_sample^=1u; rr_printf("[rr] dual_sample=%u\n",dual_sample); break;
     case 'b':
         rr_diag_ab++;
         if(rr_diag_ab>=(int)(sizeof(ab_pairs)/sizeof(ab_pairs[0])))rr_diag_ab=-1;
@@ -123,6 +150,12 @@ void rr_diag_key(char c){
 static uint32_t rr_engine_start,rr_ring_start;
 /* Only libm needs errno; avoid linking newlib's FILE/reentrancy state. */
 int* __errno(void){static int value;return &value;}
+#ifdef RR_HOST_TEST
+/* 't' 键的 A/B 开关。板端定义在 firmware/hw.c（它会把它并进 cfg_flags 的
+ * flag13），宿主测试不链接那个文件，所以这里补一个定义：宿主侧没有 RTL，
+ * 这个值只被 rr_diag_key 存取，不影响仿真出的命令流。 */
+uint32_t dual_sample = 1u;
+#endif
 extern int foe_load_barrage_mem(const uint8_t*,int);
 extern const uint8_t _binary_rr_atlas_z_bin_start[],_binary_rr_atlas_z_bin_end[];
 extern const uint8_t _binary_rr_barrage_z_bin_start[],_binary_rr_barrage_z_bin_end[];
@@ -183,6 +216,13 @@ static inline __attribute__((always_inline)) int32_t rr_div3(int64_t n){
     return (int32_t)(n/3);
 }
 static int scale_edge(int p){return (p*3+3)/4;}
+/* Same edge mapping the descriptor path applies; the CPU rect painter uses it
+   so deferred solid rects land on exactly the pixels op1 would have written. */
+void rr_map_box(int x0,int y0,int w,int h,int* mx,int* my,int* mw,int* mh){
+    int x=80+scale_edge(x0),y=scale_edge(y0);
+    int x1=80+scale_edge(x0+w),y1=scale_edge(y0+h);
+    *mx=x;*my=y;*mw=x1-x;*mh=y1-y;
+}
 static int map_rect(const uint32_t* d,Affine* a,int* vx,int* vy){
     uint32_t off=d[2]-rr_fb;
     if(d[2]<rr_fb||off>=FB_BYTES||d[6]!=FB_STRIDE)rr_exit(3);
@@ -223,10 +263,173 @@ static void grid_submit(const uint32_t* d){
         blit_affine(addr,rr_fb,&a,(vh<<16)|uh,0x40000000u);
     }
 }
+/* 'v' submission microbenchmark: one fixed 16x16 affine descriptor, timed over
+   N commands with only two timer reads. Ladder: 1 = map math only, 2 = plus the
+   20 descriptor stores into the scratch ring, 0 = the real ring (adds the APB
+   doorbell, cache publishes and engine back-pressure). */
+static void rr_pushbench(void){
+    uint32_t desc[20]={
+        BL2_AFFINE,RR_ATLAS_BASE,rr_fb,16,16,64,FB_STRIDE,0,0,255,
+        0x10000,0,0,0x10000,0,0,16,16,AF_ADD,8};
+    /* Same arithmetic as map_rect+map_matrix with everything in locals: tells
+       apart "the math costs this much" from "the memory traffic costs this". */
+    {
+        int32_t m0=0x10000,m1=0,m2=0,m3=0x10000,acc=0;
+        uint32_t t0=tick();
+        for(int i=0;i<2000;i++){
+            int32_t dx=(i&1023)-512,dy=(i&511)-256;
+            int32_t u=rr_div3((int64_t)m0*dx+(int64_t)m1*dy);
+            int32_t v=rr_div3((int64_t)m2*dx+(int64_t)m3*dy);
+            int32_t du=rr_div3((int64_t)m0*4),ru=rr_div3((int64_t)m1*4);
+            int32_t dv=rr_div3((int64_t)m2*4),rv=rr_div3((int64_t)m3*4);
+            acc+=u+v+du+ru+dv+rv;
+        }
+        uint32_t t1=tick();
+        rr_printf("[rr] pushbench mapmath %u ticks/op (acc=%d)\n",(t1-t0)/2000u,(int)acc);
+    }
+    /* Identical functions, but the descriptor and the Affine live in .ddr_bss
+       instead of on the OCR stack. */
+    {
+        static uint32_t sdesc[20] __attribute__((section(".ddr_bss"),aligned(64)));
+        static Affine saff __attribute__((section(".ddr_bss"),aligned(64)));
+        for(int i=0;i<20;i++)sdesc[i]=desc[i];
+        uint32_t t0=tick();
+        for(int i=0;i<2000;i++){int x,y;if(map_rect(sdesc,&saff,&x,&y))map_matrix(&saff,sdesc,x,y);}
+        uint32_t t1=tick();
+        rr_printf("[rr] pushbench mapddr %u ticks/op\n",(t1-t0)/2000u);
+    }
+    /* CPU throughput calibration: how many ticks does this core spend per
+       simple ALU operation? Decides whether the map path is instruction-bound
+       or stall-bound. */
+    {
+        volatile uint32_t sink;
+        uint32_t t0,t1,v=1;
+        t0=tick();
+        for(int i=0;i<2000;i++)v=v*1664525u+1013904223u;      /* dependent chain */
+        t1=tick();
+        rr_printf("[rr] pushbench alu_dep %u ticks/op\n",(t1-t0)/2000u);
+        uint32_t a=1,b=2,c=3,d=4;
+        t0=tick();
+        for(int i=0;i<2000;i++){a++;b++;c++;d++;a^=1u;b^=1u;c^=1u;d^=1u;}
+        t1=tick();
+        rr_printf("[rr] pushbench alu_ilp %u ticks/op\n",(t1-t0)/2000u);
+        sink=v+a+b+c+d; (void)sink;
+    }
+    /* FPU vs integer op costs: the line path replaced __divdi3 + a bit-serial
+       isqrt with fsqrt.d/fdiv.d. If the FPU is emulated (or slow), this shows it
+       immediately, together with the Q16.48 -> float conversions the fragment
+       loop does four times per fragment. */
+    {
+        volatile double vd=1.5;
+        double xd=3.25, yd=1.75;
+        uint32_t t0,t1;
+        volatile int32_t sink2=0;
+        t0=tick();
+        for(int i=0;i<2000;i++){ vd=xd/yd; xd=vd+(double)(i&7); }
+        t1=tick();
+        rr_printf("[rr] bench fdiv.d %u ticks/op\n",(t1-t0)/2000u);
+        xd=1.5;
+        t0=tick();
+        for(int i=0;i<2000;i++){ vd=d2_sqrt_d(xd+(double)(i&7)); }
+        t1=tick();
+        rr_printf("[rr] bench fsqrt.d %u ticks/op\n",(t1-t0)/2000u);
+        t0=tick();
+        for(int i=0;i<2000;i++){ vd=xd*yd; xd=vd+(double)(i&7); }
+        t1=tick();
+        rr_printf("[rr] bench fmul.d %u ticks/op\n",(t1-t0)/2000u);
+        {
+            volatile int32_t vi=0;
+            t0=tick();
+            for(int i=0;i<2000;i++){ vi=(int32_t)(xd+(double)i); }
+            t1=tick();
+            rr_printf("[rr] bench fcvt.w.d %u ticks/op\n",(t1-t0)/2000u);
+            sink2=vi;
+        }
+        {
+            volatile float vf=0.0f;
+            int64_t q=123456789012345LL;
+            t0=tick();
+            for(int i=0;i<2000;i++){ vf=(float)(q+i); }
+            t1=tick();
+            rr_printf("[rr] bench i64->f32 %u ticks/op\n",(t1-t0)/2000u);
+            sink2=(int32_t)vf;
+        }
+        {
+            volatile uint64_t vs=0;
+            t0=tick();
+            for(int i=0;i<2000;i++){ vs=rr_isqrt64_ref((uint64_t)(1234567890123LL+i)); }
+            t1=tick();
+            rr_printf("[rr] bench isqrt64_int %u ticks/op\n",(t1-t0)/2000u);
+            sink2=(int32_t)vs;
+        }
+        {
+            volatile int64_t vq=0;
+            int64_t n=123456789012345LL;
+            int32_t dd2=2531485;
+            t0=tick();
+            for(int i=0;i<2000;i++){ vq=n/(dd2+(i&7)); }
+            t1=tick();
+            rr_printf("[rr] bench i64/i32 div %u ticks/op\n",(t1-t0)/2000u);
+            sink2=(int32_t)vq;
+        }
+        sink2=(int32_t)vd;
+        (void)sink2;
+    }
+    for(int stage=3;stage>=1;stage--){
+        rr_diag_stage=stage;
+        uint32_t t0=tick();
+        for(int i=0;i<2000;i++)blit2_desc_write(i,desc);
+        uint32_t t1=tick();
+        rr_printf("[rr] pushbench stage=%d %u ticks/op\n",stage,(t1-t0)/2000u);
+    }
+    /* 爆炸帧的碎片路径：一次 d2_frag 的完整成本（几何+包围盒+描述符构造，
+       不含引擎提交）。同时给出只算几何（stage=1）的对照。 */
+    {
+        extern void d2_frag(float,float,float,float,int,int,int,int,int,int,int,int);
+        extern uint32_t g_n_qd;
+        uint32_t t0,t1;int nop=rr_diag_nopush;
+        rr_diag_nopush=1;
+        t0=tick();
+        for(int i=0;i<2000;i++)d2_frag((float)((i&255)-128),(float)((i&127)-64),0.0f,0.25f,
+                                       255,255,255,255,(i*7)&1023,0,0,i&1);
+        t1=tick();
+        rr_printf("[rr] bench d2_frag(cull) %u ticks/op\n",(t1-t0)/2000u);
+        {   /* 屏内坐标：真正走完线段几何 + 包围盒 + 描述符构造 */
+            int c0=d2_cmd_count();
+            t0=tick();
+            for(int i=0;i<2000;i++)d2_frag((float)((i%17)-8)*0.5f,(float)((i%13)-6)*0.5f,0.0f,
+                                           0.25f,255,255,255,255,(i*7)&1023,0,0,i&1);
+            t1=tick();
+            rr_printf("[rr] bench d2_frag(onscreen) %u ticks/op cmds=%d\n",
+                      (t1-t0)/2000u,d2_cmd_count()-c0);
+        }
+        rr_diag_stage=1;
+        t0=tick();
+        for(int i=0;i<2000;i++)d2_frag((float)((i&255)-128),(float)((i&127)-64),0.0f,0.25f,
+                                       255,255,255,255,(i*7)&1023,0,0,i&1);
+        t1=tick();
+        rr_printf("[rr] bench d2_frag(maponly) %u ticks/op\n",(t1-t0)/2000u);
+        rr_diag_stage=0;rr_diag_nopush=nop;
+        (void)g_n_qd;
+    }
+    rr_diag_stage=0;
+    {
+        uint32_t t0=tick();
+        for(int i=0;i<2000;i++)blit2_desc_write(i,desc);
+        blit_fence();
+        uint32_t t1=tick();
+        rr_printf("[rr] pushbench real    %u ticks/op\n",(t1-t0)/2000u);
+    }
+}
+
 void blit2_desc_write(int idx,const uint32_t d[20]){
     (void)idx;
+    if(rr_diag_stage==3)return;          /* diag: call/loop baseline only */
     if(d[0]==BL2_BG3){if(!rr_diag_stage)grid_submit(d);return;}
-    Affine a={0};int x,y;if(!map_rect(d,&a,&x,&y))return;
+    /* Static Affine: every field is written below, and keeping it in cached
+       DDR instead of the OCR stack halves the per-command cost. */
+    static Affine a __attribute__((section(".ddr_bss"),aligned(64)));
+    int x,y;if(!map_rect(d,&a,&x,&y))return;
     if(d[0]==BL2_SOLID){
         if(!rr_diag_stage)fill_rect(rr_fb,a.x,a.y,a.w,a.h,d[7]);
         return;
@@ -245,7 +448,59 @@ void blit2_desc_write(int idx,const uint32_t d[20]){
     blit_affine(d[1],rr_fb,&a,(d[9]<<24)|0xffffffu,0x80000000u|(d[18]<<24));
 }
 int blit2_queue_run(void){blit_fence();return (int)blit2.desc_count;}
+
+/* 仿射提交快路径：调用方直接给原始（640x480）字段，映射与环槽写入全在局部
+ * 变量里完成 —— 不再经过 20 字描述符数组和 Affine 结构体的两次内存往返。
+ * 在这颗核上一次访存约 11 周期，每条命令省下的几十次访问直接换成帧率。
+ * 算术与 map_rect/map_matrix/ring_emit_affine 完全同式，输出逐位一致。 */
+int rr_submit_affine(uint32_t src,uint32_t dst,uint32_t w,uint32_t h,uint32_t ss,
+                     int32_t ia,int32_t ib,int32_t ic,int32_t id,
+                     int32_t u0,int32_t v0,uint32_t tw,uint32_t th,
+                     uint32_t tint,uint32_t add){
+    uint32_t off;
+    int vx,vy,x,y,x1,y1,mw,mh;
+    if(rr_diag_stage==3)return 0;
+    /* 与旧 push_cmd 相同的顺序：先判 nopush 再做映射。这样 'n' 诊断的口径
+       （丢弃描述符时不做 map）保持不变。 */
+    if(rr_diag_nopush){g_nopush_cmds++;return 0;}
+    off=dst-rr_fb;
+    if(dst<rr_fb||off>=FB_BYTES||ss!=FB_STRIDE)rr_exit(3);
+    vy=(int)(off/FB_STRIDE);vx=(int)((off%FB_STRIDE)/4);
+    x=80+scale_edge(vx);y=scale_edge(vy);
+    x1=80+scale_edge(vx+(int)w);y1=scale_edge(vy+(int)h);
+    if(x<80||x1>560||y<0||y1>360)rr_exit(4);
+    mw=x1-x;mh=y1-y;
+    if(!mw||!mh)return 0;
+    if(rr_diag_stage==1)return 1;
+    {
+        int dx=(x-80)*4-vx*3,dy=y*4-vy*3;
+        int32_t u=(int32_t)((uint32_t)u0+(uint32_t)rr_div3((int64_t)ia*dx+(int64_t)ib*dy));
+        int32_t v=(int32_t)((uint32_t)v0+(uint32_t)rr_div3((int64_t)ic*dx+(int64_t)id*dy));
+        /* step ratios depend only on the 2x2; cache them across same-angle sprites */
+        static int32_t c_ia=1,c_ib=0,c_ic=0,c_id=1,c_du=0,c_ru=0,c_dv=0,c_rv=0;
+        int32_t du,ru,dv,rv;
+        if(ia!=c_ia||ib!=c_ib||ic!=c_ic||id!=c_id){
+            du=rr_div3((int64_t)ia*4);ru=rr_div3((int64_t)ib*4);
+            dv=rr_div3((int64_t)ic*4);rv=rr_div3((int64_t)id*4);
+            c_ia=ia;c_ib=ib;c_ic=ic;c_id=id;c_du=du;c_ru=ru;c_dv=dv;c_rv=rv;
+        }else{du=c_du;ru=c_ru;dv=c_dv;rv=c_rv;}
+        if(rr_diag_stage==2){   /* 代价阶梯：只写影子环，不敲门铃 */
+            uint32_t* s=ladder_desc[blit2.desc_count&15];
+            s[0]=4u;s[1]=src;s[2]=rr_fb+(uint32_t)y*FB_STRIDE+(uint32_t)x*4u;
+            s[3]=w;s[4]=h;s[5]=0u;s[6]=FB_STRIDE;s[7]=0u;s[8]=0u;s[9]=0u;s[10]=0u;
+            s[11]=(th<<16)|tw;
+            s[12]=(uint32_t)u;s[13]=(uint32_t)v;s[14]=(uint32_t)du;s[15]=(uint32_t)dv;
+            s[16]=(uint32_t)ru;s[17]=(uint32_t)rv;s[18]=tint;s[19]=add;
+            return 1;
+        }
+        blit_affine_scalars(src,rr_fb,(uint32_t)x,(uint32_t)y,(uint32_t)mw,(uint32_t)mh,
+                            u,v,du,dv,ru,rv,(th<<16)|tw,tint,add);
+    }
+    return 1;
+}
 void rr_frame_begin(void){
+    /* sec0 snapshot already taken in rr_poll() so logic SECU is inside the
+       worst-frame breakdown (it sits between poll and frame_begin). */
     if(rr_diag_ab>=0){
         rr_diag_apply(ab_pairs[rr_diag_ab][ab_parity&1u]);
         for(int i=0;i<16;i++)ab_prev[i]=g_sec[i];
@@ -263,18 +518,37 @@ void rr_frame_begin(void){
 }
 void rr_frame_end(void){
     uint32_t t=tick();
-    blit_batch_end();g_sec[7]+=tick()-t;t=tick();
+    blit_batch_end();g_sec[7]+=tick()-t;
+    t=tick();
     rr_fb=present(rr_fb);g_sec[13]+=tick()-t;
     g_sec[14]+=eng_cycles-rr_engine_start;g_sec[15]+=stage_eng[0]-rr_ring_start;
+    {   /* Snapshot the WORST frame as a whole — independent per-bucket maxes
+            come from different frames and hide what the hitch actually was. */
+        uint32_t el=tick()-rr_start, i;
+        uint32_t nf=g_n_fragdraw2-rr_nfrag0;
+        int nc=d2_cmd_count();
+        if(el>g_frame_max){
+            g_frame_max=el;
+            for(i=0;i<16;i++)g_sec_max[i]=g_sec[i]-rr_frame_sec0[i];
+            g_n_cmd_max=(uint32_t)nc; g_n_frag_max=nf;
+        }
+        for(i=0;i<16;i++)rr_frame_sec0[i]=g_sec[i];
+    }
     if(rr_diag_ab>=0){
         unsigned par=ab_parity&1u;
         for(int i=0;i<16;i++)ab_sum[par][i]+=g_sec[i]-ab_prev[i];
         ab_n[par]++;ab_parity++;
     }
-    while((uint32_t)(tick()-rr_start)<FRAME_CYCLES)uart_service();
+    {
+        uint32_t p=tick();
+        while((uint32_t)(tick()-rr_start)<FRAME_CYCLES)uart_service();
+        g_loop[3]+=tick()-p;
+    }
 }
 RrInput rr_poll(void){
     rr_start=tick();
+    for(unsigned i=0;i<16;i++)rr_frame_sec0[i]=g_sec[i];
+    rr_nfrag0=g_n_fragdraw2;
     GcInput in=gc_poll();RrInput r={in.pad,in.rise,in.back,0,in.ch};
     if(in.hold){gc_hold_for_capture(rr_fb);r.rebase=1;}
     if(in.grab){present_wait();gc_capture(V(0x10));r.rebase=1;}
@@ -285,6 +559,13 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
     static uint32_t previous_time,previous_frame;
     static uint32_t prev_ec,prev_sq,prev_line,prev_box,prev_qd,prev_flush,prev_stall,prev_nopush;
     static uint32_t prev_submit,prev_flusht;
+    /* The report is queued into the shared async TX ring. Writing it byte by
+       byte straight to the UART cost ~43 us per character, i.e. ~28 ms of
+       blocking every 60 frames - amortised 458 us/frame, which was the whole
+       reason the frame period was 17.13 ms (58 fps) instead of 16.67 ms. If the
+       ring still holds the previous report, skip this one and keep the
+       accumulators: the next report covers the longer interval. */
+    if(!telemetry_begin()) return;
     uint32_t now=tick(),elapsed=now-previous_time;
     unsigned fps=previous_frame&&elapsed?(unsigned)((uint64_t)(frame-previous_frame)*100000000u/elapsed):0;
     unsigned count=frame-previous_frame;
@@ -332,6 +613,13 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
                   g_rw_mul/nf,g_rw_div/nf,g_rw_udiv/nf,g_rw_isqrt/nf,g_rw_grad/nf);
         g_rw_mul=g_rw_div=g_rw_udiv=g_rw_isqrt=g_rw_grad=0u;
     }
+    {   /* 所有真正的 Q16.48 乘除（不论 QMTH/软件）+ VM 计数 + VM 占用（CLINT→us） */
+        extern uint32_t g_p_lin,g_p_num,g_p_impl,g_p_ref,g_p_fmul,g_p_fdiv,g_t_vm;
+        rr_printf("RRP2 vm fmul=%u fdiv=%u lin=%u num=%u impl=%u ref=%u vm_us=%u\n",
+                  g_p_fmul/nf,g_p_fdiv/nf,g_p_lin/nf,g_p_num/nf,g_p_impl/nf,g_p_ref/nf,
+                  g_t_vm/(100u*nf));
+        g_p_fmul=g_p_fdiv=g_p_lin=g_p_num=g_p_impl=g_p_ref=g_t_vm=0u;
+    }
 #endif
     if(rr_diag_ab>=0){
         rr_printf("ABA pair=%s A=%u B=%u\n",ab_names[rr_diag_ab],
@@ -350,6 +638,39 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
         }
         memset(ab_sum,0,sizeof(ab_sum));memset(ab_n,0,sizeof(ab_n));
     }
+    {
+        uint32_t sum=0;
+        for(unsigned i=0;i<16;i++)sum+=g_sec[i];
+        rr_printf("RRL us/frame poll=%u logic=%u render=%u pace=%u sections=%u total=%u\n",
+                  g_loop[0]/(100u*count),g_loop[1]/(100u*count),g_loop[2]/(100u*count),
+                  g_loop[3]/(100u*count),sum/(100u*count),elapsed/(100u*count));
+        memset(g_loop,0,sizeof(g_loop));
+    }
+    {
+        extern uint32_t g_n_fragdraw2;
+        rr_printf("RRF us/frame frags=%u (frag section=%u)\n",
+                  g_n_fragdraw2/nf,g_sec[3]/(100u*count));
+        g_n_fragdraw2=0u;
+#ifdef RR_FRAG_SAMPLE
+        {
+            extern uint32_t g_t_line_s,g_n_line_s;
+            rr_printf("RRF2 us/frame sampled=%u line_avg=%u us (frag section=%u)\n",
+                      g_n_line_s/nf,
+                      g_n_line_s?(g_t_line_s/100u)/(g_n_line_s?g_n_line_s:1u):0u,
+                      g_sec[3]/(100u*count));
+            g_t_line_s=0u;g_n_line_s=0u;
+        }
+#endif
+#ifdef RR_LINE_SPLIT
+        {
+            extern uint32_t g_lt1,g_lt2,g_lt3,g_ln;
+            uint32_t n=g_ln?g_ln:1u;
+            rr_printf("RRF3 us/line conv=%u div=%u bbox=%u (n=%u)\n",
+                      (g_lt1/100u)/n,(g_lt2/100u)/n,(g_lt3/100u)/n,g_ln);
+            g_lt1=g_lt2=g_lt3=g_ln=0u;
+        }
+#endif
+    }
     gc_uart_report("play","rrootage");
     report("rr_fps=",fps);
     report("rr_fetch_max=",V(0x28));
@@ -358,7 +679,52 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
         g_sec[4]/(100u*count),g_sec[5]/(100u*count),g_sec[6]/(100u*count),g_sec[7]/(100u*count),
         g_sec[8]/(100u*count),g_sec[9]/(100u*count),g_sec[10]/(100u*count),g_sec[11]/(100u*count),
         g_sec[12]/(100u*count),g_sec[13]/(100u*count),g_sec[14]/(100u*count),g_sec[15]/(100u*count));
+    /* Same split, but only the part of each section spent blocked on the ring. */
+    rr_printf("RRS us/frame bg=%u boss=%u laser=%u frag=%u ship=%u bullet=%u hud=%u"
+              " menu=%u player=%u bossup=%u foe=%u fragup=%u\n",
+        g_stall[0]/(100u*count),g_stall[1]/(100u*count),g_stall[2]/(100u*count),
+        g_stall[3]/(100u*count),g_stall[4]/(100u*count),g_stall[5]/(100u*count),
+        g_stall[6]/(100u*count),g_stall[8]/(100u*count),g_stall[9]/(100u*count),
+        g_stall[10]/(100u*count),g_stall[11]/(100u*count),g_stall[12]/(100u*count));
+    {   uint32_t sum=0,i;
+        for(i=0;i<16;i++)sum+=g_sec_max[i];
+        /* unaccounted = wall - (render buckets + update buckets) */
+        rr_printf("RRPX us/worst total=%u other=%u bg=%u boss=%u laser=%u frag=%u ship=%u bullet=%u hud=%u"
+                  " drain=%u menu=%u player=%u bossup=%u foe=%u fragup=%u present=%u engine=%u ringwait=%u"
+                  " cmds=%u frags=%u\n",
+            g_frame_max/100u,(g_frame_max>sum?(g_frame_max-sum):0u)/100u,
+            g_sec_max[0]/100u,g_sec_max[1]/100u,g_sec_max[2]/100u,g_sec_max[3]/100u,
+            g_sec_max[4]/100u,g_sec_max[5]/100u,g_sec_max[6]/100u,g_sec_max[7]/100u,
+            g_sec_max[8]/100u,g_sec_max[9]/100u,g_sec_max[10]/100u,g_sec_max[11]/100u,
+            g_sec_max[12]/100u,g_sec_max[13]/100u,g_sec_max[14]/100u,g_sec_max[15]/100u,
+            g_n_cmd_max,g_n_frag_max);
+    }
+    memset(g_stall,0,sizeof(g_stall));
     memset(g_sec,0,sizeof(uint32_t)*16);
+    memset(g_sec_max,0,sizeof(g_sec_max));g_frame_max=0;
+    g_n_cmd_max=0;g_n_frag_max=0;
+#ifdef RR_ENGINE_PROF
+    /* PER1 event counters, stopped for a coherent snapshot. p00..p13 come from
+       blit_dma (busy/sample/cache/read/write), p16..p31 from the SoC shared
+       DDR master port. Reading 32 APB registers once per report is noise. */
+    {
+        static int perf_ok=-1;
+        static uint32_t perf_base;
+        if(perf_ok<0){
+            perf_base=IO_APB_SLAVE_0_INPUT+0x200u;
+            perf_ok=REG(perf_base)==0x50455231u;
+            if(perf_ok)REG(perf_base+4u)=1u;
+        }
+        if(perf_ok){
+            REG(perf_base+4u)=0u;
+            rr_printf("RRP1 ticks=%u",(unsigned)REG(perf_base+8u));
+            for(unsigned i=0;i<32;i++)rr_printf(" %x",(unsigned)REG(perf_base+0x10u+i*4u));
+            rr_printf("\n");
+            REG(perf_base+4u)=1u;
+        }
+    }
+#endif
+    telemetry_end();
 }
 extern uint8_t __rrdata_start[],__rrdata_end[],__rrdata_load[],__rrbss_start[],__rrbss_end[];
 void gc_run_rrootage(uint32_t* fb){

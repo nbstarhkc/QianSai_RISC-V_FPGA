@@ -1,11 +1,18 @@
 `ifndef SPRITE_CACHE_V
 `define SPRITE_CACHE_V
+`include "rtl/efx_bram_tdp.v"
 `timescale 1ns/1ps
 // Immutable source texture cache for affine sprites. Eight fully associative
 // <=1024-pixel entries plus one <=4096-pixel entry. A source is contiguous ARGB;
 // CPU source writes require force_reload on its next command (or global reset).
-// AXI is used only during preload. Sampling is a synchronous, one-pixel/clock
-// read and never issues random DDR reads. Out-of-texture samples are transparent.
+// AXI is used only during preload. Sampling is synchronous and never issues
+// random DDR reads. Out-of-texture samples are transparent.
+//
+// The pixel store is the official Efinix efx_bram true dual-port RAM (see
+// rtl/efx_bram_tdp.v): port A is read/write, port B is read-only. blit_dma only
+// fills in CACHE_START/CACHE_WAIT and only samples in R_SAMPLE, so one physical
+// read/write port plus one read port are enough for two pixels per clock and the
+// cache keeps its 48 M9K footprint (32 + 16 blocks).
 module sprite_cache(
  input wire clk,reset,start,force_reload,
  input wire [31:0] source,
@@ -18,7 +25,10 @@ module sprite_cache(
  input wire rlast,rvalid,output wire rready,
  input wire sample_valid,
  input wire signed [31:0] sample_u,sample_v,
- output reg pixel_valid,output reg [31:0] pixel
+ input wire sample_valid_b,
+ input wire signed [31:0] sample_u_b,sample_v_b,
+ output reg pixel_valid,output reg [31:0] pixel,
+ output reg pixel_valid_b,output reg [31:0] pixel_b
 );
 localparam IDLE=0,FIND=1,ADDRESS=2,READ=3,NEXT=4;
 reg [2:0] state;
@@ -31,13 +41,44 @@ reg [6:0] tw,th;
 reg [12:0] remaining,write_index;
 reg [8:0] burst,index;
 reg failed;
-(* ram_style="block" *) reg [31:0] small_pixels[0:8191];
-(* ram_style="block" *) reg [31:0] large_pixels[0:4095];
-reg [31:0] small_read,large_read;
 reg sample_pending,sample_inside,sample_large;
-wire inside_now=!sample_u[31]&&!sample_v[31] &&
-                 sample_u[30:16]<tw && sample_v[30:16]<th;
+reg sample_pending_b,sample_inside_b,sample_large_b;
+wire fill_rx=(state==READ)&&rvalid;
+wire inside_now=!sample_u[31]&&!sample_v[31]&&
+                sample_u[30:16]<tw && sample_v[30:16]<th;
+wire inside_now_b=!sample_u_b[31]&&!sample_v_b[31]&&
+                  sample_u_b[30:16]<tw && sample_v_b[30:16]<th;
 wire [11:0] sample_index=sample_v[21:16]*tw+sample_u[21:16];
+wire [11:0] sample_index_b=sample_v_b[21:16]*tw+sample_u_b[21:16];
+// Port A carries the preload write in the cycles where sampling is idle.
+wire small_we=fill_rx&&!large_tile;
+wire large_we=fill_rx&&large_tile;
+wire [12:0] small_a_addr=small_we?{slot,write_index[9:0]}:{slot,sample_index[9:0]};
+wire [11:0] large_a_addr=large_we?write_index[11:0]:sample_index;
+wire [12:0] small_b_addr={slot,sample_index_b[9:0]};
+wire [11:0] large_b_addr=sample_index_b;
+wire [31:0] small_pa,small_pb,large_pa,large_pb;
+efx_bram_tdp_8192x32 u_small(
+ .clk(clk),.we_a(small_we),.addr_a(small_a_addr),.wdata_a(rdata),.rdata_a(small_pa),
+ .we_b(1'b0),.addr_b(small_b_addr),.wdata_b(32'b0),.rdata_b(small_pb));
+efx_bram_tdp_4096x32 u_large(
+ .clk(clk),.we_a(large_we),.addr_a(large_a_addr),.wdata_a(rdata),.rdata_a(large_pa),
+ .we_b(1'b0),.addr_b(large_b_addr),.wdata_b(32'b0),.rdata_b(large_pb));
+always @(posedge clk) begin
+ if(reset)begin
+  sample_pending<=0;sample_inside<=0;sample_large<=0;pixel_valid<=0;pixel<=0;
+  sample_pending_b<=0;sample_inside_b<=0;sample_large_b<=0;pixel_valid_b<=0;pixel_b<=0;
+ end else begin
+  sample_pending<=sample_valid;
+  if(sample_valid)begin sample_inside<=inside_now;sample_large<=large_tile;end
+  pixel_valid<=sample_pending;
+  if(sample_pending)pixel<=sample_inside?(sample_large?large_pa:small_pa):32'b0;
+  sample_pending_b<=sample_valid_b;
+  if(sample_valid_b)begin sample_inside_b<=inside_now_b;sample_large_b<=large_tile;end
+  pixel_valid_b<=sample_pending_b;
+  if(sample_pending_b)pixel_b<=sample_inside_b?(sample_large_b?large_pb:small_pb):32'b0;
+ end
+end
 reg found;reg [2:0] found_slot;integer i;
 always @* begin
  found=0;found_slot=0;
@@ -55,19 +96,9 @@ always @(posedge clk)begin
   state<=IDLE;ready<=0;error<=0;hits<=0;misses<=0;valid<=0;big_valid<=0;
   victim<=0;slot<=0;large_tile<=0;base<=0;cursor<=0;tw<=0;th<=0;
   remaining<=0;write_index<=0;burst<=0;index<=0;failed<=0;
-  pixel_valid<=0;pixel<=0;sample_pending<=0;sample_inside<=0;sample_large<=0;
-  small_read<=0;large_read<=0;big_tag<=0;big_shape<=0;
+  big_tag<=0;big_shape<=0;
   for(i=0;i<8;i=i+1)begin tag[i]<=0;shape[i]<=0;end
  end else begin
-  // Both RAM outputs are registered, permitting native block-RAM inference.
-  sample_pending<=sample_valid;
-  if(sample_valid)begin
-   small_read<=small_pixels[{slot,sample_index[9:0]}];
-   large_read<=large_pixels[sample_index];
-   sample_inside<=inside_now;sample_large<=large_tile;
-  end
-  pixel_valid<=sample_pending;
-  if(sample_pending)pixel<=sample_inside?(sample_large?large_read:small_read):32'b0;
   case(state)
    IDLE:if(start)begin
     ready<=0;error<=0;failed<=0;base<=source;cursor<=source;tw<=width;th<=height;
@@ -87,8 +118,6 @@ always @(posedge clk)begin
    end
    ADDRESS:if(arready)begin index<=0;state<=READ;end
    READ:if(rvalid)begin
-    if(large_tile)large_pixels[write_index[11:0]]<=rdata;
-    else small_pixels[{slot,write_index[9:0]}]<=rdata;
     write_index<=write_index+1'b1;
     if(rresp!=0||(rlast!=(index==burst-1'b1)))failed<=1;
     if(rlast)begin

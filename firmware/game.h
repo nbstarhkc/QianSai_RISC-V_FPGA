@@ -14,6 +14,7 @@
 #define B(o) REG(IO_APB_SLAVE_0_INPUT+(o))            /* blit engine */
 #define V(o) REG(IO_APB_SLAVE_0_INPUT+0x100u+(o))     /* video scanout */
 #define KVEC(o) REG(IO_APB_SLAVE_0_INPUT+0x300u+(o))  /* survivor math accel */
+#define FPIPE(o) REG(IO_APB_SLAVE_0_INPUT+0x500u+(o)) /* foe mover */
 #define U(o) REG(SYSTEM_UART_0_IO_CTRL+(o))
 #define M(o) REG(MAILBOX_BASE+(o))                     /* debug mailbox */
 
@@ -86,12 +87,19 @@ extern uint32_t background_pipeline;
 extern uint32_t read_pipe2;
 extern uint32_t no_midfence;          /* 1: keep the ordered queue full across world phase boundaries */
 extern uint32_t write_pipe2;          /* 1: two outstanding non-fill write bursts (WRP2) */
+extern uint32_t dual_sample;          /* 1: affine sampler issues two pixels per clock */
 extern uint32_t blit_cmds; /* per-frame command count */
+extern uint32_t ring_sw_slots; /* diagnostics: software ring back-pressure limit */
+extern uint32_t ring_publish;  /* diagnostics: commands per tail publish */
 extern uint32_t ring_flushes,ring_stalls; /* diagnostics: cache publishes, blocked slot waits */
 extern uint32_t ring_flush_ticks;         /* diagnostics: CLINT ticks inside those publishes */
 extern uint32_t logic_rebase;
 void kit_benchmark(void);
 void blit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t add);
+/* Same operation with the mapped fields passed as scalars (no Affine struct). */
+void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,
+                         int32_t u,int32_t v,int32_t du,int32_t dv,int32_t ru,int32_t rv,
+                         uint32_t twth,uint32_t tint,uint32_t add);
 void blit_textures_changed(void);
 void blit_fence(void);
 void blit_sample(void);

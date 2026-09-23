@@ -54,6 +54,10 @@ const BmlParser* foe_barrage(int idx);
 int foe_barrage_count(void);
 
 /* ---- foe 池 ---- */
+/* Hot fields first (64 B): foe_move_all touches these every tick. The 224 B
+   record lives in DDR with a 4 KiB 1-way D-cache — a cold field first made
+   every live bullet cost ~7 line fills per scan (66 ms foe section on
+   explosion frames). Cold morph/rank/BML ids sit after. */
 typedef struct Foe {
     int spc;
     int x, y;            /* pos  */
@@ -63,9 +67,10 @@ typedef struct Foe {
     int d, spd;
     int xReverse;
     int cnt, cntTotal, slowMvCnt;
-    int shapeType, color, fireCnt;
+    fix_t speedRank;
+    int color, shapeType, fireCnt;
 
-    fix_t rank, speedRank;
+    fix_t rank;
     int morphCnt, morphHalf, morphType;
     fix_t morphRank;
     int morphIdx[MORPH_PATTERN_MAX];
@@ -100,7 +105,8 @@ int  get_deg(int x, int y);      /* degutil.c 的 getDeg */
 float get_distance_float(float x, float y);
 void foe_srand_msvc(unsigned int s);
 Foe* foe_get_next(void);
-void foe_remove_forced(Foe* fe);
+void foe_remove_forced(Foe* fe);
+
 void foe_clear_zako(void);       /* foe.cc: clearFoesZako（清非 battery 弹） */
 void foe_remove(Foe* fe);        /* 带 battery 保护（原版 removeFoe） */
 void foe_remove_command(Foe* fe);
@@ -136,8 +142,11 @@ fix_t foe_spd_to_fix(int spd);
 /* MT19937（mt19937int.c 的接口）+ genmcr.h 的宏 */
 void foe_set_seed(unsigned long s);
 unsigned long nextRand(void);
-#define randN(N)  ((int)(nextRand() >> 5) % (N))
-#define randNS(N) (((int)(nextRand() >> 5) % (N << 1)) - (N))
+/* randN/randNS 的除数来自 boss 巡逻点公式（round 5 时 wx 可以正好为 0），
+ * 原版在这里会除零崩溃。保留负除数原有的取模结果，只把 0 变成 1：仍然消耗
+ * 一个随机数，后续整条 MT19937 序列与原来完全一致。 */
+static inline int randN(int n)  { return (int)(nextRand() >> 5) % (n ? n : 1); }
+static inline int randNS(int n) { return ((int)(nextRand() >> 5) % (n ? (n << 1) : 1)) - n; }
 #define absN(a)   ((a) < 0 ? -(a) : (a))
 
 /* 定点辅助（boss 参数计算用） */

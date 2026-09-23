@@ -15,6 +15,13 @@
  *
  * 内存：全部静态容量（实测 68 个 barrages 的上限：36 节点 / 40 公式 /
  *   3 个 param / 2 个 top action）。
+ *
+ * 布局（D$ 4 KiB/1-way，每逻辑步逐颗子弹扫）：
+ *   BmlImpl  只放 idle/move 每步必碰的热字段 + 命令游走小数组，压进 1–2 条
+ *            cache line；纯 idle（act==NULL 且 has_* 全 0）只摸开头 ~28 B。
+ *   BmlCold  放 params / spd-dir 状态 / 四组 LinearFunc ramp / 调用栈。
+ *            idle 不摸；has_* 置位时 bml_changes 才进冷区取 ramp（热+冷 = 2 线）。
+ *   Cmd 里 impls[4] 因此是 4×~72 B 连续热区，而不是 4×~300 B 冷热交错。
  */
 #ifndef BML_VM_H
 #define BML_VM_H
@@ -25,6 +32,14 @@
 typedef int64_t fix_t;
 #define FIX_SHIFT 48
 #define FIX_ONE   ((fix_t)1 << FIX_SHIFT)
+
+/* LinearFunc 的 gradient 类型：与 rr_wide.h 的 rr_wide 一致（板端 double，
+ * PC 端 __int128），这里单独 typedef 以免 bml_vm.h 依赖 rr_wide.h。 */
+#ifdef RR_BOARD
+typedef double bml_grad_t;
+#else
+typedef __int128 bml_grad_t;
+#endif
 
 #define BML_NULL        0xFFFFFFFFu
 #define BML_MAX_NODES   512
@@ -51,7 +66,13 @@ typedef struct BmlParser {
     const BmlFNode*  fpool;
     const uint8_t*   blob;
     int              length;
+    /* O(1) sibling walk (filled by bml_parse). 64 nodes is enough for every
+       baked barrage (measured max 36). */
+    uint32_t*        next_sib;
 } BmlParser;
+/* Current game tick; foe_move_all publishes it so bml_impl_run need not
+   bounce through a function pointer every impl every frame. */
+extern int g_bml_turn;
 
 /* 载入并校验二进制；返回 0 成功，负数为错误码 */
 int bml_parse(BmlParser* p, const uint8_t* blob, int length);
@@ -99,44 +120,60 @@ typedef struct BmlRepeat {
     uint32_t act;
 } BmlRepeat;
 
+/* LinearFunc<int,double> changeDir_/changeSpeed_/accelx_/accely_
+ * 定点化：保留 (firstX,lastX,firstY,lastY)，求值时算
+ * firstY + (lastY-firstY)*(x-firstX)/(lastX-firstX)（64 位中间值），
+ * 与原版 double 语义最接近且无中间精度损失。
+ * *_g = 该段的 gradient，在设段时算一次（原版 LinearFunc 也是构造时就算好
+ * gradient_）：每帧求值不再做 int64→double 软件转换和 fdiv。 */
+typedef struct BmlRamp {
+    int   firstX, lastX;
+    fix_t firstY, lastY;
+    bml_grad_t g;
+} BmlRamp;
+
+/* Hot record: idle/move path of bml_impl_run touches only this. Keep the
+   per-tick fields in the first ~28 bytes so a pure-idle bullet costs one
+   cache line; the node[] walk is only loaded when act != BML_NULL. */
 typedef struct BmlImpl {
+    uint8_t has_changeDir, has_changeSpeed, has_accelx, has_accely;
+    int      end;
+    uint32_t act;
+    int      actTurn;
+    int      endTurn;
     const BmlParser* parser;
     BmlRunner* runner;
 
     uint32_t node[BML_MAX_ACTIONS];
     int      node_count;
     int      actIte;
-    uint32_t act;
 
-    fix_t    params[BML_MAX_PARAMS];
-    int      nparams;
+    /* Cold sibling: params / spd-dir / ramps / stacks. bml_impl_run's idle
+       path never touches it, so it must not share BmlImpl's cache lines. */
+    struct BmlCold* cold;
+} BmlImpl;
 
-    int actTurn, endTurn;
-    int end;
-
-    /* Validatable<double> spd_, dir_, prevSpd_, prevDir_ */
+typedef struct BmlCold {
+    /* fire / direction state — only during fire/set_speed/set_direction */
     uint8_t spd_valid, dir_valid, prevSpd_valid, prevDir_valid;
     fix_t   spd, dir, prevSpd, prevDir;
 
-    /* LinearFunc<int,double> changeDir_/changeSpeed_/accelx_/accely_
-     * 定点化：保留 (firstX,lastX,firstY,lastY)，求值时算
-     * firstY + (lastY-firstY)*(x-firstX)/(lastX-firstX)（64 位中间值），
-     * 与原版 double 语义最接近且无中间精度损失。 */
-    uint8_t has_changeDir, has_changeSpeed, has_accelx, has_accely;
-    int   cd_firstX, cd_lastX;   fix_t cd_firstY, cd_lastY;
-    int   cs_firstX, cs_lastX;   fix_t cs_firstY, cs_lastY;
-    int   ax_firstX, ax_lastX;   fix_t ax_firstY, ax_lastY;
-    int   ay_firstX, ay_lastX;   fix_t ay_firstY, ay_lastY;
+    /* ramps — only while the matching has_* is set */
+    BmlRamp cd, cs, ax, ay;
 
-    BmlRepeat  repeatStack[BML_MAX_STACK];
-    int        repeatTop;
+    /* formula params — only during ref/param eval */
+    fix_t    params[BML_MAX_PARAMS];
+    int      nparams;
+
+    /* stacks — only during ref/repeat; never on idle/move */
+    BmlRepeat   repeatStack[BML_MAX_STACK];
+    int         repeatTop;
     BmlRefEntry refStack[BML_MAX_STACK];
-    int        refTop;
+    int         refTop;
+    int         depth;
+} BmlCold;
 
-    int depth;                   /* 仅诊断用：createBullet 层数 */
-} BmlImpl;
-
-void bml_impl_init(BmlImpl* im, const BmlParser* p, BmlRunner* r,
+void bml_impl_init(BmlImpl* im, BmlCold* cold, const BmlParser* p, BmlRunner* r,
                    const BmlState* st);
 void bml_impl_run(BmlImpl* im);
 int  bml_impl_is_end(const BmlImpl* im);

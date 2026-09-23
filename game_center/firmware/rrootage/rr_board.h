@@ -29,6 +29,13 @@ uint32_t blit2_alloc(uint32_t bytes);
 void* rr_arena_alloc(uint32_t bytes,uint32_t align);
 uint32_t blit2_fb(int which);
 void blit2_desc_write(int idx,const uint32_t d[20]);
+/* Adapter fast path: raw (640x480) affine record -> mapped ring descriptor,
+   all in registers (no 20-word descriptor array, no Affine round trip).
+   Returns 1 when the primitive was accepted, 0 when it was dropped. */
+int rr_submit_affine(uint32_t src,uint32_t dst,uint32_t w,uint32_t h,uint32_t ss,
+                     int32_t ia,int32_t ib,int32_t ic,int32_t id,
+                     int32_t u0,int32_t v0,uint32_t tw,uint32_t th,
+                     uint32_t tint,uint32_t add);
 int blit2_queue_run(void);
 uint32_t blit2_ring_bg_params(void);
 extern uint32_t blit2_ext_features;

@@ -247,6 +247,12 @@ initial begin
  affine_case(16,16,37,26,-32768,10000,30000,-4500,3000,50000,'hffffffff,32'h80000000|(k<<24),SPR,256,0);
  affine_case(16,16,37,26,-32768,10000,30000,-4500,3000,50000,'h85ffffff,32'h80000000|(k<<24),SPR,256,1);
  end
+ // Dual sampler (flags[13]): same golden frames, including odd dest widths
+ // that leave a single leftover pixel on the last sample issue.
+ affine_case(24,16,24,18,0,0,65536,0,0,65536,'hffffffff,0,SPR,256|8192,0);
+ affine_case(24,16,31,28,-3*65536,3*65536,55000,-27000,27000,55000,'ha088ff77,'h002033e0,SPR,8192,-1);
+ affine_case(16,16,37,26,-32768,10000,30000,-4500,3000,50000,'hffffffff,32'h80000000|(4<<24),SPR,256|8192,0);
+ affine_case(48,64,130,70,-65536,-65536,32768,12000,-3000,65536,'hfffedecc,'h00010203,'h00800ff0,256|8192,1);
  // Periodic grid spans multiple wraps and both signs; no destination reads for gaps.
  wr('h54,0);mem[idx(SPR)]=32'hff8a6814;mem[idx(SPR+4)]=0;
  affine_case(2,1,211,71,-97000,803000,119000,-43000,25000,87000,'h81237ab1,'h40000000,SPR,256,3);

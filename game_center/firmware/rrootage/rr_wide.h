@@ -91,13 +91,30 @@ static inline int64_t rr_fix_mul(int64_t a, int64_t b)
     int neg = ((a < 0) != (b < 0));
     uint64_t ua = (uint64_t)(a < 0 ? -a : a);
     uint64_t ub = (uint64_t)(b < 0 ? -b : b);
-    rr_u128v p = rr_u128_mul(ua, ub);
+    rr_u128v p;
     rr_u128v t;
     RW_CNT(mul);
     uint64_t q;
+    if ((ua >> 32) == 0) {
+        /* Common: one Q16.48 operand is a small integer/rank. 32x64 instead of
+           the full 4-way 32-bit split (explosion frames do thousands of these). */
+        uint64_t lo = (ua * (ub & 0xffffffffu));
+        uint64_t hi = (ua * (ub >> 32)) + (lo >> 32);
+        lo = (lo & 0xffffffffu) | ((hi & 0xffffffffu) << 32);
+        hi = hi >> 32;
+        p.lo = lo; p.hi = hi;
+    } else if ((ub >> 32) == 0) {
+        uint64_t lo = (ub * (ua & 0xffffffffu));
+        uint64_t hi = (ub * (ua >> 32)) + (lo >> 32);
+        lo = (lo & 0xffffffffu) | ((hi & 0xffffffffu) << 32);
+        hi = hi >> 32;
+        p.lo = lo; p.hi = hi;
+    } else {
+        p = rr_u128_mul(ua, ub);
+    }
     t.lo = p.lo + ((uint64_t)1 << 47);
     t.hi = p.hi + ((t.lo < p.lo) ? 1u : 0u);
-    q = (t.hi << 16) | (t.lo >> 48);                 /* 128 位 >> 48 */
+    q = (t.hi << 16) | (t.lo >> 48);
     return (int64_t)(neg ? -(int64_t)q : (int64_t)q);
 }
 
@@ -159,6 +176,55 @@ static inline int64_t rr_grad_q112(int64_t dy, int64_t dx)
 }
 
 /* caller 侧计数器（rr_grad_q112 在 gap 里被调） */
+
+/* ---- QMTH APB leaf (rtl/qmath.v) : optional accel for bml_f_mul/div ----
+ *
+ * 宿主测试（tests/test_rrootage.c）也定义 RR_BOARD —— 它要的是板端的定点语义，
+ * 但进程里没有 APB，读下面这段 MMIO 会直接 SEGV，所以 RR_HOST_TEST 下整个叶子
+ * 退化成"不存在"：bml_f_mul/bml_f_div 于是走软件实现，那正是宿主测试要验的
+ * 参考路径（QMTH 与它逐位一致，由板端 qmth_selftest 负责证）。
+ * RR_NO_QMTH（build_firmware 的同名环境变量）同样把叶子编掉：同一个 bit 下
+ * 做 QMTH 开/关的 A/B，结果逐位相同，只差速度。 */
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST) && !defined(RR_NO_QMTH)
+#define RR_QMTH_LEAF 1
+#endif
+
+#ifdef RR_QMTH_LEAF
+#ifndef REG
+#define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#endif
+#define QMTH(o) REG(0xF8100500u + (o))
+static inline int rr_qmth_present(void)
+{
+    static int cached = -1;
+    if (cached < 0) cached = (QMTH(0x00) == 0x31544D51u) ? 1 : 0;
+    return cached;
+}
+static inline int64_t rr_qmth_op(int64_t a, int64_t b, uint32_t op)
+{
+    QMTH(0x08) = (uint32_t)a;
+    QMTH(0x0c) = (uint32_t)((uint64_t)a >> 32);
+    QMTH(0x10) = (uint32_t)b;
+    QMTH(0x14) = (uint32_t)((uint64_t)b >> 32);
+    QMTH(0x04) = op;
+    while (QMTH(0x18) & 1u) { }
+    {
+        uint32_t lo = QMTH(0x1c);
+        uint32_t hi = QMTH(0x20);
+        return (int64_t)(((uint64_t)hi << 32) | lo);
+    }
+}
+
+#else  /* 宿主测试：没有 APB */
+
+static inline int rr_qmth_present(void) { return 0; }
+static inline int64_t rr_qmth_op(int64_t a, int64_t b, uint32_t op)
+{
+    (void)a; (void)b; (void)op;
+    return 0;
+}
+
+#endif /* RR_QMTH_LEAF */
 
 #else  /* PC：原样 __int128 */
 

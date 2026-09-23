@@ -105,6 +105,7 @@ uint32_t background_pipeline;
 uint32_t read_pipe2;            /* RDP2: two outstanding affine background reads */
 uint32_t no_midfence=1;         /* 1: non-blocking phase samples keep the 16-deep ordered queue saturated */
 uint32_t write_pipe2;           /* WRP2: two outstanding non-fill write bursts */
+uint32_t dual_sample;           /* flag13: affine sampler issues two pixels per clock */
 static uint32_t cfg_shadow[37] KDDR,cfg_valid[2] KDDR;   /* legacy APB cfg path only; ring DMA bypasses it */
 static uint32_t affine_dirty;
 /* Call after fenced CPU texture uploads. Reloading any affine texture clears
@@ -123,6 +124,16 @@ __attribute__((section(".text.ddr"))) void blit_textures_changed(void){affine_di
    from blocking on the engine during command-heavy scenes (rRootage); the
    array is NOLOAD and lives in the 5 MiB DDR window with the application. */
 #define RING_SLOTS 64u                 /* mask = SLOTS-1; matches RING_SLOTS_HW */
+/* Software back-pressure limit. The hardware ring is 64 slots; lowering this
+   only makes the CPU stall sooner, which is a safe way to measure how much the
+   remaining ring wait costs before paying for a deeper ring in RTL. */
+uint32_t ring_sw_slots=RING_SLOTS;
+/* How many commands are batched before the tail is published to the fetcher.
+   This used to equal the ring size (64), which meant the engine stayed idle
+   until the CPU had produced a whole ring - about 2.5 ms of the frame - and it
+   also deadlocked any software limit below the ring size. Publishing every 16
+   commands costs one extra whole-cache flush per batch (~1.3 us measured). */
+uint32_t ring_publish=64u;  /* 1 flush/64 cmds; 16 was 4x more full-cache writebacks on explosion frames */
 static uint32_t ring_buf[RING_SLOTS][1024]
  __attribute__((section(".ddr_bss"),aligned(4096)));
 /* Ring bookkeeping and the command counter are read-modify-written once per
@@ -188,6 +199,9 @@ __attribute__((section(".text.ddr"))) void blit_queue_init(void) {
  background_pipeline=B(0xa0)==0x42475031u;
  read_pipe2=B(0xa8)==0x52445032u;   /* RDP2 present: default to two-in-flight */
  write_pipe2=B(0xac)==0x57525032u;  /* WRP2 present: default to two outstanding writes */
+ /* Flag13 is ignored by older bitstreams, so enabling it unconditionally is
+    backward compatible: a bit without the dual sampler behaves as before. */
+ dual_sample=1;
  row_pipeline=B(0x9c)==0x50495034u;
  affine_present=B(0x4c)==0x41464631u;affine_dirty=1;cfg_valid[0]=cfg_valid[1]=0;
  queue_present=B(0x50)==0x51424c31u;
@@ -238,7 +252,9 @@ void blit_batch_end(void){blit_fence();queue_batch=0;}
    never overwritten while in flight. This wait overlaps engine execution. */
 __attribute__((section(".text.ddr")))
 static uint32_t* ring_slot(void){
- if(r_submitted-r_reclaimed >= RING_SLOTS){
+ uint32_t limit=ring_sw_slots?ring_sw_slots:RING_SLOTS;
+ if(limit>RING_SLOTS)limit=RING_SLOTS;
+ if(r_submitted-r_reclaimed >= limit){
   uint32_t t=tick();
   ring_stalls++;
   /* The readable progress counter is the only value that must be polled
@@ -247,7 +263,7 @@ static uint32_t* ring_slot(void){
      two reader accesses plus a timer read per spin dominated the stall).
      Keep the fault and timeout checks, but sample them every 8th spin. */
   uint32_t spins=0;
-  while(r_submitted-r_reclaimed >= RING_SLOTS){
+  while(r_submitted-r_reclaimed >= limit){
    uint32_t done=B(0x64)-r_base;
    if(done>r_reclaimed)r_reclaimed=done;
    if(!(++spins&7u)){
@@ -265,7 +281,9 @@ static uint32_t* ring_slot(void){
 __attribute__((section(".text.ddr")))
 static void ring_commit(void){
  r_submitted++;
- if((r_submitted & (RING_SLOTS-1u))==0u){
+ uint32_t pub=ring_publish?ring_publish:RING_SLOTS;
+ if(pub>RING_SLOTS)pub=RING_SLOTS;
+ if((r_submitted & (pub-1u))==0u){
   uint32_t t=tick();
   sync_cache(); barrier();
   B(0xb4)=r_submitted; barrier();
@@ -312,9 +330,10 @@ static void ring_emit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t t
  uint32_t stride=fb==TILE_BASE?TILE_STRIDE:STRIDE;
  uint32_t flags=(affine_uncached||affine_dirty)?256u:0u;
  flags|=row_pipeline?0u:512u;
- flags|=background_pipeline?0u:1024u;
- flags|=read_pipe2?2048u:0u;
- flags|=write_pipe2?4096u:0u;
+  flags|=background_pipeline?0u:1024u;
+  flags|=read_pipe2?2048u:0u;
+  flags|=write_pipe2?4096u:0u;
+  flags|=dual_sample?8192u:0u;
  uint32_t* s=ring_slot();
  s[0]=4u;s[1]=src;s[2]=fb+a->y*stride+a->x*4u;s[3]=a->w;s[4]=a->h;
  s[5]=0u;s[6]=stride;s[7]=0u;s[8]=0u;s[9]=flags;s[10]=burst_cap;
@@ -428,6 +447,45 @@ void blit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t
  cfg(0x7c,(uint32_t)a->du);cfg(0x80,(uint32_t)a->dv);cfg(0x84,(uint32_t)a->ru);cfg(0x88,(uint32_t)a->rv);
  cfg(0x8c,tint);cfg(0x90,add);
  blit(4,src,fb+a->y*stride+a->x*4u,a->w,a->h,0,stride,0,0,(affine_uncached||affine_dirty)?256u:0u);affine_dirty=0;
+}
+/* 标量版 affine 提交：适配层已经把矩形和矩阵映射好了，不必再经过 Affine 结构
+   体（那是一次"写内存再读回"）。rRootage 每条命令都要走这里，而在这颗核上
+   每次访存约 11 个周期，省掉的往返直接变成帧率。 */
+__attribute__((section(".text.ddr")))
+void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,
+                         int32_t u,int32_t v,int32_t du,int32_t dv,int32_t ru,int32_t rv,
+                         uint32_t twth,uint32_t tint,uint32_t add){
+ if(tile_recording){
+  Affine a;
+  a.x=(uint16_t)x;a.y=(uint16_t)y;a.w=(uint16_t)w;a.h=(uint16_t)h;
+  a.u=u;a.v=v;a.du=du;a.dv=dv;a.ru=ru;a.rv=rv;
+  a.tw=(uint16_t)(twth&0xffffu);a.th=(uint16_t)(twth>>16);
+  if(tile_record_affine(src,fb,&a,tint,add))return;
+ }
+ {
+  uint32_t stride=fb==TILE_BASE?TILE_STRIDE:STRIDE;
+  if(queue_present&&ring_present&&ring_on){
+   uint32_t flags=(affine_uncached||affine_dirty)?256u:0u;
+   flags|=row_pipeline?0u:512u;
+   flags|=background_pipeline?0u:1024u;
+   flags|=read_pipe2?2048u:0u;
+   flags|=write_pipe2?4096u:0u;
+   flags|=dual_sample?8192u:0u;
+   uint32_t* s=ring_slot();
+   s[0]=4u;s[1]=src;s[2]=fb+y*stride+x*4u;s[3]=w;s[4]=h;
+   s[5]=0u;s[6]=stride;s[7]=0u;s[8]=0u;s[9]=flags;s[10]=burst_cap;
+   s[11]=twth;
+   s[12]=(uint32_t)u;s[13]=(uint32_t)v;s[14]=(uint32_t)du;s[15]=(uint32_t)dv;
+   s[16]=(uint32_t)ru;s[17]=(uint32_t)rv;s[18]=tint;s[19]=add;
+   ring_commit(); blit_cmds++; affine_dirty=0;
+   if(!queue_batch)blit_fence();
+   return;
+  }
+  cfg(0x70,twth);cfg(0x74,(uint32_t)u);cfg(0x78,(uint32_t)v);
+  cfg(0x7c,(uint32_t)du);cfg(0x80,(uint32_t)dv);cfg(0x84,(uint32_t)ru);cfg(0x88,(uint32_t)rv);
+  cfg(0x8c,tint);cfg(0x90,add);
+  blit(4,src,fb+y*stride+x*4u,w,h,0,stride,0,0,(affine_uncached||affine_dirty)?256u:0u);affine_dirty=0;
+ }
 }
 /* Runtime A/B switch for the DDR command ring. Drains the active path and
    re-bases the producer/consumer indices so the two submit paths never mix. */

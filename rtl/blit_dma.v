@@ -2,6 +2,7 @@
 // Efinity GUI can retain an older XML file list across external source edits.
 `include "rtl/sprite_cache.v"
 `include "rtl/sprite_tint.v"
+`include "rtl/efx_bram_sdp.v"
 `timescale 1ns/1ps
 // ARGB8888 blit engine v2: APB3 commands, AXI4 INCR bursts, ping-pong block buffers.
 // DMA is restricted to reserved DDR 0x00100000..0x004fffff. COPY/BLEND are non-overlapping.
@@ -97,12 +98,17 @@ always @* begin
  for(integer j=3;j>=0;j=j-1)if(b_bg_request[j])begin bg_found=1;bg_selected=j;end
 end
 reg b_copy[0:3];reg w_copy;
-wire tex_ready,tex_error,tex_valid,tint_valid;
-wire [31:0] tex_pixel,tint_pixel,cache_hits,cache_misses;
+wire tex_ready,tex_error,tex_valid,tex_valid_b,tint_valid,tint_valid_b;
+wire [31:0] tex_pixel,tex_pixel_b,tint_pixel,tint_pixel_b,cache_hits,cache_misses;
 wire [31:0] tex_araddr;wire [7:0] tex_arlen;
 wire tex_arvalid,tex_rready;
 wire cache_loading=(state==CACHE_START)||(state==CACHE_WAIT);
-wire sample_feed=(state==RUN)&&(r_state==R_SAMPLE)&&(r_index<r_beats);
+// cfg_flags[13]: dual sampler -- two texture pixels (and two tint results)
+// per clock. Grid mode stays single-issue. Odd tail of a block issues only A.
+wire sample_room  = (r_index < r_beats);
+wire sample_room2 = (r_index + 9'd1) < r_beats;
+wire sample_feed   = (state==RUN) && (r_state==R_SAMPLE) && sample_room;
+// dual_sample assigned below, after grid_mode is declared.
 // Procedural keyed grid: reuse the affine coordinate accumulators and the
 // texture cache's two-pixel [line, transparent] cell. Periods and half-pixel
 // thresholds match rRootage BG3; each layer stays an ordinary ordered command.
@@ -115,15 +121,33 @@ wire grid_hit=(grid_u<{6'b0,cfg_tint[15:0]}) ||
               (grid_v>=(21'd0-{5'b0,cfg_tint[31:16]}));
 wire [31:0] cache_u=grid_mode?(grid_hit?32'd0:32'h00010000):sample_u;
 wire [31:0] cache_v=grid_mode?32'd0:sample_v;
+// Second sample sits one source step (+du,+dv) ahead of A.
+wire signed [31:0] sample_u_b = sample_u + $signed(cfg_du);
+wire signed [31:0] sample_v_b = sample_v + $signed(cfg_dv);
+wire grid_hit_b=(sample_u_b[21:0]<{6'b0,cfg_tint[15:0]}) ||
+                (sample_u_b[21:0]>=(22'd0-{6'b0,cfg_tint[15:0]})) ||
+                (sample_v_b[20:0]<{5'b0,cfg_tint[31:16]}) ||
+                (sample_v_b[20:0]>=(21'd0-{5'b0,cfg_tint[31:16]}));
+wire [31:0] cache_u_b = grid_mode?(grid_hit_b?32'd0:32'h00010000):sample_u_b;
+wire [31:0] cache_v_b = grid_mode?32'd0:sample_v_b;
+// Grid BG uses the same 2-issue path (two UV lookups per clock).
+wire dual_sample = affine && cfg_flags[13];
+wire sample_feed_b = sample_feed && dual_sample && sample_room2;
 sprite_cache texture_cache(
  .clk(clk),.reset(reset),.start(state==CACHE_START),.force_reload(cfg_flags[8]),
  .source(cfg_src),.width(cfg_tex[6:0]),.height(cfg_tex[22:16]),
  .ready(tex_ready),.error(tex_error),.hits(cache_hits),.misses(cache_misses),
  .araddr(tex_araddr),.arlen(tex_arlen),.arvalid(tex_arvalid),.arready(m_arready),
  .rdata(m_rdata),.rresp(m_rresp),.rlast(m_rlast),.rvalid(m_rvalid&&cache_loading),.rready(tex_rready),
- .sample_valid(sample_feed),.sample_u(cache_u),.sample_v(cache_v),.pixel_valid(tex_valid),.pixel(tex_pixel));
+ .sample_valid(sample_feed),.sample_u(cache_u),.sample_v(cache_v),
+ .sample_valid_b(sample_feed_b),.sample_u_b(cache_u_b),.sample_v_b(cache_v_b),
+ .pixel_valid(tex_valid),.pixel(tex_pixel),
+ .pixel_valid_b(tex_valid_b),.pixel_b(tex_pixel_b));
 sprite_tint shade(.clk(clk),.reset(reset),.valid(tex_valid),.pixel(tex_pixel),
  .tint(grid_mode?32'hffffffff:cfg_tint),.add(grid_mode?32'd0:cfg_add),.out_valid(tint_valid),.out_pixel(tint_pixel));
+sprite_tint shade_b(.clk(clk),.reset(reset),.valid(tex_valid_b),.pixel(tex_pixel_b),
+ .tint(grid_mode?32'hffffffff:cfg_tint),.add(grid_mode?32'd0:cfg_add),
+ .out_valid(tint_valid_b),.out_pixel(tint_pixel_b));
 wire busy = state != IDLE;
 wire access = psel && penable;
 wire write = access && pwrite && !pslverror;
@@ -158,14 +182,16 @@ reg [31:0] rd_blocks;
 reg [8:0] b_beats [0:3];
 reg [31:0] b_dst [0:3];
 reg b_last [0:3], b_valid [0:3], b_busy [0:3];
-(* ram_style = "block" *) reg [31:0] fifo [0:1023];   // {buf,index}: foreground/source pixels
-(* ram_style = "block" *) reg [31:0] dfifo [0:1023];  // {buf,index}: background/dst pixels (blend)
-
-// One physical foreground write port shared by DDR and affine sampler.
-// Separate procedural writes infer a multi-port register array in Efinity.
-wire fg_write=state==RUN&&((r_state==R_SRC_RD&&m_rvalid)||(r_state==R_SAMPLE&&tint_valid));
-wire [9:0] fg_address={r_buf,affine?sample_received[7:0]:r_index[7:0]};
-always @(posedge clk)if(fg_write)fifo[fg_address]<=affine?tint_pixel:m_rdata;
+// {buf,index} pixel stores, split into even/odd 32-bit banks so the dual
+// sampler can retire two pixels per clock (one write port per bank). Strict
+// FIFO order across the 4 row-blocks is preserved: logical index i lives in
+// bank i[0] at word {buf,i[8:1]}. Reads are registered (prefetch one early).
+wire fg_write_a=state==RUN&&((r_state==R_SRC_RD&&m_rvalid)||(r_state==R_SAMPLE&&tint_valid));
+wire fg_write_b=state==RUN&&(r_state==R_SAMPLE)&&tint_valid_b;
+wire [8:0] fg_idx_a = affine ? sample_received        : r_index;
+wire [8:0] fg_idx_b = affine ? (sample_received+9'd1) : r_index;
+wire [31:0] fg_wdata_a = affine ? tint_pixel   : m_rdata;
+wire [31:0] fg_wdata_b = tint_pixel_b;
 
 // ---- write engine ----
 reg [8:0] w_index;
@@ -225,7 +251,8 @@ assign m_bready= wpipe ? (state==RUN) : (w_state==W_WB);
 assign m_rready=cache_loading?tex_rready:(affine ? bg_rx_active : ((r_state==R_BG_RD)||(r_state==R_SRC_RD)));
 wire [8:0] bg_index=affine?bg_rx_idx:r_index;
 wire bg_write=state==RUN&&m_rvalid&&(affine?bg_rx_active:r_state==R_BG_RD);
-always @(posedge clk)if(bg_write)dfifo[{affine?bg_rx_buf:r_buf,bg_index[7:0]}]<=m_rdata;
+// bg_index already exists above (affine?bg_rx_idx:r_index)
+wire [8:0] bg_address={affine?bg_rx_buf:r_buf,bg_index[7:1]};
 
 
 // ---- pixel operator: the single source of truth for per-pixel math ----
@@ -240,10 +267,52 @@ assign m_fill_color=w_color;
 // The low RGB bytes retain Kit's additive tint semantics.
 wire [2:0] op_sel = (cfg_op==1) ? 3'd0 : ((cfg_op==2)||(affine&&w_copy)) ? 3'd1 :
                     (affine&&cfg_add[31]) ? cfg_add[26:24] : 3'd2;
-wire [9:0] src_idx = {w_buf, w_index[7:0]};
-wire [31:0] op_src = (cfg_op==1) ? 32'b0 : fifo[src_idx];
-wire [31:0] op_dst = ((cfg_op==3)||(affine&&!w_copy)) ? dfifo[src_idx] : 32'b0;
+// Prefetch: IP read is registered, so present the address of the pixel that
+// must appear on op_src/op_dst next cycle. W_WA primes index 0; each accepted
+// beat primes index+1. Backpressure holds the current address.
 wire op_in_valid = (w_state==W_WD) && !solid_op && (w_index < w_beats);
+wire consuming = op_in_valid && op_in_ready;
+wire [8:0] pref_idx = (w_state==W_WA) ? 9'd0 :
+                      consuming      ? (w_index + 9'd1) : w_index;
+wire [8:0] src_idx = {w_buf, pref_idx[7:1]};
+wire pref_re = (w_state==W_WA) || (w_state==W_WD && !solid_op);
+reg pref_bank_q;
+always @(posedge clk) if(pref_re) pref_bank_q <= pref_idx[0];
+wire [31:0] fg_e_q,fg_o_q,bg_e_q,bg_o_q;
+wire fg_we_e = fg_write_a && !fg_idx_a[0] || fg_write_b && !fg_idx_b[0];
+wire fg_we_o = fg_write_a &&  fg_idx_a[0] || fg_write_b &&  fg_idx_b[0];
+wire bg_we_e = bg_write && !bg_index[0];
+wire bg_we_o = bg_write &&  bg_index[0];
+wire [8:0] fg_addr_e = (fg_write_b && !fg_idx_b[0]) ?
+                       {r_buf,fg_idx_b[7:1]} : {r_buf,fg_idx_a[7:1]};
+wire [8:0] fg_addr_o = (fg_write_b &&  fg_idx_b[0]) ?
+                       {r_buf,fg_idx_b[7:1]} : {r_buf,fg_idx_a[7:1]};
+wire [31:0] fg_data_e = (fg_write_b && !fg_idx_b[0]) ? fg_wdata_b : fg_wdata_a;
+wire [31:0] fg_data_o = (fg_write_b &&  fg_idx_b[0]) ? fg_wdata_b : fg_wdata_a;
+efx_bram_sdp #(.WIDTH(32),.AW(9),.COLW(16)) u_fg_even(
+ .clk(clk),.rclk(clk),
+ .we(fg_we_e),.we_byte(4'hf),.waddr(fg_addr_e),.wdata(fg_data_e),
+ .re(pref_re),.raddr(src_idx),.rdata(fg_e_q)
+);
+efx_bram_sdp #(.WIDTH(32),.AW(9),.COLW(16)) u_fg_odd(
+ .clk(clk),.rclk(clk),
+ .we(fg_we_o),.we_byte(4'hf),.waddr(fg_addr_o),.wdata(fg_data_o),
+ .re(pref_re),.raddr(src_idx),.rdata(fg_o_q)
+);
+efx_bram_sdp #(.WIDTH(32),.AW(9),.COLW(16)) u_bg_even(
+ .clk(clk),.rclk(clk),
+ .we(bg_we_e),.we_byte(4'hf),.waddr(bg_address),.wdata(m_rdata),
+ .re(pref_re),.raddr(src_idx),.rdata(bg_e_q)
+);
+efx_bram_sdp #(.WIDTH(32),.AW(9),.COLW(16)) u_bg_odd(
+ .clk(clk),.rclk(clk),
+ .we(bg_we_o),.we_byte(4'hf),.waddr(bg_address),.wdata(m_rdata),
+ .re(pref_re),.raddr(src_idx),.rdata(bg_o_q)
+);
+wire [31:0] fifo_q  = pref_bank_q ? fg_o_q : fg_e_q;
+wire [31:0] dfifo_q = pref_bank_q ? bg_o_q : bg_e_q;
+wire [31:0] op_src = (cfg_op==1) ? 32'b0 : fifo_q;
+wire [31:0] op_dst = ((cfg_op==3)||(affine&&!w_copy)) ? dfifo_q : 32'b0;
 wire op_in_last = (w_index==w_beats-9'd1);
 wire op_in_ready, op_out_valid, op_out_write, op_out_last;
 wire [31:0] op_out_pixel;
@@ -476,12 +545,28 @@ always @(posedge clk) begin
       end else if(r_index<255) r_index<=r_index+1;
      end
      R_SAMPLE:begin
-      if(sample_feed)begin r_index<=r_index+1'b1;sample_u<=sample_u+$signed(cfg_du);sample_v<=sample_v+$signed(cfg_dv);end
+      if(sample_feed)begin
+       if(sample_feed_b)begin
+        r_index<=r_index+2'd2;
+        sample_u<=sample_u+$signed(cfg_du)+$signed(cfg_du);
+        sample_v<=sample_v+$signed(cfg_dv)+$signed(cfg_dv);
+       end else begin
+        r_index<=r_index+1'b1;
+        sample_u<=sample_u+$signed(cfg_du);
+        sample_v<=sample_v+$signed(cfg_dv);
+       end
+      end
       if(tint_valid)begin
-
-       sample_received<=sample_received+1'b1;
+       sample_received<=sample_received+(tint_valid_b?2'd2:2'd1);
        if(tint_pixel[31:24]!=0)sample_nonzero<=1;
        if(tint_pixel[31:24]!=0 && (tint_pixel[31:24]!=255 || (cfg_add[31] && cfg_add[26:24]>=4)))begin
+        sample_partial<=1;
+        if(!sample_partial&&!r_fatal)b_bg_request[r_buf]<=1;
+       end
+      end
+      if(tint_valid_b)begin
+       if(tint_pixel_b[31:24]!=0)sample_nonzero<=1;
+       if(tint_pixel_b[31:24]!=0 && (tint_pixel_b[31:24]!=255 || (cfg_add[31] && cfg_add[26:24]>=4)))begin
         sample_partial<=1;
         if(!sample_partial&&!r_fatal)b_bg_request[r_buf]<=1;
        end
