@@ -54,10 +54,13 @@ const BmlParser* foe_barrage(int idx);
 int foe_barrage_count(void);
 
 /* ---- foe 池 ---- */
-/* Hot fields first (64 B): foe_move_all touches these every tick. The 224 B
-   record lives in DDR with a 4 KiB 1-way D-cache — a cold field first made
-   every live bullet cost ~7 line fills per scan (66 ms foe section on
-   explosion frames). Cold morph/rank/BML ids sit after. */
+/* Hot fields first: foe_move_all + drawBullets touch these every tick/frame.
+   The 224 B record lives in DDR with a 4 KiB 1-way D-cache — cold-first cost
+   ~7 line fills per scan. Draw used to read morphBulletShape/Size[] in the cold
+   tail every bullet (fixed scene: bullet section 28 ms vs shape+angmath+push
+   7.6 ms — the missing ~20 ms was this loop: get_deg + 2 float divs + cold
+   morph* loads, outside d2_shape's timers). bshape/bsize are the *active*
+   appearance, kept in sync with morphBullet*[shapeType] — same values, hot. */
 typedef struct Foe {
     int spc;
     int x, y;            /* pos  */
@@ -69,6 +72,14 @@ typedef struct Foe {
     int cnt, cntTotal, slowMvCnt;
     fix_t speedRank;
     int color, shapeType, fireCnt;
+    int   bshape;        /* = morphBulletShape[shapeType] */
+    fix_t bsize;         /* = morphBulletSize[shapeType]  */
+    float bsize_f;       /* = (float)bsize * 2^-48, cached at spawn.
+                          * qd_of() does int64->float which is a *soft* call
+                          * on RV32IMFD (fcvt.s.w only, no fcvt.s.l). Doing it
+                          * once per spawn instead of once per draw per frame
+                          * is bit-identical (same expression) and removes
+                          * ~1000 soft converts/frame at 1000 bullets. */
 
     fix_t rank;
     int morphCnt, morphHalf, morphType;
@@ -123,6 +134,10 @@ Foe* foe_add_battery(int x, int y, fix_t rank, int d, int spd, int xReverse,
 /* 每帧：跑 cmd->run()、移动、慢速/越界移除。返回存活 foe 数。 */
 int foe_move_all(int tick);
 int foe_count_alive(void);   /* 场上子弹数（不含 battery）——日志/密度核对用 */
+/* 该槽是否还有未结束的 BML impl（诊断计数用；0 = 无 cmd 或已 end） */
+int foe_cmd_live(int idx);
+/* foe_move_all 分段墙钟（CLINT ticks）：bml=命令解释，mv=移动+碰撞+出界 */
+extern uint32_t g_foe_t_bml, g_foe_t_mv;
 
 /* 可选的 foe×自机 交互回调（IKA 吸收同色弹 / GW 反射）。返回 1 = 该弹被吃掉，
  * foe_move_all 负责移除它。独立工具（boss_sim/fix_driver）不设置即为 NULL。 */

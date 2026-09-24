@@ -128,7 +128,7 @@ def build(init=False, rr_prof=False):
     if os.environ.get('RR_PERF'):
         rr_prof_opts += ['-DRR_PERF_REPLAY']
     rr_opts += rr_prof_opts
-    for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format']:
+    for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format','rr_bench']:
         game_center_sources.append((rr+'/'+n+'.c',rr_opts,'rr_'+n+'.o'))
     game_center_sources.append((rr+'/rr_port.c', [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))
     objs=[]

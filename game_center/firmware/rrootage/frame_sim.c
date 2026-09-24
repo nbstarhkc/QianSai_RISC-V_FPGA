@@ -450,9 +450,9 @@ static void render_frame(void)
         Foe* fe = &foes[i];
         if (!foe_live_flag[i] || fe->spc == BATTERY) continue;
         d2_shape((float)fe->x / FIELD_SCREEN_RATIO, -(float)fe->y / FIELD_SCREEN_RATIO,
-                 QD(fe->morphBulletSize[fe->shapeType]),
+                 fe->bsize_f,
                  1023 - get_deg(fe->x - fe->px, fe->y - fe->py), fe->cnt,
-                 fe->morphBulletShape[fe->shapeType], fe->color % BULLET_COLOR_NUM);
+                 fe->bshape, fe->color % BULLET_COLOR_NUM);
     }
     SEC(5);
     /* drawBossState（原版只在 IN_GAME / STAGE_CLEAR 画） */

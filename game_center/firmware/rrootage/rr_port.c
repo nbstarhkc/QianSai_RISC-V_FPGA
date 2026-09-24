@@ -2,6 +2,7 @@
 #include "game.h"
 #include "gc_common.h"
 #include "rr_board.h"
+#include "rr_bench.h"
 #include "atlas_table.h"
 #include "barrage_table.h"
 #include "rr_fastmath.h"   /* 诊断：量 fsqrt.d 与整数开方的实际周期 */
@@ -138,6 +139,7 @@ void rr_diag_key(char c){
     case 'o': rr_diag_nosplit^=1; rr_printf("[rr] nosplit=%d\n",rr_diag_nosplit); break;
     /* 't' A/Bs the RTL dual sampler (flag13) inside one boot. */
     case 't': dual_sample^=1u; rr_printf("[rr] dual_sample=%u\n",dual_sample); break;
+    case 'y': rr_bench_stop(); break;
     case 'b':
         rr_diag_ab++;
         if(rr_diag_ab>=(int)(sizeof(ab_pairs)/sizeof(ab_pairs[0])))rr_diag_ab=-1;

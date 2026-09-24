@@ -502,6 +502,19 @@ static void runner_setup(int idx)
     r->get_bullet_speed_y = cb_speed_y;
 }
 
+/* Active appearance must track shapeType (draw reads bshape/bsize, not the
+   cold arrays). Same numbers as morphBullet*[shapeType] — bit-identical. */
+static inline void foe_sync_appearance(Foe* fe)
+{
+    int t = fe->shapeType;
+    if (t < 0) t = 0;
+    if (t >= BULLET_TYPE_NUM) t = BULLET_TYPE_NUM - 1;
+    fe->bshape = fe->morphBulletShape[t];
+    fe->bsize = fe->morphBulletSize[t];
+    /* same expression as frame_sim qd_of — must stay in lockstep for bit-identity */
+    fe->bsize_f = (float)fe->bsize * (1.0f / 281474976710656.0f);
+}
+
 /* foe.cc: *fe = *foe; 再覆盖出生字段 */
 static void copy_spawn(Foe* fe, Foe* parent, int d, int spd, int color)
 {
@@ -539,6 +552,7 @@ static void copy_spawn(Foe* fe, Foe* parent, int d, int spd, int color)
     fe->d = d; fe->spd = spd;
     fe->color = color;
     fe->shapeType = 2;
+    foe_sync_appearance(fe);
     /* foe.cc: IKA 模式下弹色收敛到 0/1，自机才能靠换色吸收（含 &1 收尾） */
     if (mode == IKA_MODE) {
         switch (fe->ikaType) {
@@ -569,13 +583,14 @@ static void add_foe_normal(Foe* parent, int d, int spd, int color)
          * （索引跨 parser 越界，实测在 tick ~1006 段错误）。 */
         fe->barrage = fe->morphBarrage[idx];
         mp = foe_barrage(fe->barrage);
-        if (!mp) { foe_mark(fe, BULLET); fe->shapeType = 2; return; }
+        if (!mp) { foe_mark(fe, BULLET); fe->shapeType = 2; foe_sync_appearance(fe); return; }
         idx = foe_index_of(fe);
         runner_setup(idx);
         cmd_init_top(&g_cmd[idx], idx, mp);
         g_cmd_used[idx] = 1;
         foe_mark(fe, ACTIVE_BULLET);
         fe->shapeType = (fe->morphCnt > 0) ? 0 : 1;
+        foe_sync_appearance(fe);
         if (fe->limiter) fe->limiter->cnt++;
         return;
     }
@@ -601,6 +616,7 @@ static void add_foe_active(Foe* parent, int d, int spd, int color, const BmlStat
     g_cmd_used[idx] = 1;
     foe_mark(fe, ACTIVE_BULLET);
     fe->shapeType = (fe->morphCnt > 0) ? 0 : 1;
+    foe_sync_appearance(fe);
     if (fe->limiter) fe->limiter->cnt++;
 }
 
@@ -668,6 +684,39 @@ int foe_count_alive(void)
     return n;
 }
 
+uint32_t g_foe_t_bml, g_foe_t_mv;
+/* Profiling clock. NEVER call blit2_hal_tick on the host oracle.
+ *
+ * ROOT CAUSE (desc_hash 81b3d2084fa82a52 -> 43c25cd942d1989f):
+ *   tests/gc_host.h:  uint32_t tick(void) { return ++host_time; }
+ *   rr_port.c:        blit2_hal_tick() -> tick()
+ *   test_rrootage.py compiles with **both** -DRR_BOARD and -DRR_HOST_TEST.
+ *   Timing foe_move_all therefore incremented the *simulated* CLINT on every
+ *   probe. rr_loop's `delta = now - previous` grew => more logic steps per
+ *   display frame => different bullet trajectory => command stream changed
+ *   from stage 3 (first stage with live BML/morph).
+ *   On the real board blit2_hal_tick *reads* mtime and is side-effect free.
+ *   Gate on !RR_HOST_TEST — RR_BOARD alone is not enough.
+ */
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+#define FOE_PROF_TICK() blit2_hal_tick()
+#else
+#define FOE_PROF_TICK() (0u)
+#endif
+
+int foe_cmd_live(int idx)
+{
+    Cmd* c;
+    int k, n = 0;
+    if (idx < 0 || idx >= FOE_MAX) return 0;
+    if (!foe_live_flag[idx] || !g_cmd_used[idx]) return 0;
+    c = &g_cmd[idx];
+    if (c->count < 1 || c->count > CMD_MAX_IMPL) return 0;
+    for (k = 0; k < c->count; k++)
+        if (!bml_impl_is_end(&c->impls[k])) n++;
+    return n;
+}
+
 void foe_clear_zako(void)
 
 {
@@ -699,10 +748,12 @@ int foe_move_all(int tick)
         if (g_cmd_used[i]) {
             Cmd* c = &g_cmd[i];
             int k;
+            uint32_t t_b0 = FOE_PROF_TICK();
             if (c->count < 1 || c->count > CMD_MAX_IMPL) {
                 fprintf(stderr, "[foe] BAD Cmd.count=%d idx=%d spc=%d tick=%d\n",
                         c->count, i, fe->spc, tick);
                 g_cmd_used[i] = 0;
+                g_foe_t_bml += FOE_PROF_TICK() - t_b0;
                 continue;
             }
             if (fe->spc == BATTERY && cmd_is_end(c)) {
@@ -711,14 +762,10 @@ int foe_move_all(int tick)
                 /* foe.cc: IKA_ALTERNATE(_SHOT) 的电池换弹幕时翻色 */
                 if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) fe->color ^= 1;
             }
-#ifdef RR_WIDE_PROF
-            {   /* CLINT tick (10 ns). NOT rdcycle: this Sapphire core traps on it
-                 * (illegal instruction -> the game hung at the first combat bullet). */
-                extern uint32_t g_t_vm; uint32_t tv0 = blit2_hal_tick();
-                for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);
-                g_t_vm += blit2_hal_tick() - tv0; }
-#else
             for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);
+            g_foe_t_bml += FOE_PROF_TICK() - t_b0;
+#ifdef RR_WIDE_PROF
+            { extern uint32_t g_t_vm; g_t_vm = g_foe_t_bml; } /* 同一口径，报告用 */
 #endif
             if (fe->spc == NOT_EXIST_TMP) { foe_remove_forced(fe); continue; }
             if (fe->cntTotal < 8 /* LIMITER_VANISH_CNT */ &&
@@ -731,6 +778,8 @@ int foe_move_all(int tick)
             }
         }
 
+        {
+        uint32_t t_m0 = FOE_PROF_TICK();
         fe->cnt++; fe->cntTotal++;
         fe->px = fe->x; fe->py = fe->y;
         {
@@ -766,6 +815,7 @@ int foe_move_all(int tick)
             int amy = fe->my < 0 ? -fe->my : fe->my;
             if (amx + amy < 64 /* SLOW_MOVE */) {
                 if (++fe->slowMvCnt > 60 /* SLOW_MOVE_VANISH_CNT */) {
+                    g_foe_t_mv += FOE_PROF_TICK() - t_m0;
                     foe_remove_forced(fe);
                     continue;
                 }
@@ -775,8 +825,9 @@ int foe_move_all(int tick)
         }
         /* foe.cc: 命中自机 / IKA 吸收 / GW 反射（放在移动之后、越界移除之前）。
          * pipe 开启时位置还在硬件里，碰撞放到 foe_pipe_flush 回写之后，避免改玩法。 */
-        if (g_foe_pipe == 1) continue;   /* nf 在 flush 里数 */
+        if (g_foe_pipe == 1) { g_foe_t_mv += FOE_PROF_TICK() - t_m0; continue; } /* nf 在 flush 里数 */
         if (g_foe_ship_hit && fe->spc != BATTERY && g_foe_ship_hit(fe)) {
+            g_foe_t_mv += FOE_PROF_TICK() - t_m0;
             foe_remove_forced(fe);
             continue;
         }
@@ -785,10 +836,13 @@ int foe_move_all(int tick)
             if (getenv("FOE_TRACE"))
                 fprintf(stderr, "[foe] remove oob idx=%d spc=%d pos=(%d,%d)\n",
                         i, fe->spc, fe->px, fe->py);
+            g_foe_t_mv += FOE_PROF_TICK() - t_m0;
             foe_remove_forced(fe);
             continue;
         }
+        g_foe_t_mv += FOE_PROF_TICK() - t_m0;
         nf++;
+        }
     }
 
     if (g_foe_pipe == 1) nf = foe_pipe_flush(0);

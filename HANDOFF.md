@@ -1,6 +1,46 @@
 # 当前交接：投射物槽位分区修正（2026-09-18 接续）
 
-## 2026-09-23 第三段：BmlImpl 热/冷字段拆分（本段最新，板测待做）
+## 2026-09-23 第四段：固定弹幕压测场景 + 真热点定位（本段最新）
+
+### 固定场景（键 `y`，`rr_bench.c` / `scripts/rr_bench.py`）
+
+12 电池 × 精选弹幕，自机钉在下半场、`invCnt` 无敌，**移动/碰撞/命中全走原版**
+（`player_foe_hit` 仍扫掠判定并吃弹，只有 `player_destroy` 被 invCnt 挡掉——与
+原版无敌帧同路径）。`used=0 lives=99` 为旁证。`RR_BENCH_STEPS=600` 固定步数。
+测量极稳（两次 `bml_us`/`mv_us` 差 0.1%）。
+
+### 热点（~1024 弹，别再凭感觉）
+
+| 项 | 数字 | 证据 |
+| --- | --- | --- |
+| **bullet 绘制** | **25–28 ms/帧**（最大稳定项） | `RRPX`；`bullet_prof` 只盖住 shape+angmath+push≈7.6 ms |
+| 其外 ~17–20 ms | drawBullets 循环 | `get_deg`（可变除）+ 2 次 float 除 + 冷字段，**在 d2_shape 计时之外** |
+| **foe** | p50 8.9 ms/步，w3 24 ms | 拆分：**bml 3.5 + mv 4.0**（平均）；尖峰是 cache |
+| 真活跃 BML | ~5–26 impl/步 | `foe_cmd_live`；按 `spc==ACTIVE` 会数到 334（**僵尸 VM**） |
+| engine | 13–14 ms | `RRP` |
+
+### 已落地（desc_hash 全程 `81b3d2084fa82a52`）
+
+1. Foe 热区增加 `bshape/bsize/bsize_f`（与 `morphBullet*[shapeType]` 位级相同）
+2. 绘制改读热字段 + **float 尺寸缓存到出生**（`qd_of` 的 int64→float 在 RV32
+   是软调用，每帧每弹一次）→ bullet **28→25 ms**
+
+### 必须记住的坑（错了两轮才定位）
+
+**宿主 oracle 的 `tick()` 是 `++host_time`（模拟 CLINT），板端是读 mtime。**
+`test_rrootage` **同时**定义 `RR_BOARD` 和 `RR_HOST_TEST`。在 `foe_move_all` 里
+调 `blit2_hal_tick` 做分段计时 ⇒ 偷走模拟时钟 ⇒ `rr_loop` 的 `delta` 变大 ⇒
+逻辑步数变 ⇒ `desc_hash` 从 stage 3 起漂。门控必须
+`defined(RR_BOARD) && !defined(RR_HOST_TEST)`，**只看 RR_BOARD 不够**。
+当时还误判成 Foe 布局错，白回退一轮——布局/热字段本身是位级安全的。
+
+### 下一刀（未做，按实测排序）
+
+1. drawBullets 循环里 `get_deg` + 2 次 `(float)x/10000`（~17 ms 级）
+2. foe 尖峰 24 ms/步的 cache（1024×224 B 扫）
+3. 引擎 13 ms（双采样后仍在）
+
+## 2026-09-23 第三段：BmlImpl 热/冷字段拆分
 
 针对「每子弹每逻辑步 ~2500 周期」的访存开销，把 `BmlImpl`（~300 B 冷热交错）
 拆成：
@@ -20,8 +60,12 @@
   **`desc_hash=81b3d2084fa82a52 ops=449453444`**（与黄金标准相同，玩法未变）。
 - RTL 回归 **7/7 PASS**（`logs/rtl_hotcold/`）：tb_math_accel / tb_bridge /
   tb_bridge2 / tb_bridge_read / tb_bridge_stream / tb_bridge_wr / tb_perf_apb。
-- **板上最差帧未测**：JTAG/FTDI 当前不可用（见下）。**不能在拿到
-  `rr_peaks.py 8 2 35` 最差 3 帧均值之前下性能结论。**
+- **板测（2026-09-23 恢复 JTAG 后）** `scripts/rr_peaks.py 8 2 35 rr_hotcold_s34`：
+  最差 3 帧均值 **total 71.7k µs / foe 47.9k µs**（弹 364–371，cmds 674–730）。
+  单帧 mx total 80757 / foe 56402。p50 total 28.5k / foe 6.5k。
+  对照文档里 lin_get+原生乘后的「~63k / ~38.5k」：**本次更差，但不能归因于布局**——
+  场次波动已知很大（HANDOFF 多处 foe 60–86 ms 跨场），且无同会话 A/B。
+  **结论：玩法未变（desc_hash 黄金标准）；性能收益未被证明，需同场 A/B 或多次采样。**
 
 ### JTAG/FTDI 阻塞（需人工）
 

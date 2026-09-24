@@ -1,3 +1,4 @@
+#include "rr_bench.h"
 /* Original branch state machine, main's input/present and a bounded clock.
  * The 16 ms game tick and original boss/BulletML/player update order remain. */
 #ifdef RR_HOST_TEST
@@ -23,16 +24,23 @@ int rr_game_main(void)
         uint32_t l0=blit2_hal_tick();
         RrInput in=rr_poll();
         uint32_t l1=blit2_hal_tick();
-        if(in.back) return 0;
+        if(in.back) { rr_bench_stop(); return 0; }
         if(in.ch=='r') { rr_begin_stage(g_actual_stage,g_actual_mode);g_status=ST_INGAME; }
         if(in.ch=='t') { rr_init_title(); }
         /* n/m/j/o/b drive the descriptor-path diagnostics (see rr_board.h). */
         if(in.ch) rr_diag_key(in.ch);
+        if(in.ch=='y'){ rr_bench_start(); g_status=ST_INGAME; }
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
         g_in_dx=((in.pad&2)!=0)-((in.pad&1)!=0);
         g_in_dy=((in.pad&8)!=0)-((in.pad&4)!=0);
         g_in_btn|=(in.rise&16)!=0;g_in_btn2|=(in.rise&32)!=0;
-        player_set_input(g_in_dx,g_in_dy,(in.pad&16)!=0);
+        if(rr_bench_active()){
+            /* 固定场景：自机不动只开火；无敌钉在 invCnt（碰撞仍走 player_foe_hit）。
+             * 每帧重钉是因为 player_move 里有 invCnt--。 */
+            player_set_input(0,0,1);
+            ship.invCnt=0x3fffffff;
+        }
+        else player_set_input(g_in_dx,g_in_dy,(in.pad&16)!=0);
         uint32_t now=blit2_hal_tick(),delta=now-previous;previous=now;
         /* Original foe.cc: interval is 16 ms, raised to 32 when the bullet
            count exceeds processSpeedDownBulletsNum (slow-mo under load).
@@ -122,7 +130,31 @@ int rr_game_main(void)
             }
             SECU(1);
             moveBoss();SECU(2);
-            foe_move_all((int)logic);SECU(3);
+            {
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+                uint32_t ft0=blit2_hal_tick();
+#else
+                uint32_t ft0=0; /* host tick() is ++host_time — do not perturb */
+#endif
+                int nf=foe_move_all((int)logic);
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+                uint32_t ft1=blit2_hal_tick();
+#else
+                uint32_t ft1=0;
+#endif
+                int nimpl=0;
+                for(int bi=0;bi<FOE_MAX;bi++){
+                    /* 只数“还在跑命令”的 impl：ACTIVE_BULLET 在 BML end 后不会改 spc，
+                     * 数 spc 会把僵尸 VM 算进去（实测 334/步 vs 真活跃 ~5）。 */
+                    if(!foe_live_flag[bi]||foes[bi].spc!=ACTIVE_BULLET)continue;
+                    /* g_cmd_used 是 foe_sim 私有；用 bml 侧无法直接探，退回
+                     * “活着的 ACTIVE 且 cntTotal 还在涨”意义不大。这里改数
+                     * foe_cmd_live()（见 foe_sim），见下。 */
+                    nimpl+=foe_cmd_live(bi);
+                }
+                if(rr_bench_active())rr_bench_step(ft1-ft0,nf,nimpl);
+            }
+            SECU(3);
             frag_move();SECU(4);
             bg_move();
         }
