@@ -780,7 +780,11 @@ int rr_game_main(void)
 #if !defined(RR_PERF_REPLAY) && !defined(RR_BG_AUDIT)
     /* 诊断构建：阻塞式日志（异步环在等循环里没人抽干 -> STUCK/统计行会丢，
      * 卡死就变全静默）。1 行/32 帧的阻塞开销可忽略。 */
-    rr_log_set_async(0);
+#ifdef RR_SYNC_LOG
+    rr_log_set_async(0);   /* 诊断：阻塞式，便于抓卡死现场 */
+#else
+    rr_log_set_async(1);   /* 交付/测量：异步环，不阻塞帧 */
+#endif
 #endif
 #ifdef RR_BG_AUDIT
     int audit_move;
@@ -845,6 +849,14 @@ int rr_game_main(void)
             }
             kdx = bdx ? bdx : udx;              /* 板载优先，其次串口 */
             kdy = bdy ? bdy : udy;
+#ifdef RR_USB_HW
+            {
+                int pad_dx, pad_dy;
+                if(rr_gamepad_poll(&pad_dx,&pad_dy)) g_in_btn=1;
+                if(!kdx) kdx=pad_dx;
+                if(!kdy) kdy=pad_dy;
+            }
+#endif
             player_set_input(kdx, kdy, kshoot);
             g_in_dx = kdx; g_in_dy = kdy;
             if (kbtn && !kprev) g_in_btn = 1; kprev = kbtn; kbtn = 0;
@@ -1174,6 +1186,9 @@ int rr_game_main(void)
                       (unsigned)blit2_hal_read(SCANOUT_APB_BASE + 0x14u),
                       rate ? (unsigned)((uint64_t)nwin*1000000u/rate) : 0u,
                       rr_log_dropped);  /* fps is render cadence; tps is logic steps */
+#ifdef RR_USB_HW
+            rr_gamepad_stats();
+#endif
             rr_printf("[rr] scene stage=%d mode=%d boss=%d ownership=%u\n",g_actual_stage,g_actual_mode,boss.state,
                 blit2_hal_read(SCANOUT_APB_BASE+0x38u));
             rr_printf("[rr] frames_us %u",nwin);

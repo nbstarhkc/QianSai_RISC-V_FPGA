@@ -76,6 +76,10 @@ void rr_log_poll(void);
 void rr_log_set_async(int enable);
 extern unsigned rr_log_dropped;
 uint32_t rr_keys(void);          /* 板载 4 键：bit0..3 = KEY1..4（1=按下） */
+#ifdef RR_USB_HW
+int rr_gamepad_poll(int *dx, int *dy);
+void rr_gamepad_stats(void);
+#endif
 void rr_uart_write(const uint8_t* p, uint32_t n);   /* 原样写字节流（截图） */
 
 /* 大对象指针：板端定义在 rr_board.c（指向竞技场），PC 端是普通数组 */

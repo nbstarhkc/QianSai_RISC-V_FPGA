@@ -240,6 +240,88 @@ def down(vk):
 
 FOCUS_ONLY = False
 
+
+# ---------------- 手柄（XInput，零依赖） ----------------
+class Gamepad:
+    """Windows XInput 手柄。插上就能用，不需要 pygame；没插就是 available()=False。"""
+    XINPUT_DLLS = ("xinput1_4", "xinput1_3", "xinput9_1_0")
+    # 按钮位（XInput）
+    DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT = 0x0001, 0x0002, 0x0004, 0x0008
+    START, BACK = 0x0010, 0x0020
+    LB, RB = 0x0100, 0x0200
+    A, B, X, Y = 0x1000, 0x2000, 0x4000, 0x8000
+    DEAD = 9000        # 左摇杆死区
+
+    def __init__(self):
+        self.dll = None
+        self.idx = None
+        for name in self.XINPUT_DLLS:
+            try:
+                self.dll = ctypes.windll.LoadLibrary(name)
+                break
+            except Exception:
+                self.dll = None
+        self.prev_buttons = 0
+        self.prev_extra = 0
+
+    def _read(self, idx):
+        class PAD(ctypes.Structure):
+            _fields_ = [("buttons", ctypes.c_ushort), ("lt", ctypes.c_ubyte), ("rt", ctypes.c_ubyte),
+                        ("lx", ctypes.c_short), ("ly", ctypes.c_short),
+                        ("rx", ctypes.c_short), ("ry", ctypes.c_short)]
+        class ST(ctypes.Structure):
+            _fields_ = [("packet", ctypes.c_ulong), ("pad", PAD)]
+        st = ST()
+        if self.dll.XInputGetState(idx, ctypes.byref(st)) != 0:
+            return None
+        return st.pad
+
+    def poll(self):
+        """返回 (dirs:set, oneshots:list[bytes], fire:bool)；没插返回 None。"""
+        if self.dll is None:
+            return None
+        if self.idx is None:                     # 每轮找一次，支持热插拔
+            for i in range(4):
+                if self._read(i) is not None:
+                    self.idx = i
+                    print("  手柄已识别：XInput #%d" % i)
+                    break
+            if self.idx is None:
+                return None
+        pad = self._read(self.idx)
+        if pad is None:
+            self.idx = None
+            return None
+        d = set()
+        b = pad.buttons
+        if b & self.DPAD_UP or pad.ly > self.DEAD:
+            d.add("w")
+        if b & self.DPAD_DOWN or pad.ly < -self.DEAD:
+            d.add("s")
+        if b & self.DPAD_LEFT or pad.lx < -self.DEAD:
+            d.add("a")
+        if b & self.DPAD_RIGHT or pad.lx > self.DEAD:
+            d.add("d")
+        new = b & ~self.prev_buttons
+        out = []
+        if new & (self.A | self.START):
+            out.append(b"\r")
+        if new & self.B:
+            out.append(b"m")
+        if new & self.X:
+            out.append(b"p")
+        if new & self.Y:
+            out.append(b" ")
+        if new & self.BACK:
+            out.append(b".")
+        self.prev_buttons = b
+        fire = bool(pad.lt > 100 or pad.rt > 100)
+        return (d, out, fire)
+
+
+gamepad = None
+
+
 def main():
     global IGNORE_FOCUS
     ap = argparse.ArgumentParser(description="用电脑键盘控制板上的 rRootage")
@@ -268,9 +350,17 @@ def main():
         print("selftest: 已发送回车 (\\r)")
         return 0
 
-    print("就绪。直接按键即可（不需要窗口在前台）；F12 暂停/继续发送。\n")
+    global gamepad
+    gamepad = Gamepad()
+    if gamepad.dll is None:
+        print("（没找到 XInput，手柄不可用；键盘照常）")
+    else:
+        print("手柄：插上就能用（十字键/左摇杆=方向，A=开始，B=切模式，X=抓帧，Y=切射击，扳机=按住射击）")
+    print("就绪。按键即可（不需要窗口在前台）；F12 暂停/继续发送。\n")
 
     held = {k: 0.0 for k in DIRS}      # 方向键：上次发送时间
+    held["__fire__"] = 0.0
+    gp_fire = False
     released = {k: True for k in DIRS}  # 方向键：是否已发过“松手”
     prev = {}                          # 单发键：上次按下状态
     last_status = 0.0
@@ -296,8 +386,10 @@ def main():
             if paused:
                 focused = False
 
+            gp = gamepad.poll() if gamepad else None
+            gp_dirs = gp[0] if gp else set()
             for ch, vks in DIR_KEYS.items():
-                pressed = focused and any(down(vk) for vk in vks)
+                pressed = focused and (any(down(vk) for vk in vks) or ch in gp_dirs)
                 if pressed:
                     if now - held[ch] > 0.040:       # 40ms 重发 → 板端连续移动
                         b.send(ch.encode())
@@ -313,6 +405,16 @@ def main():
                     b.send(data)
                     print("  -> %s" % data.decode("ascii", "replace").replace("\r", "回车").strip())
                 prev[vk] = d
+
+            if gp:                               # 手柄的单发键与扳机
+                for data in gp[1]:
+                    b.send(data)
+                    print("  -> 手柄 %s" % data.decode("ascii", "replace").replace("\r", "回车").strip())
+                if gp[2] and not gp_fire:
+                    if now - held["__fire__"] > 0.040:      # 按住时持续发 q（= 原版按住射击）
+                        b.send(b"q")
+                        held["__fire__"] = now
+                gp_fire = gp[2]
 
             for vk in QUIT:
                 if focused and down(vk):

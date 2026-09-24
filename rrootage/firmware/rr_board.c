@@ -240,6 +240,55 @@ int rr_uart_getc(void)
     return (int)(RR_REG(RR_UART) & 0xffu);
 }
 
+#ifdef RR_USB_HW
+static unsigned pad_available, pad_initialized, pad_last_a, pad_previous;
+static unsigned pad_poll_cycles_max, pad_poll_cycles_sum, pad_poll_samples;
+static inline uint32_t pad_cycles(void) {
+    return blit2_hal_tick();
+}
+int rr_gamepad_poll(int *dx, int *dy)
+{
+    unsigned state, count, confirm=0, elapsed;
+    uint32_t started;
+    *dx=0; *dy=0;
+    if(!pad_initialized) {
+        pad_available=RR_REG(0xf81002fcu)==0x50414432u;
+        pad_initialized=1;
+        rr_printf("[pad] autonomous hardware %s\n",pad_available ? "ready" : "missing");
+        if(pad_available) pad_last_a=RR_REG(0xf8100280u)>>16;
+    }
+    if(!pad_available) return 0;
+    started=pad_cycles();
+    /* One atomic snapshot: no USB polling, enumeration or transfer waits here. */
+    state=RR_REG(0xf8100280u);
+    count=state>>16;
+    if(state&1u) {
+        *dx=(int)((state>>2)&1u)-(int)((state>>1)&1u);
+        *dy=(int)((state>>4)&1u)-(int)((state>>3)&1u);
+        confirm=count!=pad_last_a;
+    }
+    pad_last_a=count;
+    elapsed=pad_cycles()-started;
+    if(elapsed>pad_poll_cycles_max) pad_poll_cycles_max=elapsed;
+    pad_poll_cycles_sum+=elapsed; pad_poll_samples++;
+    if((state&63u)!=pad_previous || confirm) {
+        rr_printf("[pad] valid=%u dx=%d dy=%d confirm=%u A=%u\n",
+                  state&1u,*dx,*dy,confirm,(state>>5)&1u);
+        pad_previous=state&63u;
+    }
+    return (int)confirm;
+}
+void rr_gamepad_stats(void)
+{
+    if(pad_available && pad_poll_samples) {
+        rr_printf("[pad] reports=%u errors=%u poll_cycles avg=%u max=%u samples=%u\n",
+            (unsigned)RR_REG(0xf8100284u),(unsigned)RR_REG(0xf8100288u),
+            pad_poll_cycles_sum/pad_poll_samples,pad_poll_cycles_max,pad_poll_samples);
+        pad_poll_cycles_max=0; pad_poll_cycles_sum=0; pad_poll_samples=0;
+    }
+}
+#endif
+
 /* ---------------- 双描述符环 + 异步提交（CPU 与引擎并行） ----------------
  * 一帧从『建命令 -> 等引擎画完』变成：
  *   建第 N 帧命令（此时引擎还在画第 N-1 帧）-> 等引擎空闲 -> 敲门铃 -> present 第 N-1 帧
