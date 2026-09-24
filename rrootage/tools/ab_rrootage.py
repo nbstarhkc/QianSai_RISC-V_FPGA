@@ -142,7 +142,8 @@ def parse_A(text):
     for line in text.splitlines():
         if '[rr] tick ' not in line:
             continue
-        d = dict(tick=one(line, 'tick'), st=one(line, 'st'), cmds=one(line, 'cmds'),
+        d = dict(tick=one(line, 'tick'), st=one(line, 'st'), stg=one(line, 'stg'),
+                 cmds=one(line, 'cmds'),
                  upd=one(line, 'upd', r'\s+us'), build=one(line, 'build', r'\s+us'),
                  sub=one(line, 'sub', r'\s+us'), pres=one(line, 'pres', r'\s+us'),
                  uf=one(line, 'uf'), fps=one(line, 'fps'))

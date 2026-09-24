@@ -1173,8 +1173,8 @@ int rr_game_main(void)
             uint32_t rate = (uint32_t)(now_us2 - tps_us0) / 100u;
             unsigned tps = rate ? (unsigned)(((uint64_t)(uint32_t)(tick - tps_tick0) * 1000000u) / rate) : 0u;
             tps_tick0 = (uint32_t)tick; tps_us0 = now_us2;
-            rr_printf("[rr] tick %d nf %d tps %u st %d lives %d ship(%d,%d) blt %d cmds %d bbox %u cycles %u upd %u us build %u us sub %u us pres %u us wait %u ms uf %u fr %u fps %u logdrop %u\n",
-                      tick, nstep, tps, g_status, lives,
+            rr_printf("[rr] tick %d nf %d tps %u st %d stg %d md %d lives %d ship(%d,%d) blt %d cmds %d bbox %u cycles %u upd %u us build %u us sub %u us pres %u us wait %u ms uf %u fr %u fps %u logdrop %u\n",
+                      tick, nstep, tps, g_status, g_actual_stage, g_actual_mode, lives,
                       (int)((float)ship.x / FIELD_SCREEN_RATIO * D2_PX),
                       (int)(-(float)ship.y / FIELD_SCREEN_RATIO * D2_PX),
                       foe_count_alive(),
