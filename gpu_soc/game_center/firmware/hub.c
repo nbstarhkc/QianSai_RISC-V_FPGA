@@ -1,0 +1,410 @@
+/* Boot game center: the launcher the board starts in.
+
+   Layout: a 4x hardware-scaled title, a numbered game list on the left with a
+   launch button, and a preview panel on the right that shows a real gameplay
+   capture of the selected game (firmware/locale/gc_previews.c, produced by
+   game_center/scripts/make_previews.py from frames grabbed off the board).
+
+   Two things are worth knowing before editing this file:
+
+   - Headings use draw_text_big(), i.e. the 32x32 Chinese font at 1x/2x. The
+     16x16 font is never magnified: that is what made complex characters look
+     merged and out of proportion in the previous launcher.
+   - Everything is drawn through the main firmwareXs proven two-pass protocol
+     (ui_geom_begin -> ui_text_begin -> present). Geometry commands are queued
+     first, glyphs follow in command order, and the CPU never writes text while
+     a DMA fill is still in flight over the same pixels. */
+#include "game.h"
+#include "gc_common.h"
+#include "usb_gamepad.h"
+#include "locale/font_zh.h"
+#include "locale/gc_previews.h"
+
+#define HEADER_H 68
+#define HDR_X    (W-236)          /* left edge of the right-hand status block */
+#define LIST_X   8
+#define LIST_W   244
+#define LIST_Y   74
+#define ROW_H    38
+#define BTN_Y    (LIST_Y+GC_NGAMES*ROW_H+8)
+#define BTN_H    28
+#define PV_X     260
+#define PV_Y     74
+#define PV_W     372
+#define PV_H     226
+#define IMG_X    (PV_X+(PV_W-(int)GC_PREVIEW_W)/2)
+#define IMG_Y    (PV_Y+4)
+#define IMG_STRIDE ((uint32_t)GC_PREVIEW_W*4u)
+
+/* ARGB scratch for the selected preview. It has to live inside the engine DMA
+   window 0x00100000..0x004FFFFF; this hole sits between the Kit sprite atlas
+   (0x00300000..0x00362B00) and the Kit ground atlas (0x003A0000..0x003E0000),
+   so it is free while the launcher owns the screen and every game re-uploads
+   its own art when it starts. */
+#define PV_SCRATCH 0x00363000u
+
+const GcGame gc_games[GC_NGAMES]={
+  { "SURVIVOR","SURVIVOR KIT 1.7","ROGUELIKE",
+    "384 ENEMY HORDE SURVIVOR",
+    "2.5D AFFINE SPRITES AND 9 WEAPONS",
+    "WASD MOVE  F/A CONFIRM  Q/START PAUSE",0xff4ade80u,0 },
+  { "THUNDER SHMUP","THUNDER SHMUP","VERTICAL",
+    "VERTICAL ARCADE SHOOTER",
+    "ENEMY WAVES AND METEORS",
+    "A D MOVE  F/A FIRE  Q/START HUB",0xff38bdf8u,1 },
+  { "QUANTUM BURST","QUANTUM BURST","SCROLLING",
+    "SCROLLING SPACE FLIGHT",
+    "HOMING MINES AND A SCROLLING STAGE",
+    "WASD MOVE  K/B PAUSE  Q/START HUB",0xffa78bfau,2 },
+  { "DUNGEON ECS","DUNGEON ECS","DUNGEON",
+    "DUNGEON SURVIVOR CRAWLER",
+    "BOUNCING DAGGERS GHOST SWARM",
+    "WASD MOVE  F/A CONFIRM  R RETRY  Q/START HUB",0xff34d399u,3 },
+  { "rRootage","rRootage","BULLET HELL",
+    "40 STAGES AND FOUR GAME MODES",
+    "GEOMETRIC BOSSES LASERS AND BULLETS",
+    "WASD MOVE  F/A FIRE  K/B MODE  Q/START HUB",0xffffd45eu,4 },
+};
+
+static int      hub_sel GC_DDR;
+static int      hub_preview GC_DDR;      /* index currently in PV_SCRATCH (-1: none) */
+static uint32_t hub_frame GC_DDR;
+static uint32_t hub_plays[GC_NGAMES] GC_DDR;
+static uint32_t hub_rnd GC_DDR;
+static uint32_t hub_stars_done GC_DDR;
+static int16_t  hub_sx[48] GC_DDR, hub_sy[48] GC_DDR;
+static uint8_t  hub_ss[48] GC_DDR;
+
+static uint32_t hub_random(void) { hub_rnd=hub_rnd*1103515245u+12345u; return hub_rnd>>9; }
+
+static void hub_stars_init(void) {
+  hub_rnd=0x9e3779b9u;
+  for(int i=0;i<48;i++) {
+    hub_sx[i]=(int16_t)(hub_random()%W);
+    hub_sy[i]=(int16_t)(hub_random()%H);
+    hub_ss[i]=(uint8_t)(1u+(hub_random()%2u));
+  }
+}
+
+static void outline(uint32_t fb,int x,int y,int w,int h,int t,uint32_t c) {
+  ui_rect(fb,x,y,w,t,c); ui_rect(fb,x,y+h-t,w,t,c);
+  ui_rect(fb,x,y,t,h,c); ui_rect(fb,x+w-t,y,t,h,c);
+}
+
+/* Per-channel blend, t=0 -> a, t=255 -> b. */
+static uint32_t mix(uint32_t a,uint32_t b,unsigned t) {
+  unsigned r=(((a>>16)&255u)*(255u-t)+((b>>16)&255u)*t)/255u;
+  unsigned g=(((a>>8)&255u)*(255u-t)+((b>>8)&255u)*t)/255u;
+  unsigned v=((a&255u)*(255u-t)+(b&255u)*t)/255u;
+  return 0xff000000u|(r<<16)|(g<<8)|v;
+}
+
+/* Advance width of a localised string in the 1x UI font: ASCII cells are 9 px
+   (8 px glyph + 1 px gap), Chinese cells 16 px - the same rule draw_text uses,
+   so right-aligned labels line up exactly. */
+static int text_w(const char *text) {
+  const unsigned char *s=(const unsigned char *)localize(text);
+  int w=0;
+  while(*s) {
+    uint32_t cp=*s++;
+    if(cp>=0xe0u&&cp<=0xefu&&s[0]&&s[1]&&(s[0]&0xc0)==0x80&&(s[1]&0xc0)==0x80){s+=2;w+=16;}
+    else if(cp>=0xc2u&&cp<=0xdfu&&s[0]&&(s[0]&0xc0)==0x80){s++;w+=16;}
+    else w+=9;
+  }
+  return w;
+}
+
+/* Advance width of a number drawn with ui_num(): 9 px per ASCII digit. */
+static int num_w(uint32_t v) {
+  int n=1;
+  while(v>=10u){v/=10u;n++;}
+  return n*9;
+}
+
+/* --------------------------------------------------------------- preview art
+   Decode the selected table (palette indices, fixed-block deflate) straight
+   into the DMA scratch as ARGB, so the panel costs one COPY per frame.
+   gc_inflate() lives in gc_common.c; the hub only owns the address, because a
+   COPY source has to sit inside 0x00100000..0x004FFFFF. */
+#define PV_TOTAL ((uint32_t)GC_PREVIEW_W*(uint32_t)GC_PREVIEW_H)
+
+/* Called only when the selection changes, and once when the launcher starts
+   (a game may have reused the scratch area in the meantime). */
+static void preview_upload(int idx) {
+  uint32_t nbytes=0;
+  const uint8_t *src=gc_preview_comp((unsigned)idx,&nbytes);
+  const uint32_t *pal=gc_preview_palette((unsigned)idx);
+  if(!src||!pal){
+    blit_fence();for(unsigned i=0;i<PV_TOTAL;i++)REG(PV_SCRATCH+i*4)=0xff0a1120u;
+    sync_cache();return;
+  }
+  blit_fence();                       /* the previous frame's COPY must be done */
+  volatile uint32_t *dst=(volatile uint32_t *)PV_SCRATCH;
+  if(gc_inflate(src,nbytes,(void *)dst,PV_TOTAL,pal)!=(int)PV_TOTAL) {
+    /* Obvious marker instead of a silently half-drawn panel. */
+    for(uint32_t i=0;i<PV_TOTAL;i++) dst[i]=((i/8u)&1u)?0xffb91c1cu:0xff1e293bu;
+    report("PREVIEW decode failed idx=",(uint32_t)idx);
+  }
+  sync_cache(); barrier();
+}
+
+static void preview_frame(uint32_t fb,uint32_t f) {
+  const GcGame *g=&gc_games[hub_sel];
+  uint32_t accent=g->accent;
+  unsigned pulse=(f/16u)&1u;
+  /* panel body, top accent bar and corner brackets */
+  ui_rect(fb,PV_X,PV_Y,PV_W,PV_H,0xff0a1120u);
+  ui_rect(fb,PV_X,PV_Y,PV_W,2,accent);
+  outline(fb,PV_X,PV_Y,PV_W,PV_H,1,0xff23314fu);
+  ui_rect(fb,PV_X,PV_Y,14,2,pulse?0xffffffffu:accent);
+  ui_rect(fb,PV_X+PV_W-14,PV_Y,14,2,pulse?0xffffffffu:accent);
+  ui_rect(fb,PV_X,PV_Y+PV_H-2,PV_W,2,mix(0xff0a1120u,accent,120));
+  /* screenshot: 1 px frame plus the real frame straight from the board */
+  outline(fb,IMG_X-2,IMG_Y-2,(int)GC_PREVIEW_W+4,(int)GC_PREVIEW_H+4,1,0xff2c3d63u);
+  ui_image(fb,PV_SCRATCH,IMG_X,IMG_Y,(int)GC_PREVIEW_W,(int)GC_PREVIEW_H,IMG_STRIDE);
+  /* caption separator under the screenshot */
+  ui_rect(fb,IMG_X,IMG_Y+(int)GC_PREVIEW_H+2,(int)GC_PREVIEW_W,1,
+          mix(0xff0a1120u,accent,90));
+}
+
+static void list_card(uint32_t fb,int i,uint32_t f) {
+  const GcGame *g=&gc_games[i];
+  int x=LIST_X, y=LIST_Y+i*ROW_H, w=LIST_W, h=ROW_H-4;
+  unsigned sel=(i==(int)hub_sel);
+  uint32_t accent=g->accent;
+  unsigned pulse=(f/16u)&1u;
+  uint32_t bg=sel?mix(0xff101a2eu,accent,26):0xff0c1322u;
+  if(sel&&pulse)accent=mix(accent,0xffffffffu,50);
+  ui_rect(fb,x,y,w,h,bg);
+  ui_rect(fb,x,y,w,1,sel?mix(0xff1a2740u,accent,90):0xff161e30u);
+  ui_rect(fb,x,y,sel?5:3,h,sel?accent:0xff22304eu);
+  if(sel)outline(fb,x,y,w,h,1,accent);
+  /* index chip */
+  ui_rect(fb,x+13,y+8,22,18,0xff0a101du);
+  outline(fb,x+13,y+8,22,18,1,sel?accent:0xff243044u);
+}
+
+static void list_card_text(uint32_t fb,int i) {
+  const GcGame *g=&gc_games[i];
+  int x=LIST_X, y=LIST_Y+i*ROW_H;
+  unsigned sel=(i==(int)hub_sel);
+  ui_num(fb,x+20,y+9,i+1,sel?0xffffffffu:0xff7c8ba4u);
+  /* Eight Latin letters need 144 px at 2x; the Chinese heading-s 4x ASCII
+   * fallback would use 288 px and spill into the preview panel. */
+  if(i==GC_RROOTAGE)
+    draw_text_scaled(fb,x+46,y+9,2,g->name,sel?0xffffffffu:0xff93a5bfu);
+  else
+    draw_text_big(fb,x+46,y+1,1,g->name,sel?0xffffffffu:0xff93a5bfu);
+}
+
+static void launch_button(uint32_t fb,uint32_t f) {
+  const GcGame *g=&gc_games[hub_sel];
+  uint32_t accent=g->accent;
+  unsigned pulse=(f/16u)&1u;
+  ui_rect(fb,LIST_X,BTN_Y,LIST_W,BTN_H,mix(accent,0xff000000u,pulse?70u:110u));
+  ui_rect(fb,LIST_X,BTN_Y,LIST_W,1,mix(accent,0xffffffffu,110));
+  outline(fb,LIST_X,BTN_Y,LIST_W,BTN_H,1,accent);
+  ui_rect(fb,LIST_X+12,BTN_Y+5,20,18,0xff0b1220u);
+}
+
+static void hud_panel(uint32_t fb) {
+  const GcGame *g=&gc_games[hub_sel];
+  uint32_t accent=g->accent;
+  /* header band, accent rule, footer band */
+  ui_rect(fb,0,0,W,HEADER_H,mix(0xff060a12u,accent,20));
+  ui_rect(fb,0,HEADER_H,W,2,accent);
+  ui_rect(fb,0,HEADER_H+2,W,1,0xff1b2740u);
+  ui_rect(fb,0,H-58,W,58,0xff070b13u);
+  ui_rect(fb,0,H-58,W,2,mix(0xff070b13u,accent,150));
+  ui_rect(fb,0,H-56,W,1,0xff141d2fu);
+  /* header decoration: a short accent tick next to the title block */
+  ui_rect(fb,HDR_X-16,10,3,16,mix(accent,0xff000000u,40));
+  ui_rect(fb,HDR_X-16,30,3,28,accent);
+}
+
+static void chips_geom(uint32_t fb) {
+  uint32_t aff=B(0x4c)==0x41464631u, vec=KVEC(0)==0x56454331u;
+  uint32_t ring=B(0xbc)==0x46455431u, rdp=B(0xa8)==0x52445032u;
+  const unsigned on[4]={aff,vec,ring,rdp};
+  for(int i=0;i<4;i++) ui_rect(fb,HDR_X+2+i*45,48,6,6,on[i]?0xff22c55eu:0xff3a465cu);
+}
+
+static void chips_text(uint32_t fb) {
+  uint32_t aff=B(0x4c)==0x41464631u, vec=KVEC(0)==0x56454331u;
+  uint32_t ring=B(0xbc)==0x46455431u, rdp=B(0xa8)==0x52445032u;
+  const unsigned on[4]={aff,vec,ring,rdp};
+  const char *names[4]={"AFF1","VEC1","RING","RDP2"};
+  for(int i=0;i<4;i++)
+    ui_label(fb,HDR_X+14+i*45,42,names[i],on[i]?0xff9fb2cdu:0xff4a566du);
+}
+
+/* ------------------------------------------------------------------- layers
+   Geometry pass: background, panels, cards, the preview COPY and the button. */
+static void hub_body(uint32_t fb) {
+  uint32_t f=hub_frame;
+  uint32_t accent=gc_games[hub_sel].accent;
+  /* vertical gradient with a soft accent glow behind the preview panel */
+  for(int y=0;y<H;y+=8) {
+    unsigned t=(unsigned)y*255u/(unsigned)(H-1);
+    uint32_t c=mix(0xff05070du,0xff101a2fu,t);
+    int dy=y-178; if(dy<0)dy=-dy;
+    unsigned gl=dy<220?220u-(unsigned)dy:0u;
+    c=mix(c,accent,gl*76u/220u);
+    ui_rect(fb,0,y,W,8,c);
+  }
+  /* tech grid, brighter near the middle so the eye lands on the preview */
+  uint32_t grid=mix(0xff0c1424u,accent,34u);
+  for(int x=0;x<W;x+=32) ui_rect(fb,x,0,1,H,grid);
+  for(int y=0;y<H;y+=32) ui_rect(fb,0,y,W,1,grid);
+  /* slow starfield */
+  for(int i=0;i<48;i++) {
+    int sy=(hub_sy[i]+(int)(f*hub_ss[i]))%H;
+    ui_rect(fb,hub_sx[i],sy,hub_ss[i],hub_ss[i],(hub_ss[i]>1)?0xff33405cu:0xff1d2739u);
+  }
+  hud_panel(fb);
+  chips_geom(fb);
+  for(int i=0;i<GC_NGAMES;i++) list_card(fb,i,f);
+  launch_button(fb,f);
+  preview_frame(fb,f);
+}
+
+/* Text pass: the same layout, glyphs only. */
+static void hub_body_text(uint32_t fb) {
+  const GcGame *g=&gc_games[hub_sel];
+  /* title: 32x32 font at 2x = 64 px cells, one descriptor per glyph */
+  draw_text_big(fb,12,2,2,"GAME CENTER",0xff8be3ffu);
+  ui_label(fb,HDR_X,4,"RISC-V + FPGA  TI60F225",0xff64748bu);
+  ui_label(fb,HDR_X,22,"HDMI 720P60   5 GAMES",0xff94a3b8u);
+  /* Live gamepad readout: proves at a glance whether the FPGA sees the
+     receiver and which direction/button it is reporting right now. */
+  {
+    int present=usb_gamepad_present();
+    uint32_t st=present?usb_gamepad_state():0;
+    uint16_t bt=present?(uint16_t)usb_gamepad_read(USB_GAMEPAD_BUTTONS):0;
+    static const char *const dirs[5]={"L","R","U","D","A"};
+    static const uint16_t bits[4]={USB_GAMEPAD_BTN_B,USB_GAMEPAD_BTN_X,
+                                   USB_GAMEPAD_BTN_START,USB_GAMEPAD_BTN_BACK};
+    static const char *const btns[4]={"B","X","S","T"};
+    ui_label(fb,244,8,"PAD",0xff64748bu);
+    ui_label(fb,280,8,(st&1u)?"LIVE":"NO LINK",(st&1u)?0xff22c55eu:0xfff87171u);
+    for(int i=0;i<5;i++)
+      ui_label(fb,244+i*17,26,dirs[i],(st&(1u<<(i+1)))?0xff4ade80u:0xff334155u);
+    for(int i=0;i<4;i++)
+      ui_label(fb,335+i*17,26,btns[i],(bt&bits[i])?0xff4ade80u:0xff334155u);
+  }
+  chips_text(fb);
+
+  for(int i=0;i<GC_NGAMES;i++) list_card_text(fb,i);
+
+  /* launch button */
+  ui_label(fb,LIST_X+17,BTN_Y+5,"F",0xffffffffu);
+  ui_label(fb,LIST_X+44,BTN_Y+5,"LAUNCH",0xff0b1220u);
+
+  /* preview caption: full title, one-line description and the genre badge */
+  ui_label(fb,IMG_X+2,IMG_Y+(int)GC_PREVIEW_H+6,g->title,0xfff1f5f9u);
+  ui_label(fb,PV_X+PV_W-14-text_w(g->tag),IMG_Y+(int)GC_PREVIEW_H+6,g->tag,g->accent);
+  ui_label(fb,IMG_X+2,IMG_Y+(int)GC_PREVIEW_H+22,g->l1,0xff94a3b8u);
+
+  /* footer */
+  ui_label(fb,12,H-52,"A D/STICK SELECT  F/A LAUNCH  1-5 QUICK  Q/START BACK",0xffcbd5e1u);
+  {
+    int nw=num_w(hub_plays[hub_sel]);
+    ui_num(fb,W-24-nw,H-52,hub_plays[hub_sel],0xffe2e8f0u);
+    ui_label(fb,W-24-nw-8-text_w("PLAYS"),H-52,"PLAYS",0xff94a3b8u);
+  }
+  ui_label(fb,12,H-36,g->keys,0xff86efacu);
+  {
+    uint32_t uf=V(0x18), ax=V(0x1c);
+    const char *s=(uf||ax)?"LINK ERR":"LINK OK";
+    uint32_t c=(uf||ax)?0xfff87171u:0xff22c55eu;
+    ui_label(fb,W-24-text_w(s),H-36,s,c);
+  }
+  ui_label(fb,12,H-20,"PAD: STICK MOVE   A CONFIRM/FIRE   B SECONDARY   START BACK",0xff4a566du);
+  /* Live stick vector (Q8) so an unreported axis is visible immediately. */
+  {
+    char v[24];int n=0;
+    int ax=gc_gamepad_axis_x(),ay=gc_gamepad_axis_y();
+    v[n++]='X';
+    if(ax<0){v[n++]='-';ax=-ax;}else v[n++]='+';
+    v[n++]=(char)('0'+ax/100);
+    v[n++]=(char)('0'+(ax/10)%10);
+    v[n++]=(char)('0'+ax%10);
+    v[n++]=' ';v[n++]='Y';
+    if(ay<0){v[n++]='-';ay=-ay;}else v[n++]='+';
+    v[n++]=(char)('0'+ay/100);
+    v[n++]=(char)('0'+(ay/10)%10);
+    v[n++]=(char)('0'+ay%10);
+    v[n]=0;
+    ui_label(fb,W-24-text_w(v),H-20,v,0xff64748bu);
+  }
+}
+
+static void draw_hub(uint32_t fb) {
+  /* Geometry first, glyphs second: ui_text_begin() fences when the glyphs are
+     CPU-drawn, so a queued fill can never land on top of a finished label. The
+     geometry is issued once - ui_image() only exists in the first pass. */
+  ui_geom_begin(fb);
+  hub_body(fb);
+  ui_text_begin();
+  hub_body_text(fb);
+  ui_end();
+}
+
+/* Diag: re-render the hub with the CPU reference renderer into the other
+   framebuffer and count differing pixels, the same check the Kit HUD uses.
+   Called only for a host 'P' grab, so it never costs gameplay frames. */
+static void hub_audit(uint32_t fb) {
+  uint32_t other=(fb==FB0)?FB1:FB0;
+  uint32_t bad=0, first_x=0, first_y=0;
+  ui_set_software(1);
+  draw_hub(other);
+  ui_set_software(0);
+  sync_cache(); barrier();
+  for(uint32_t y=0;y<H;y++)for(uint32_t x=0;x<W;x++)
+    if(REG(fb+y*STRIDE+x*4u)!=REG(other+y*STRIDE+x*4u)) {
+      if(!bad){first_x=x;first_y=y;}
+      bad++;
+    }
+  report("HUBAUDIT total=",bad);
+  report("  at=",(first_x<<16)|(first_y&0xffffu));
+}
+
+int gc_run_hub(uint32_t *fbin) {
+  uint32_t fb=*fbin;
+  if(!hub_stars_done) { hub_stars_init(); hub_stars_done=1; }
+  if(hub_sel<0||hub_sel>=GC_NGAMES)hub_sel=0;
+  ui_set_software(0);
+  hub_frame=0;
+  hub_preview=-1;                 /* force a fresh preview upload */
+  gc_reset_input();
+  gc_uart_report("hub","boot");
+  for(;;) {
+    GcInput in=gc_poll();
+    int launch=0;
+    if(in.ch>='1'&&in.ch<'1'+GC_NGAMES){hub_sel=in.ch-'1';launch=1;}
+    if(in.rise&GC_LEFT) hub_sel=(hub_sel+GC_NGAMES-1)%GC_NGAMES;
+    if(in.rise&GC_RIGHT) hub_sel=(hub_sel+1)%GC_NGAMES;
+    if(in.rise&GC_UP) hub_sel=(hub_sel+GC_NGAMES-1)%GC_NGAMES;
+    if(in.rise&GC_DOWN) hub_sel=(hub_sel+1)%GC_NGAMES;
+    if(in.rise&GC_A) launch=1;
+    hub_frame++;
+    if(hub_preview!=(int)hub_sel) { preview_upload((int)hub_sel); hub_preview=(int)hub_sel; }
+    draw_hub(fb);
+    fb=present(fb);
+    if(in.grab) {
+      present_wait(); sync_cache(); barrier();
+      hub_audit(V(0x10));
+      gc_capture(V(0x10));
+    }
+    if(in.hold) gc_hold_for_capture(fb);
+    if(launch) {
+      hub_plays[hub_sel]++;
+      gc_loading_screen(fb,&gc_games[hub_sel],&fb);
+      *fbin=fb;
+      return hub_sel;
+    }
+    /* Report often enough that host tools can tell the hub apart from a game
+       (both print on a timer), while staying far below the UART budget. */
+    if((hub_frame%120u)==0u) gc_uart_report("hub","idle");
+  }
+}
