@@ -1,6 +1,733 @@
-# 当前交接：投射物槽位分区修正（2026-09-18 接续）
+> **2026-10-09 补记（纯文档，不改变下列各段结论）**：新建 `docs/file-index.md`——全仓库逐文件 FRAS 索引（437 个手写文件每文件一行 + 6 个树级条目），14 个分片并行精读产出，完整性核对 `logs/_fi_check.py` 全过（MISSING 0/EXTRA 0）。顺带核实：rr_div3 实际在 `rr_port.c`（非 rr_fastmath.h）、stream/firmware 四个 *_soa.c 均为 gen_*_soa.py 生成物。未动源码/RTL/固件，未综合、未上板、未写 Flash。
 
-## 2026-09-23 第四段：固定弹幕压测场景 + 真热点定位（本段最新）
+# 当前交接：mux 池深实验支路——读在途加深已到墙，NCTX=8 取消（2026-10-01）
+
+## 2026-10-01 第七段：mux DEPTH 运行时探针 + 池满归因（本段最新）
+
+**一句话结论：池深 4→6→8 在冻结 B@384 实测性能逐拍零差异（eng 全帧 979K cycles
+四档 ±0.04%），池满拒绝仅 ~8 拍/帧，soc_ar_wait 全程 0——rwait 剩余 2.25ms/帧
+是 DDR 读回程的物理串行墙，不是在途深度不足。NCTX=8 取消，sprite_batch
+BRAM 化/NSPR 减半的腾挪手术不用做了。**
+
+### 背景
+
+第六段收尾时 rwait 尚余 2.25ms/帧，当时候选是 NCTX=8（需先腾 XLR）。
+本轮评估发现：桥 NCTX=6（6 笔宽 AR 需求）之下，`axi_read_mux` 实例化无参数覆盖
+（DEPTH=4 生效），且 cnt 是 a=引擎桥/b=扫描/c=命令环**三家共享**的全局池——
+"下游比上游窄"。但 DDR3 控制器前端（axi4_bus_ctl）是 Efinix 混淆黑盒，并发读
+能力源码不可知 → 用户拍板开独立实验支路板测定夺。
+
+### 改动（探针化：一个 bit 回答全部问题）
+
+- `rtl/axi_read_mux.v`：DEPTH_MAX=8 参数 + 运行时上限口 `depth_limit_i`
+  （0=DEPTH 旧行为，逐位兼容）+ 观测口 `cnt_o`。owner FIFO 按 DEPTH_MAX 综合，
+  eff_depth=(limit==0||limit>MAX)?DEPTH:limit。
+- `rtl/perf_monitor.v`：0xF0 新增 RW 槽（depth_cfg_o，复位 0=旧行为；
+  pslverror 放行 0xF0 写）。
+- `stream/rtl/ddr3_example_top.v`（**生成物，勿手改**——改 `stream/scripts/gen_top_w2.py`
+  的 subs，幂等生成）：perf_read_out 3→4 位（DEPTH=8 会回绕使 p21 失真）；
+  blit_queue_w2 的 perf_events 输出先收进 `eng_probe[15:0]` 再合并（直接连
+  perf_events 会在 14/15 位双驱动，VERI-ERROR VDB-1000）；新事件
+  **ev14=池满拒绝**（br_arvalid&&!ready&&cnt>=eff）、**ev15=池满拍**；
+  depth 寄存器=APB 0xF8100**2F0**（perf 页 0x02 的 0xF0）接 mux。
+- `rtl/ddr3_example_top.v`（主树）：mux 例化补 `.depth_limit_i(4'd0),.cnt_o()`
+  （悬空 z 会出 X 死锁——tests/tb_mux/tb_mux2/tb_affine_bridge/tb_integration
+  的直例化与 tb_perf_apb 的 `.*` 通配例化同步补口/补 wire）。
+- 板测脚本 `scripts/exp_muxdepth.py`：JTAG halt 写 depth + 双快照（ev14/15/20/
+  elapsed）+ UART 采 RREV 窗，深度档 [4,6,8,4]。**零固件改动**。
+
+### 实测（冻结 demo B@384 + '2' op9，每档 25s，`logs/exp_muxdepth/result.json`）
+
+| depth | eng 全帧 | wbody | pool_full(ev15) | 池满拒(ev14) | soc_ar_wait |
+|---|---|---|---|---|---|
+| 4 | 979,039±160 | 525,614±112 | 130,220 | 9,221 | 0 |
+| 6 | 979,109±216 | 525,693±140 | 153,729 | 10,148 | 0 |
+| 8 | 979,210±240 | 525,737±172 | 134,710 | 10,005 | 0 |
+| 4 复核 | 979,066±140 | 525,681±71 | 80,957 | 6,374 | 0 |
+
+（ev14/15 为 PER1 累计拍数，**PER1 在场景内存在未定位的占空异常（见下），
+绝对值只做四档同协议对比**；eng/wbody 四档在噪声内逐拍一致。）JTAG 写
+0xF81002F0 读写回验证过（写 6 回 6、写 4 回 4）。
+
+**归因链**：①池满拒绝（ev14）量级 1e4/档、与 depth 档位无关——rwait 与池满
+无关；②depth 6/8 池满拍（ev15）不降反与 4 档同量级——池无论多深都顶到上限
+（三家请求合计>深度），但性能零变化 → 回程吞吐饱和，多挂的 AR 只是排队；
+③soc_ar_wait=0 → 下游口从不拒绝。**结论：每行一读的延迟墙只能靠减少
+读需求/合并读来吃，加深在途（mux DEPTH 或桥 NCTX=8）都无效。**
+
+**PER1 读数口径（重要，解读任何 PER1 绝对值前必读）**：kit 场景的每报告周期
+（PHASE_FRAMES=60 帧，实测 ticks 中位 99.60M 拍=0.996s）走**停表一致性快照协议**
+（`firmware/main.c:310` 写 0x04=0 停表 → `:401-404` 读 elapsed+全部 32 事件打印
+（`perf_ticks=`+`p00=..p1f=`）→ `:424` 写 0x04=1 清零重开；rrootage 侧同款在
+`stream/firmware/rr_port_soa.c:721-739`（RRP1 行））。**这是设计行为**。本实验
+最初用"JTAG 跨窗双快照"读 ev14/15，撞上该协议得到 0.14~0.23s 的"残留值"——
+曾误判为未定位的占空异常；反汇编 `sw → 0xf8100204` 定位到 gc_run_kit 内三处
+（停/开/清）后排除 bug。**PER1 绝对值一律从 UART 报告行取**（固件已停表）。
+
+**池满最终数据（停表口径，每窗 60 帧，UART p0e/p0f/p14/p15 解析）**：
+
+| 档 | 池满拍 p0f | 占空 | 池满拒 p0e | 下游拒 p14 |
+|---|---|---|---|---|
+| 4 | 686,538 | 0.69% | 50,710 | 0 |
+| 6 | 687,650 | 0.69% | 51,341 | 0 |
+| 8 | 685,787 | 0.69% | 50,672 | 0 |
+| 4 复核 | 683,441 | 0.69% | 49,665 | 0 |
+
+- **池满拍四档完全一致（±0.3%）→ cnt∈[4,8) 的停留拍≈0**：AR 到达是突发批量
+  （每行一读+扫描行突发），池要么空要么被瞬时打满到当前上限——**加深的槽位
+  从不被有效停留利用**，池满时长由回程时间决定而非深度。不再需要 cnt 直方图。
+- **池满拒绝 p0e≈50K/窗 ≈ 843 拍/帧 ≈ 8.4μs/帧**，占 rwait 2.25ms/帧的
+  **0.37%**——rwait 与池满无关（定量版，替换早先撤回的换算）。
+- **读通道占空（每窗中位，四档一致）**：shared R 传输 16.5%、引擎桥 R 12.8%、
+  扫描 R 3.5%、**有在途无数据 34.2%（ev21）**——等回程时间是传输的 2 倍，
+  延迟主导通道；下游口零拒绝。加深在途只加大队列不提高吞吐。
+- 测量方法教训：固件打印格式混用——kit 报告的 eng=/wbody= 走 hex() 格式，
+  RREV 行的 rwait= 等走 %u 十进制；同一解析函数对前者对、对后者翻倍
+  （"rwait=323M"实为 13,455,867/窗=2.24ms/帧，与第五段吻合）。解析前先确认
+  打印格式；裁决类结论只用同变换下的相对比较是安全的。另：报告路径的停表
+  窗口（UART 打印 32 行期）PER1 计数空缺 ~1%，所有 PER1 窗口统计同受此
+  系统性小偏差，相对比较不受影响。
+
+**追加收口（2026-10-04，"全部搞清楚"轮）**：
+
+- **depth=6/8 档板级像素审计 PASS**（`logs/audit_crop_d{6,8}_try*.log`）：
+  front 0x400000→0x200000（重绘证明）+ WORLD 0 + HUD 0。**depth 切换的像素
+  正确性三档（4/6/8）全部板级验证**。`scripts/_crop_audit.py` 新增 `--depth`
+  （hold 期内 JTAG 写+读回校验）；注意 JTAG execute 的 OpenOCD 退出噪音
+  （"error during select"）偶发伴随 resume 未生效 → 固件卡死，**审计/板测
+  脚本在 hold 期做 JTAG 写有踩死固件的风险，hub 态写最安全**（卡死时
+  `load_ddr` 重载固件恢复）。
+- **rRootage 弹幕负载（1012 弹）depth 4/8 对比**（`logs/rr_muxdepth_d*.uart.log`、
+  `logs/rr_eng_d*.uart.log`，rr 场景 PER1 无停表协议、JTAG 双快照口径有效）：
+  池满 0.705% 占空（两档完全相同）、池满拒 0.066%、**eng 占墙钟 37.10%（d4）vs
+  37.25%（d8）——双指标在动态负载噪声（±0.4%）内一致**。**与 kit 场景 0.69%
+  几乎一致，"池满由回程决定与深度无关"双负载成立**。rr 场景无 RRP1
+  （RR_ENGINE_PROF 未编入 SOA 固件）。板上 bit 重配后 depth 寄存器回默认 4，
+  断电重启后须重烧探针 bit 才有探针能力（Flash 未写）。
+- **b/c 口在途结构（源码）**：扫描 b=`arvalid=state==1`（`rtl/video_scanout.v:217`）
+  单笔状态机；命令环 c=`f_arvalid=f_state==F_AR`（`stream/rtl/blit_queue_w2.v:125`）
+  单笔状态机。**系统总在途需求上限 = a6(NCTX=6)+b1+c1 = 8 = DEPTH_MAX**——
+  depth=8 档的池满拍即"三家全在途"的物理极限形态，与三档 p0f 恒等的观测闭环。
+- **tb_mux_depth_ext.sv 新增 PASS**（3 seed）：depth_limit>DEPTH_MAX 钳位回
+  DEPTH（12→4、8→4）+ DEPTH_MAX=6 参数组合（limit=6 饱和 6）。过程中抓到并
+  修复 tb 自身 peak 变量未清零的假阳性。
+- 主树（非 w2）顶层 elaboration：iverilog 对 Efinix DDR3 IP 源码存在语法
+  兼容性问题（phy_ctl/wrlvl 报错，综合器正常），全量检查不可行；本轮主树
+  改动仅 mux 例化 2 行补口，同款连接已由 w2 生成顶层 elaboration 验证。
+  主树链路下次启用综合时按常规流程走即可。
+
+### 验证
+
+- 新 `stream/tb/tb_mux_depth.sv`（随机背压+运行时切深+逐拍参考模型+池深饱和
+  检查+保序 tag 比对）**8 seed 全 PASS**。注意两个 TB 侧坑：driver 的挂起 VALID
+  会在 R 完成同拍立即补位（drain 前 must drv_stop）；slave 模型的 rq_cnt 接受/
+  完成同拍要用单点算术更新（两条 NBA 会丢一笔——mux 自身用组合 cnt_after 正是
+  为此）。
+- w2 台回归全绿：tb_bridge_w2 / tb_blit_w2 / tb_r2px / tb_kitsp / tb_op9full /
+  tb_apbbatch / tb_fe_kick / tb_eager_stress / tb_eager_hang。
+- 主树：tb_mux / tb_mux2 / tb_perf_apb / tb_affine_bridge 补口后 PASS。
+  **存量与本轮无关**（有 HEAD 基线对照证据）：tb_op9 FAIL（cap_n=1≠4，其 DUT 树
+  不含本轮文件、也不在 09-28 段回归清单）；tb_sbq >20min 超时；tb_integration
+  HEAD 基线同样卡死在 "Framebuffers filled"。
+- 综合 map/interface/pnr/pgm 全 PASS：**core setup +0.657 ns**（上轮 +0.683，
+  探针代价 −0.026）、XLR **60661/60800**（+109）、mem 252/256、hold +0.026。
+  PHY tx_cal_clk_90edge 域最差 0.227——该域 STA 口径特殊（9/24 版曾报 −8.317
+  且板测全 PASS），可比安全。bit 未写 Flash。
+- 像素审计（探针 bit）：两次抓帧 **WORLD 0 差异**，front A=0x100000/B=0x400000
+  （重绘证明；脚本 WARN 是 front 从 stdout 解析的假阴性，已改为 stdout+stderr+
+  jtag.log 兜底）。五款回归 `logs/exp_muxdepth_games/`（结果见收尾行）。
+- 串口注意：本轮板子重枚举为 **COM26/27**（COM22 不存在），run_on_board/dev.py/
+  exp_muxdepth/_crop_audit 均走 `--port COM26` 或已改默认。
+
+### 状态
+
+本轮改动只走 JTAG/DDR（bit=探针版、固件=SOA 镜像）；**Flash 未写、未提交/推送**。
+exp 脚本结束自动还原 depth（写回 4=默认档）。深度上限收编建议：维持默认 4
+（运行时寄存器保留，诊断可用）；后续 rwait 攻坚转"减少读需求"方向。
+
+## 2026-10-12 第十二段：素材朝向与黑剪影修复（本段最新）
+
+**做完了什么**（用户反馈：有些怪朝向反、刺客移动朝向反、有些怪是黑剪影）：
+- **镜像**（朝向基准=美术必须朝右）：`animation/Assassin_00..15`（16 帧）、
+  `054_rockmonster.png`、`038_crow.png`。RockMonster/Crow 原为侧身朝左，刺客
+  补丁件（assassin_patch 18 帧）未随首轮 54 帧镜像，脸在左侧。
+- **提亮**（黑剪影件，填充是 2~25 的平色非死黑，gamma 映射到中位≈58）：
+  forestguardianfairy(γ0.32)/fairy(0.40)/slime1(0.41)/boyfairy(0.41)/crow(0.49)/
+  compassmonster(0.51)/clockmonster(0.53)/frostcrystalfairy(0.53)/bat1(0.56)/
+  flyskull1(0.58)/pencilmonster(0.59)/pinkfairy(0.61)/gear1(0.62)。
+  玩家帧/头像/技能图标未动（其暗部是正常阴影层次）。
+- 原件备份 `art/kit_fix_backup_20261012/`（30 件）；repack 重算 crop/图集/effects
+  （effects 溶解同源自预览，改 PNG 全链一致）。板测 60FPS 无 FAIL；修复件对照
+  拼贴 `logs/frames/_fixed_sheet.png`。**Flash 应用分区已重烧并验证**。
+- 提亮口径：per-sprite gamma（log 目标/log 填充中位，钳 [0.30,0.85]），只动 RGB；
+  以后再遇"黑剪影"先测填充中位——<35 可提亮，≈0 才需要重生成。
+
+## 2026-10-12 第十一段：wm4 世界地图整图分页——实现可行但已按用户要求回退 v3c
+
+**结论**：map_world.png 整图当地面**工程上已跑通**（1:1 无平铺、像素审计 0 差异、
+数值配准命中相机世界坐标），但 CPU 双线性分页合成的开销在**上移**时明显卡顿
+（垂直条带 = 全宽×8px ≈ 5-6K px/条，垂直移动每 2-4 帧一条 ≈ +2ms/帧外加尖峰，
+静态/横移的 60FPS 测试没暴露它）。用户判定"卡飞了/换回之前的"，**当前板上与
+Flash 均为 v3c 小块地面**（4,906,012 B，CRC+8 自检+35 报告 PASS）。wm4 代码链
+完整保留（补丁段在 build_firmware_soa.py 已换成 v3c 恢复段；生成/烧写工具
+build_world_map.py / flash_world_map.py 留作存档，Flash 0x700000 的地图载荷
+仍在但无人消费）。
+
+- **wm4 架构（备查）**：1024×1024 RGB565 Z_FIXED（1,036,209 B）驻 Flash
+  0x700000（应用 5MiB 上限之下、存档 0x7FE000 之上，余 7KB）；kit 启动 SPI 读 →
+  gc_inflate → 高位 DDR（RGB565 0xdb0000 / ARGB 0xfc0000）→ 运行时 CPU 双线性
+  （8/25=3.125）按 8px 条带合成 1024×512 世界锚定环形 staging（0x600000），
+  引擎 COPY（环回绕切 2×2 象限）。
+- **若再做，必须先解决合成开销**（按序）：① 条带触发改成"阈值+每帧预算"
+  （可见区离 staged 边缘 32px 才补、每帧限 ~8K px 分帧追平）而不是每帧跟随
+  相机——实测逐帧跟随是卡顿主因；② 可分离双线性（横向每源行一次+纵向一次）
+  省 ~2×；③ wm_lerp 强制内联；④ 只在真补条带后 sync_cache。垂直条带天生是
+  横向的 ~1.6× 像素量，要单独限预算。
+- **验证存档（wm4 当时实测）**：60 FPS 静态/横移；SW/HW 逐位审计 202,240 像素
+  0 差异（demo B 冻结 + '%' + force_software 三判据，SW 窗口 fps 掉到 5）；
+  数值模板匹配命中 cam~(0,1462)=玩家左移 30s 后的相机位。
+- **本段新坑**：① RGB332 暗色渐变色带毁图（目视坐实）→ 存储必须 RGB565
+  （Z_FIXED：1024²=1.02MB、800²=624KB、1600²=2.53MB）；② **每次重链接 .bss
+  地址漂移，JTAG poke 前必须 nm 重取**（旧地址 poke 假失败，fps 不掉是铁证）；
+  ③ 图像视觉桥有缓存错位，判定用数值配准兜底；④ 诊断脚本多 Board 实例禁用
+  'w' 重开日志（截断报告）；⑤ 静态/横移的 60FPS 不代表纵向移动流畅——
+  **分页合成类改动必须分别测上/下/左/右移动**。
+- **Flash 现状**：应用分区=v3c（4,906,012 B，验证 PASS）；0x700000 地图载荷
+  （1,036,209 B）闲置无害；配置分区未动。物理断电冷启动未测。
+
+## 2026-10-12 第十段：kit 地面宏观调制 v3c + 裸停抓帧伪影
+
+**做完了什么**：256 砖地面的重复网格用 map_world.png 宏观明暗/冷暖调制打散
+（v3c）；v3b 上板即挂的 FAIL=201 根因坐实并修复；SW/HW 逐位审计世界区 0 差异；
+Flash 应用分区已写并验证。**配置分区未动（RTL 未改），物理断电冷启动未测。**
+
+- **v3b 根因（FAIL=0x201）**：仿射纹理缓存只收**连续 ≤64×64 源**
+  （`blit_dma_w2` CHECK：`tex_shape_ok` 要求 tw/th∈[1,64]，`tex_source_ok` 的
+  source_end=cfg_src+tw·th·4 即连续块）。v3b 直接发 tw=th=256 被 CHECK 拒
+  （error_code=1 → `fail(0x200|B(0x68))` → 邮箱 0xdead0201）。取证：UART 静默 →
+  JTAG 读邮箱/PC（fail 自旋）→ 转储栈 0xF9004000..0xF9007E00 + blit.map 符号
+  解析 = `draw_world → blit_affine_scalars → ring_slot → fail`。旧地面是
+  `blit(OP_COPY,…)` 纯拷贝（无 64 限制），tint 又只在仿射采样路径生效，故必须
+  走仿射 + 连续小块。
+- **v3c 设计**：`kit_upload` 把 256×256 地面展开成 16 个连续 64×64 小块
+  （tile-major，同 256KB 窗口 0x3a0000..0x3e0000）；draw_world 按**世界锚定
+  64px 块**发仿射（tw=th=64、u0=(ux<<16)+32768、du=rv=65536——与
+  affine_make_cropped 恒等分支逐代数等价），边缘块 u0 偏移裁剪；tint 取
+  kit_ground_macro 2×2 单元均值（32px 单元、指数钳 99）平滑块边界，暗化-only
+  0.72..1.0 + warm ±3% R/B。软件参考同 decode+affine_shade+整数下标。补丁通道
+  `build_firmware_soa.py` 两段幂等锚点（'64x64 tiles (tile-major)' / v3c）。
+  宏表仍由 repack_kit.py 从 map_world.png 生成（100×100 packed gain+warm，20KB）。
+- **板测（实测）**：正常战斗 60 FPS（`HW fps=0x3c`）、underflow/axi=0、全程无
+  FAIL；64px 块亮度均值 40..55 变化（调制生效、无硬边块感）。
+  **SW/HW 逐位审计 PASS**（demo B 冻结 384 敌人 + '%' 挂起抓帧 +
+  force_software A/B）：世界区 y≥44 共 202,240 像素 **0 差异**（HUD 44 像素=
+  帧率数字字形，口径允许）。防伪三判据全过：hw1/hw2 世界区 0 差异（冻结、无
+  撕裂）、`software` 变量读回=1（开关真生效）、A/B 0 差异。脚本
+  `scripts/_macro_verify.py`/`_macro_audit.py`。
+- **【测量伪影，重要】裸停 JTAG 抓帧会假死固件**：`halt`+`dump_image` 裸抓
+  （不走 '%' 挂起）会冻住 CPU 2~5s，CLINT 照走；若 CPU 正在 `ring_slot` 等待
+  里（战斗中极常见，ring_stalls 万级），恢复后 `tick()-t>200M`（=2s）超时判定
+  **先于 while 条件复检**触发 → fail(8) 假死。实测现场 sub-rec=30<64、队列空、
+  取指无欠账——环其实早已排空。**JTAG 抓帧前必须先发 '%' 走
+  gc_hold_for_capture（排空+present_wait 后空转），挂起点 CPU 不在 ring_slot
+  等待里才安全**（crop_audit/capture_previews 一直如此）。fail(8) 不是固件 bug。
+- **诊断方法沉淀**：OpenOCD `read_memory` 的裸输出不进日志，必须 `set`+`echo`；
+  该 target 不暴露 `reg ra/sp`（`reg pc` 可用）；"error during select" 时机性，
+  脚本要首尾双回显才算真跑完；JTAG 栈转储 + `riscv-none-elf-nm`/blit.map 符号
+  解析可定位调用链（返回地址 4 字节对齐筛选）。
+- **Flash**：`verify_flash_boot.py --port COM22 --unchanged-status-guard`
+  应用分区 4,906,012 B 写入+独立读回一致，Flash→DDR→OCR、CRC、8 项自检、
+  35 份报告全过，欠载/AXI 全零。**未做**：五款全量回归本轮未跑（改动面仅 kit
+  draw_world/kit_upload）；256 砖的美术内容重复仍在（调制只打散明暗），若用户
+  仍见接缝需美术侧多变体地面；mini 支路 CPU 微延迟谱待续。
+
+## 2026-10-11 第九段：史诗素材整体替换 + repack 管线
+
+**做完了什么**：kit 素材从 Q 版像素风整体替换为史诗暗黑风（AI 批量生成，
+249 张），游戏重打包上板，五款回归全 PASS。
+
+- **素材**：`C:/Users/31212/Downloads/epic_dark_pixflux_kit.zip`（257 张），
+  按 `art/kit_epic/generate_list.json`（249 张清单）校验：文件名零缺漏、
+  宽高零偏差。**原素材完整备份在 `art/kit_orig_backup_20261008/`**。
+  32 张旧残留（同图异号重复命名）+contact 预览不在生成清单（游戏不读）。
+- **repack 管线**（新工具 `scripts/repack_kit.py`，PNG→四个运行时 bin）：
+  atlas.bin（71 格逐字节=新 PNG，crop 按新 alpha bbox 重算并回写
+  manifest+data.c）、player_frames.bin（48 帧 BGRA）、ground.bin
+  （27 色新调色板）、effects.bin（**567 记录顺序与旧 bake 严格一致**——
+  9 技能特效用新图+旧世界坐标、28 怪×18 帧死亡噪声溶解按原算法从新怪物图
+  重生成、阴影重投影、行为表 kit_skill_visuals/kit_enemy_visuals 原样沿用，
+  索引断言全过）。自检：图集单元与新 PNG 逐字节一致、567 记录、71 行。
+- **XLR 教训（新）**：Oct 7 加的回程延迟探针（lat_sum/n/max 累加器）净
+  **+145 XLR**，主工程直接溢出（60806>60800，pnr capacity FAIL）。修：
+  `axi_read_mux` 加 **LAT_PROBE 参数**（默认 0=不综合探针，mini 支路例化
+  传 1）——主工程回到 **60647/60800**、core slack **+0.748 ns**。凡探针/
+  测量逻辑，默认不进主工程。
+- **板测**：demo B@384 战场目检新素材在屏（新草地纹理/暗紫描边敌人/发光
+  道具）；像素审计 0（grab）；**五款回归全 PASS**（`logs/art_epic_games.json`）。
+  串口重启后回 COM22/23。
+- **Flash 已固化（2026-10-11，用户授权）**：配置区 1,059,823 B @0x0、应用区
+  4,877,652 B @0x200000，**两区写入后独立读回一致**；Flash→DDR→OCR 启动链
+  PASS（bootloader CRC 校验、8 项自检、35 份报告、欠载/AXI 全零）。
+  证据 `logs/flash_epic_20261011.log`。**JTAG 复位验证≠物理断电冷启动**——
+  断电冷启动建议现场目验一次。未提交/推送。
+- **画风 bug 修复（2026-10-11 当天）**：
+  ① **英雄朝向反了**（后撤步）——生成提示词写死 "3/4 facing left" 与原图朝
+  相反。**已镜像 54 张**（3 全身精灵+3 立绘+48 动画帧）。怪物经对照确认未被
+  镜像（树精树结同侧/樱桃茎同向），不动。板测：左移（mask=1，位定义
+  runtime.c:604 dx=(keys&2)-(keys&1)）面朝左 ✓。**注意 demo B 冻结态玩家
+  不能移动——朝向测试必须用普通战斗**。
+  ② **4 张纯黑单色生成失败**（幽灵 049_ghost、宝箱 070_treasurebox、
+  InsideScope 图标 007、技能特效 effects/CircularAttack）——已**用原图回填**
+  占位（旧画风，待生成 agent 重跑）。板测战场纯黑像素 0。
+  ③ 附带教训：扫描"黑方块"判据=alpha 全不透明+RGB 唯一色 ≤2（阴影单色灰
+  椭圆/地形整块是正常件，别误判）。
+- **v2 补跑接入（2026-10-12）**：AI 补生成的 5 张接入（`epic_dark_pixflux_kit
+  (2).zip` 只取 5 张，其余维持 v1+修复版）：4 张失败件（幽灵/宝箱/InsideScope
+  图标/CircularAttack）换成真史诗画（透明底 QA 过）；地面换"暗蓝灰草甸+
+  青色微光"砖——**上下接缝 30.6→4.05、左右 6.09、亮度 58.6，三线 QA 全过**，
+  3×2 平铺目检无网格感（细颗粒反重复）。色调与 v1 推荐的苔藓绿不同（走了
+  暗蓝系），与金甲英雄/暗紫敌人反差好，已板测接受。板测：战斗帧左移朝向正
+  确、战场纯黑像素 0、宝箱真画、地面无缝。v2 全量包里英雄朝向统计判据不可
+  靠（画风差异淹没信号），**英雄保持已板测的镜像版未动**。Flash 应用区已再
+  更新（配置区未动）。
+- **patch.zip 终版接入 + 大厅封面同步（2026-10-12）**：最终素材定为
+  `patch.zip` 的 5 张（4 失败件 + 地面，暗青绿调）；(2)/(3) 两版作废。
+  **大厅封面已同步**：`capture_previews.py kit` 重拍实机战斗图（含新地面/
+  怪物/宝箱）→ `make_previews.py` 重建 gc_previews（5 图 46KB 压缩）→ 固件
+  重编。封面源图 `game_center/assets/previews/kit.bmp`。**踩坑**：验证大厅帧
+  时 dump_image 常抓到 DDR 里的陈旧战斗帧（大厅单缓冲渲染只占 fb=0x400000，
+  其余缓冲留旧游戏帧）——封面正确性以 kit.bmp 源图为准，或 dump 前核对
+  front 指针与 UART 状态一致。Flash 应用区已更新（配置区未动）。
+- **刺客重生成接入（2026-10-12 终）**：`assassin_patch.zip` 18 张（3 全身+
+  3 立绘+16 动画帧）替换。姿态已 3/4 侧身（对称度 15.9~27.9 全过，上代
+  正面像 10~12）；**16 动画帧的白/粉不透明底用边缘连通洪水填充抠成透明**
+  （026/027 两张原本就透明）。板测：左移抓帧刺客无框、3/4 姿态朝左、战场
+  粉底像素 0。**教训**：生成图交付必查"四角 alpha=0"（对称度过了不代表
+  透明底过了）；验证帧时缩放图与整帧要互证（一次误读陈旧缩放图绕了弯）。
+  Flash 应用区已更新。
+- **接入注意**：PNG 是烘焙中间产物，游戏吃 `firmware/kit/*.bin`——以后换
+  素材走 `repack_kit.py` 重建四 bin，不要直接改 bin；死亡 18 帧是溶解插值
+  （zip 里的 _0/_8/_16 只是同流程的采样帧，repack 会从怪物图重新溶解）。
+
+## 2026-10-07 第八段：访存延迟全谱 mini 支路（独立 27K XLR 工程）
+
+**目的**：把"访存延迟"从占空/推算升级为逐段直测。按用户要求走独立 mini
+工程（不占主工程 60K XLR）：SoC+DDR3+axi_read_mux（带纯回程延迟探针）+
+probe_gen 流量发生器，引擎/USB/HDMI/video/math 全删。
+
+**探针 RTL**：`rtl/axi_read_mux.v` 新增空池纯回程探针（lat_cnt/first/sum/
+n/max，写 depth_limit_i 时自动清零基线）；`rtl/perf_monitor.v` 新增
+0x94/0x98/0x9C 读槽；`stream/exp/probe_gen.v` 流量发生器（读 mux a 口+写
+通道带 B 延迟累计，APB 0xF8100100=mode：0 静默/1 稀疏/2 突发）。
+**mini 工程**：`stream/exp/exp_top.v`（主树顶层删减版）+ `stream/exp/exp.xml`
+（stream/riscv_hdmi_exp.xml）+ `stream/exp/exp.sdc`。综合 map/pnr/pgm 全
+PASS，**27,308 XLR（45%）**、core slack **+0.116 ns**（最差路径=qmath 组合
+除法，探针逻辑不在其上）。
+
+**实测（探针差分，防伪影：回绕检测+重试）**：
+
+| 项 | 数值 | 口径 |
+|---|---|---|
+| DDR 读回程（冷/行 miss，稀疏流） | **353.0 拍=3.53μs**（d4）/352.4（d8） | 65.9 万样本均值 |
+| DDR 读回程（热/行 hit，突发流） | **39.2 拍=0.39μs**（d4）/39.7（d8） | 12.8 万样本均值 |
+| DDR 写 B 响应 | **≈0 拍**（max=0，posting） | 488 万笔 |
+| 读通道排队 | 池满拒 8.4μs/帧（rwait 的 0.37%） | 第七段停表口径 |
+| SoC 互联/控制器 AR 接受 | 0 拒绝（p14 恒 0） | PER1 |
+
+**与真实负载自洽**：kit 板测 rwait 2.24ms/帧÷1 万笔/帧≈224 拍/笔平均，正落在
+冷 353/热 39 两端之间——渲染读流就是冷热混合。**d4/d8 两档回程完全恒等**，
+从器件级再次确认"池深无关、回程物理"。
+
+**过程中抓到的坑（都会咬人）**：
+- Efinity XML 的 design_file/peri/sdc 路径基准=**XML 文件所在目录**（不是
+  efx_run 的 CWD）；ip_src_file 基准=ip path 所在目录。
+- **vexriscv 的 `resume <addr>` 不设 PC**——必须 `reg pc <addr>` 后 `resume`。
+- **OpenOCD "error during select: Unknown error" 有时机性**：脚本尾部=无害
+  噪音；**开头=整个脚本未执行**。JTAG 调用必须带 echo 校验+重试。
+- **Verilog-2001（verilog_2k）不认 0x 字面量**（C 风格），用 32'h。
+- **lat_n 20 位/lat_sum 28 位会回绕**：burst 模式高笔率下用短窗（0.5s）差分。
+- **probe_gen 的 wlast 必须组合生成**（第 4 拍伴随数据），时序晚一拍会让
+  DDR 控制器写挂死并堵死 SoC 互联——mini CPU 卡死在 jalr main 的直接原因。
+
+**待续**：CPU 侧微延迟谱（DDR miss/hit/APB/OCR 的软件计时）与 qmath 板测
+依赖 exp_fw 的 UART 集成（OCR 载入遇 OpenOCD 挂），未完成；qmath MUL=组合
+单拍、DIV=127 拍迭代为 RTL 级已知。主探针 bit（第七段）被 mini bit 覆盖，
+需要时按第七段流程重综合。
+
+## 2026-09-29 第六段：并行性审计 + bg eager（flag14，默认关）
+
+**问题**："现在是不是能并行的都并行了，不要一个等一个"。逐段审计结论：
+
+### 已并行（结构 + 计数器双重证据）
+
+| 重叠 | 证据 |
+|---|---|
+| CPU 提交 ∥ 引擎执行 | 64 槽环 + 连续取指；wbody 3.5ms 与 eng 10ms/帧大幅重叠 |
+| 行内采样 ∥ bg 读 ∥ 写回 | 4 块行环 + 4 bg 槽 + 独立写流水（wpipe）；p0a 缓冲等待仅 12K/帧 |
+| 读 2px/拍 ∥ 采样 2px/拍 ∥ 写 2px/拍 | 2px 读通路 + dual_sample + WRP2 |
+| 6 窗口在途读 | NCTX=6（rwait −25% 实测） |
+| 世界/HUD 同批无中途 fence | no_midfence + 批跨 HUD |
+| 扫描 ∥ 引擎 | 扫描优先仲裁 |
+
+### 唯一的架构性"一个等一个"：bg 读等采样撞 ink——已闭环（结论：默认关）
+
+bg AR 在采样到**第一个半透明像素**才发（ink 门），行写回又等本行 bg 到齐——每行
+串行暴露一次 DDR 延迟。**bg eager（flag14）**改为行分配即发 AR。**洪泛竞态已全部
+根因并闭环**（板上 0 FAIL、压力 sim 多 seed 全绿），但**性能 A/B 实测净损 ~1.6%**
+（白读 > 重叠收益），**默认关**、能力保留（数字键 4）。
+
+**竞态根因链（三个，逐个实证闭环）**：
+1. **stale done 提前放行**：前占用者的 bg 读 RLAST 把 `b_bg_done` 置 1，新占用者被它
+   放行 → 自己的读还在途 → 块复用改几何 → 坏银行。修：**块代数**（b_gen/bg_gen，
+   RLAST 只在代数匹配时置 done）。反证：关掉屏蔽 → 30 处像素错。
+2. **收端活读几何被复用改写**：RLAST 计数/配对读块的活 b_beats/b_lane，复用即错
+   （板上 FAIL=0x204=error_code 4 的直接来源）。修：**槽位几何快照**，且快照在
+   **AR 接受同拍**捕获（与 m_arlen/m_araddr 严格同源——在槽分配捕获会被"分配到
+   发射之间换人"再次打破，build30 板上复现）。
+3. **ink 门与 eager 双请求**：alloc 请求后 ink 门撞到半透明像素又置一次 → 每条混行
+   双读（arok +81%）。修：eager 模式封掉 ink 门。
+
+**性能 A/B（同板同固件 '4' 键，冻结 B@384，eng=全帧引擎周期）**：
+| 版本 | eager-on | eager-off | 净 |
+|---|---|---|---|
+| 双读未修 | 1177K | 979K | **+20% 损** |
+| +ink 门修复（有 hold） | 1051K | 979K | +7.4% 损（hold 持块等无用读，wpend +32%） |
+| +hold 撤除（代数+快照承担安全） | 995K | 979K | **+1.6% 损** |
+
+eager 的白读（copy/透明行约 9% 行）压过重叠收益；4 块行环本就把大部分延迟藏掉了。
+**结论：ink 门在该工作负载上已近优；eager 留给行长更长/负载更重的场景再开。**
+
+**仿真资产**：`tb_eager_stress.sv`（新）——AR/R/AW 随机背压 + 变宽变对齐 + 混 op +
+flag14 随机，400 命令/seed 多 seed 全绿，含"块复用而读在途"活体监控；
+tb_eager_hang（确定性混行）；tb_r2px 两案例改 flag14=30720（**真桥+eager 盲区已补**）；
+tb_blit_w2 两金标准走 eager。**教训：slave arready 恒 1 测不出 AR 背压竞态**。
+
+**综合坑（重要）**：`optimization_level=congestion` 是**无效值被 pnr 忽略**
+（合法值 CONGESTION_1/2/3）——60.7K XLR 级别必须 `CONGESTION_2` 才路由收敛。
+gen_xml_w2.py 已修。最终 bit：XLR 60552/60800、core slack +0.683 ns。
+
+**收尾板测（默认关=出货配置）**：像素审计 WORLD 0（HUD 29=帧率字形）+ 五款全 PASS。
+
+### 数字键图（kit 战斗内）
+
+'2'=g_sp_kit（op9 对拍）、'3'=g_sp_full（crop 流量刀 A/B）、'4'=bg_eager（实验用，默认关）。
+
+## 2026-09-29 第五段：crop 盒 + AR 延迟墙（NCTX 4→6）
+
+用户拍板产品线走"固定像素通路 + 任务处理簇"，本段做既定下一刀：
+**crop 盒（体流量 −17%）** 与 **AR 数/每行一读延迟墙**。两刀都已上板实测闭环。
+
+### crop 盒（op9 体盒 = 透明包围盒）
+
+- **RTL**（`stream/rtl/sprite_batch.v`）：raw=1 的盒从全纹理 (w×h) 变 crop 矩形。
+  盒由 (sx0,sy0,cw,ch,w,h) 直接推导：`ocx0=(2·sx0−w)>>>1`、`ocx1=ocx0+cw`（y 同），
+  与旧 (ox−cw)>>>1 公式严格同值；**u0f 全纹素坐标不动**。c_axay 回归锚点语义。
+- **c_box 存 BRAM**（`efx_bram_sdp` 2 块）：32×32 寄存器阵列 +1024 FF 直接把 XLR
+  顶爆（**61041/60800**，pnr capacity FAIL）。地址 q_cell phase0 发、数据 phase1 收
+  （地址 T→数据 T+1），与 c_wh/c_axay 的相位对齐。
+- **固件**：0x34=hh->crop 原样、0x1c 写锚点 {h/2,w/2}（raw=1 不用，语义留 raw=0）。
+  build_firmware_soa.py 的 _NEW_KIT 模板 + 幂等升级（v1/v2/v3→v4）同步。
+- **像素审计 0**（冻结 demo B@384，`capture_frame_jtag.py`+`_cmpframe.py`，
+  WORLD 全 0；wbody 6.02→3.52ms 证开关真切换，防假通过）；
+  `tb_kitsp` 参考模型改 crop 版全绿（盒断言收紧：CPU 盒⊆RTL 盒 且 出边≤±1 垫边）。
+- **同路 A/B 流量刀**（'3'=`g_sp_full` 开关，同板同固件换盒）：**eng 全帧
+  1057K→1013K cycles/帧（−4.1%）**，与体盒面积 −17%（宿主 0.83）×体占引擎
+  ~24% 自洽。**坑：窗口事件会被提交时序污染**——op9 提交快、引擎工作溢出 body 窗
+  （cpu/op9 窗事件差 3× 但像素 0 差异、eng 全帧只差 5%），比流量必须看 eng 全帧
+  或同路 A/B，不能拿跨路径的窗口数直接比。
+
+### AR 延迟墙：桥 NCTX 4→6（六在途窄读）
+
+- 实测（CPU 路径 body 窗，NCTX=4）：**rwait 2.99ms/帧**（AR 发不出去，e_accept=qn<NCTX
+  门）、rdat 1.96ms、arok 10.1K/帧（每行一读）。NCTX 加深直接开这个门。
+- **实现**（`stream/rtl/axi_bridge_w2.v`）：NCTX 4→6、rf 窗 16→8 行（rf_mem 64×128
+  不动，地址 {ctx[2:0],ptr[2:0]}，ctx 6/7 不用）；**r_wd、rf_head 改组合派生**
+  （words_for=(4n+a+15)>>4 可化简；已弹数=rf_win−rf_cnt）省 685 XLR。
+  NCTX=8 实测 **+1039 XLR 溢出**（61068/60800）；NCTX=6 裸改 60864 仍超 64；
+  派生削减后 **60179/60800** ✓。
+- **坑：NCTX=6 非 2 幂，环上加法必须显式 mod-6 回绕**——3 位自然回绕是 mod 8，
+  qh=5 时 qh+1=6 会指到从未分配的槽（c1..c5、isel/rsel、qh/qt 全要显式回绕）。
+- **板测（同一冻结 B@384，body 窗每帧，NCTX 4→6）**：
+  | 项 | NCTX=4 | NCTX=6 | 变化 |
+  |---|---|---|---|
+  | rwait（AR 墙） | 299.5K | 224.7K | **−25.0%** |
+  | busy | 549.3K | 470.6K | **−14.3%** |
+  | sfeed | 408.8K | 204.8K | **−49.9%** |
+  | wbody（体环墙钟） | 6.02ms | 5.24ms | −12.9% |
+  | eng 全帧 | 11.1M | 9.79M | **−12%** |
+  | rdat/wbeat/arok/awok | — | — | **±0.1%（工作量不变，只加深重叠）** |
+- 新 bit 终验：**像素审计 0**（g_sp_kit A/B，WORLD 全 0）+ **五款回归全 PASS**
+  （shmup/qb/ecs/rrootage/kit）+ tb_bridge_w2/tb_r2px/tb_kitsp/tb_blit_w2/
+  tb_op9full/tb_apbbatch 全绿。map/interface/pnr/pgm 全 PASS，XLR 60179/60800，
+  **core setup +0.683 ns / hold +0.024 ns**（关键路径仍是 qmath 除法链 68 级，
+  NCTX 不在其上）。
+- **rwait 仍有 2.25ms/帧**（NCTX=6 后）：继续加深 NCTX=8 要先腾 XLR（候选：
+  sprite_batch 槽位数组 BRAM 化带预取、或 NSPR 32→16）；另一路是 bg 读 eager/
+  predictive 发射（Task-2 估 ~2.9ms 潜在、代价二值行 ~9% 浪费读）。都不在本轮。
+
+### 本段坑（踩过即记）
+
+- **stock `build_firmware.py` 链接失败 `undefined reference to sp_flush`**：
+  RISC-V `--no-relax` 不折叠未定义弱符号（nm 里是 `w`，ld 照样报错）。兜底弱定义
+  放 **main.c**（非调用 TU）——放 hw.c 会被 GCC 局部绑定，SOA 的强定义
+  （draw2_sim_soa.o）覆盖不到调用点。已验证 SOA ELF 里 `sp_flush` 解析到强定义。
+- **`run_on_board.py` 必须在 setup.bat 环境里跑**（ftdi_pgm.bat 用 Efinity python；
+  裸环境 `ModuleNotFoundError: encodings`）。`set X=Y &&` 尾随空格会污染 bat 命令行。
+  其 "Board run did not pass" 在 boot-from-flash 观察窗内属预期（判据要活动场景），
+  看 jtag.log 的 "... finished with JTAG programming" 判 bit 成败。
+- **主树/流构建分工**：build_fpga_w2.cmd 内部 stock build_firmware.py 会覆盖
+  blit.bin——**综合后必须重跑 `stream/scripts/build_firmware_soa.py`**；
+  `dev.py --no-build --boot` 才会下 SOA 镜像。
+- `logs/audit/crop20260929/`：审计帧 crop_kit_{a,b}.bgra、账本 ledger_uart.log/
+  ledger_op9_uart.log/ledger_ab_uart.log、脚本 `scripts/_crop_audit.py`、
+  `scripts/_crop_ledger.py`（demo B 冻结场景采样 RREV1/2 窗）。
+- **状态**：本轮改动只走 JTAG/DDR（bit=本段 NCTX=6 版、固件=SOA 镜像）；
+  **Flash 未写、未提交/推送**，断电仍启旧版。kit 退出链 `q,s,f,s,f,q`。
+
+
+
+## 2026-09-28 第四段：硬件开销账本 + 读通路 2px/拍（本段最新）
+
+### 开销账本（冻结 B@384 场景，逐项板测；预修复值）
+
+| 项 | g_sp_kit=0 (CPU) | g_sp_kit=1 (op9) | 证据 |
+|---|---|---|---|
+| body 循环墙钟 wbody | 6.16 ms | 3.59 ms | kit 报告 |
+| 引擎/帧 eng | 12.3 ms | 13.6 ms | B(0x60) |
+| enemy 窗引擎 | 10.5 ms | 8.5 ms | cost_enemy |
+| 阴影窗墙钟 wshad | 5.53 ms | 5.53 ms | kit 报告 |
+| HUD 墙钟 hud_ticks | 2.14 ms | 6.50 ms | kit 报告（尾栅栏等 op9 积压排空） |
+| 帧率 | 60 fps（vsync 顶） | 56 fps | dev.py |
+| **body 窗引擎事件** | busy=5.04ms、**rdat=3.93ms(78%)**、samp=2.58ms、wbeat=1.92ms、wpend=1.50ms、cache=0.12ms | — | [RREV2 body] PER1 |
+
+**根结论：读通道是墙**——`m_rdata` 是 32 位（1px/拍）而写侧早已 64 位（2px/拍，
+WRP2）；rdat:wbeat≈2:1 与位宽比严丝合缝。384 身体的 bg 行读≈1.5MB/帧全部走这
+根 32 位管。旁支均已排除：纹理 cache miss 仅 38/帧（chit/cmiss 实测）、crop 盒
+只省 17% 像素（28 类 w×h vs cw×ch=0.83 宿主侧实测）、sp_kit_frame 每体 4 次 APB
+写≈0.2ms（已改每帧一次）。
+
+### 主刀：读通路 2px/拍（ARCHITECTURE.md 既定"桥 R 口扩展"）
+
+- `axi_bridge_w2`：`e_rdata` 32→64 位，一拍两字；跨 128 位行界（字对位 3）或末字
+  单发；`r_dl` 按拍宽推进；**pop 判据须含 lane2 双字拍消费行尾**（漏了会让 burst
+  末字永不投递→桥卡死，tb_bridge_w2 新增的读用例抓到）。
+- `blit_dma_w2`：m_rdata 64 位；bg 行填充 e/o 双 bank 同拍双写（地址/数据按字对位
+  分流）；copy 源填充 fg 双口同拍；拍宽由 `(起始字对位+字对位)&3` 推导，无新握手。
+- `sprite_cache`：装载期 B 口写第二字（与采样互斥）。
+- 契约：拍序 = 桥与三个消费端共用同一推导；末拍判据 `i+pair==beats-1`。
+- 回归：tb_bridge_w2 新增变长(1..9)×变对齐(0/4/8/12)读用例全过；tb_blit_w2
+  像素金标准全过；tb_kitsp/tb_op9full/tb_apbbatch/tb_fe_kick 全过（op9full 的
+  sb 背压 27712→14900 拍，sim 时长 -38%）。
+
+### 结局（2026-09-29 收口）：双流水打开余量，2px 读全链落地
+
+- **时序收口**：qmath MUL 乘积级流水（`stream/rtl/qmath_w2.v`，stream 本地副本、
+  busy 轮询协议兼容）+ **APB 读响应寄存一拍**（读访问插 1 等待态 + 补拍内外设
+  psel/penable 拉低防二次访问）——两条慢性长路径都断开后 **core slack +1.262 ns**
+  （此前在 ±0.5ns 乱翻）。map/interface/pnr/pgm 全 PASS。
+- **坑**：等待态寄存器的 `always @(posedge clk)` 挂在了未声明的隐式网上（顶层时钟
+  是 core_clk）→ 寄存器永不更新 → JTAG 外设读全返 0（"DDR/video not ready"假象）。
+  **顶层新增时钟域逻辑必须用 core_clk**。修后实证 debug 读正常吃 PREADY。
+- **板测终验（全部通过）**：boot 自检 0 FAIL；kit siege（300 敌人）基线
+  **像素审计 0** + **g_sp_kit=1 审计 0**；五款回归全 PASS（shmup/qb/ecs/rrootage/kit）；
+  qmath 自检随 rr 走（rr PASS 一并覆盖）。
+- **性能终值**：siege 稳态 15 → **32 fps（2.13×）**（两配置同为 ~32：引擎受限，
+  op9 的 CPU 减负不体现在该场景 fps）；冻结 B@384 双配置 60fps（vsync 顶）。
+
+### 时序战役与板损定性（过程记录）
+
+2px 读把 3 条共享数据网加宽 + 填充旁路后，设计贴死在器件极限——同一批 RTL 只换
+PnR seed，core slack 在 **+0.025 ~ −0.516** 之间乱翻（慢性长路径是 qmath 83 级
+组合环与 SoC APB 响应 mux，均非本段引入；AGENTS 早有"qmath 组合环勿再塞逻辑"）。
+**+0.025 的那版上板像素损坏（审计 156K 错、垂直拖影），负 slack 版直接时序违例**。
+结论：这颗 die 上低于约 +0.5ns 余量的 bit 都不可信。
+
+- 已试：seed 1（route 拥塞失败）/2（+0.025 → 板损）/3（拥塞失败）/4（本轮）；
+  qmath MUL 流水化（`stream/rtl/qmath_w2.v` 已写好、busy 轮询协议兼容、自检可跑）
+  但 +256 FF 直接把 route 压爆——**先做主树 qmath/APB-mux 流水打开余量，再落 2px 读**。
+- 板损期间 sim 侧已穷尽且全绿：tb_blit_w2 金标准（fill/copy/blend/key + 仿射 1:1
+  对齐/错位 + 48×48 大纹理，kit flags 14336 全开）+ **tb_r2px 真桥+真引擎联合 tb**
+  （对齐/错位/大纹理走真实 pair 规则；新增）+ tb_bridge_w2 变长×变对齐读用例
+  （抓到过 rf_pop 判据漏 lane2 双字拍的真 bug）。功能面已穷尽，残余只能是时序。
+
+### 2px 读的性能事实（板测，32 位读 vs 64 位读）
+
+- siege 压测（300 敌人 demo）：**15 → 32.5 fps（2.2×）**（两配置同涨——读带宽是
+  公共瓶颈）；冻结 B@384：引擎 12.3→9.6ms（−22%）。
+- body 窗口读拍 rdat **393K→191K（−51%）**，rwait 79K→217K（延迟墙显形，
+  NCTX=4 已是上限）；每帧 9.8K 个 AR（每行一个 bg 读）是下一瓶颈。
+- 28 类身体纹理 alpha 实测：**91% 的行含半透明像素（抗锯齿边缘）→ 行级 bg 读
+  跳过只值 9%**；像素 33% 不透明/39% 全透/27% 半透明，半透明分布在剪影两侧
+  （每行 2 个 span）——稀疏读翻倍 AR 数，延迟受限下更差，已否。
+- crop 盒面积比 0.83（全纹理盒 vs 透明包围盒）→ 流量 −17%，唯一确定的流量刀，
+  待时序余量打开后做。
+- 旧账本段（kit op9 语义/卡死根因）见下节；kit 退出链 `q,s,f,s,f,q`。
+
+## 2026-09-28 第三段：kit 384 敌人身体走 op9 批喂通道
+
+**验收（实测）**：kit 固定弹幕 demo（`9`，300 敌人压测）**g_sp_kit=1 像素审计 0**
+（op9 ≡ enemy_identity 逐像素）；同场景 A/B **body 段 14.8ms vs CPU 路径 19.2ms（−23%）**，
+fps 15-21 vs 14-15（该压测场景双双引擎受限，非 CPU 受限）；五款回归
+`scripts/test_all_games_board.py` **全 PASS**（shmup/qb/ecs/rrootage/kit），
+underflow/axi 全 0；综合 map/interface/pnr/pgm 全 PASS，core slack **+0.046 ns**。
+
+### 卡死根因链（每一环都有槽位取证/逐拍仿真，勿回退）
+
+1. **环交错撕裂（g_sp_kit=1 有敌人必卡的根因）**：`sp_draw_cell` 每 4 颗才
+   `ring_commit`，半组占着 `ring_slot`；`draw_world` 的身体循环里 `player_sprite`/
+   `death_sprite`（普通 op4 环写）插入时 `ring_slot` 返回**同一槽**——op9 字与 op4
+   字互相覆盖（ds/twth 被换成 tint/位置字）→ 撕裂描述符，且第 4 颗的 commit 推进
+   一个**从未写过的槽**（幽灵组）→ 引擎执行垃圾命令/越界写 → 永不排空
+   （`jtag_reload` 报 "Blit engine did not drain"）。**修复**：hw.c 的
+   `ring_slot`/`ring_flush_all` 收口钩子（weak `sp_flush`，抢槽前把半组补齐空弹再
+   提交；pad 屏外+零缩放被 bbox 丢弃，零像素，保序严格）。`tb_kitsp` B 段逐拍复现
+   撕裂+队列 fault（tear=1 drained=0），C 段收口后 8 描述符逐字正确。
+2. **.rrbss 从不清零（开机 FAIL=201 的根因）**：link.ld 把 `rr_*.o` 的 .bss 单独
+   截进 `.rrbss`（NOLOAD），boot_init 只清 `.bss` 与 `__gcram_bss_start..__gcram_end`
+   ——上一会话残留 `sp_cnt=2`/`sp_slot`（JTAG 实锤：DDR 里 sp_cell_owner=0x10000、
+   sp_slot 指向旧环槽），开机第一条命令前钩子就提交幽灵组 → 取指器读到 **op=0 的
+   未写槽** → 引擎 CHECK 报错（FAIL=0x201，r_submitted/blit_cmds/ring_flushes 状态
+   自洽：2 次 commit 只有 1 次 ring_emit）。**修复**：`blit_queue_init` 清
+   `__rrbss_start..__rrbss_end`（= bss 语义；rr 的 .rrdata 每次 launch 自行恢复）。
+   顺带修 realign drain 判据：`B(0xb4)` 读回是 `{f_busy,f_remain}` 且 f_remain 只有
+   8 位——旧 `(B(0xb4)&0xff)!=0` 对 256 的倍数盲，旧 app 的发布在途描述符漏排后
+   会被取指（f_tail 单调抬高，无法回收）。改 f_busy|f_remain 全判 + 连续 4 次静默。
+3. **时序爆炸（raw 语义改动引入）**：phase0 给 sc/inv/tint 加 raw 选择后槽位数组被
+   推断成 EFX_RAM10+写旁路 → `s_sx RDATA → bbox 数学 → rd_i 增量 → s_cell RADDR`
+   **86 级组合链**（core slack −3.7 ns）。槽位小数组必须寄存器实现（模块注释早有
+   警告）。修复：phase 22 拆出 phase 43（bbox 与裁剪/丢弃分拍，rd_i 增量不再与
+   角点数学同拍）+ 槽位数组显式异步读线（`wire q_sc=s_sc[rd_i]`，同 c_wh/c_axay
+   的逻辑映射依据）。`syn_ram_style` 属性被 Efinity 忽略，别再试。
+
+### sprite_batch raw=1（kit 描述符约定）语义清单
+
+- **w1=tint、w2=add 是完整 32 位直通**（sc/inv 隐含 1.0）：kit 的 `add[31]=0` 走
+  floor blend（与软件 `affine_blend` 同式），低 24 位是受击加亮（`kit_hit_add`）；
+  burn 红 tint（0xffff0000）逐位保留。rr（raw=0）的 w1/w2 仍是 sc/inv，
+  tint={alpha,白}、add=0x86000000（afop=max）不变。
+- **raw=1 不做 rr 的 3/4 网格重映射**（phase 23 的 `mx=80+3x/4` 是 rr 世界→屏约定；
+  kit 坐标已是最终 640×360 像素，重映射会把身体画到 80+3x/4 处）。
+- **盒裁剪上界 raw=1 走 360**（kit 屏高；rr 内部 480）。
+- **u0f 半锚点**：raw 用 `w·32768±32768`（flip 时 −0.5 像素随 u 翻），与
+  `enemy_identity` 的 `u=±dx*256+w*32768` 逐像素一致（奇偶 w 都对；整数锚点
+  `(w/2<<16)+32768` 对奇数 w 差半像素，勿回退）。
+- **flip 两处修正**：v 公式必须用 `id`（flip 时 id=+cs·inv≠ia，用 ia 会把 v 一起
+  镜像）；角点 y=`cc·ox+d·oy`（`a·oy−b·ox` 只在 a=d、cc=−b 的旋转矩阵成立，flip
+  会把 y 盒一起镜像——奇数 h 差 1 像素）。
+- **契约**：raw=1 的调用面是 sc=inv=1、ang=0（u0f 解析映射的前提）、位置=精灵
+  中心、cell 锚点=(w/2,h/2)；flip 仅约定 ang=0。cell 6 位（bit23=cell[5]）。
+
+### 配套修复与边界
+
+- **cell 表归属**（`sp_cell_owner`，0=未装 1=rr 2=kit）：kit 28 类与 rr 32 类共用
+  cell 0..27/31，谁后写谁生效——切游戏必须按归属重装（rr 每帧判 owner≠1、kit 首帧
+  判 owner≠2），否则 kit 进过一次后 rr 的弹全画成 kit 纹理。
+- `build_firmware_soa.py` 补丁面扩到 main.c？否——清零放在 hw.c 的
+  `blit_queue_init`（既有补丁通道）。render.c 补丁升 v2（tint/add 直通 +
+  owner 判定 + `g_sp_kit&&sp_draw_cell` 弱符号守卫）。
+- 仿真：`stream/tb/tb_kitsp.sv`（新）A 段 raw=1 语义对拍 65 描述符（flip/burn/
+  受击加亮/贴边/越界）全对 + enemy_identity u/v 映射与盒包含校验；B 段环交错撕裂
+  复现；C 段收口全对。`tb_fe_kick`/`tb_op9full`/`tb_apbbatch` PASS。
+- **未做**：kit op9 的 crop-盒优化（当前盒=全纹理，比 CPU 的 crop 盒大，语义等价
+  但引擎采样面积大——压测场景 op9 仍比 CPU 快 23%，还有余量）；`run_on_board.py`
+  的 UART 检查 regex 过期（找 'HW fps='/'axi_errors='，游戏中心现在打
+  'GC hub idle frames='/'axi='）——今天所有轮次该检查都 FAIL，JTAG 装载本身成功，
+  不影响流程；tb_sbq 全量回归本轮未跑完（历史 sbq_out 是旧调试版的 FAIL 记录，
+  不代表当前源码）。
+- **测量脚本**：`scripts/kitsp_diag*.py`（JTAG halt 后取队列/环/槽位现场）——
+  fail() 现场取证就靠它，保留。
+
+## 2026-09-28 第二段：foe 模拟内部归因 + 五款游戏硬件加速使用面
+
+
+
+### foe 模拟（弹幕逻辑）内部实测——当前帧的最大块
+
+- 每逻辑步（RRBN 干净口径）：**mv 移动段 5.7ms（54%）> BML VM 2.6ms（25%）> 循环/扫描 2.2ms（21%）**。
+- mv 段内再切（新埋 `g_mv_math` 计数器，gen_foe_soa 补丁）：move 数学 ≈4.6-5.1ms/帧（~43%），
+  其余（船命中/越界/回收）~57%。
+- **访存是真凶（数字支撑）**：mv 数学段每弹 ~230 拍，而算术只有 2 表查 + 2~4 乘法 ≈20-40 拍——
+  差值是 foes[] 池（1024×224B≈224KB vs 4KB D-cache）每弹一次冷 miss。**第一刀=热字段拆密集数组**
+  （同 BmlImpl 热/冷手法），预期数学段砍近半。
+- VM 侧算术已被 QMTH 接管（RRP2 fixmath 全 0；fmul/fdiv 每帧仅 5~20/0~1），VM 的 2.6ms 在
+  每 impl 的调度/树遍历机器上——收益有限，排最后。
+- 测量面已建好：RRBN 的 `bml_us/mv_us` + RRP2 的 `vm .../mv_math/mv_rest`（--rr-prof 构建）。
+
+### 五款游戏硬件加速使用面（2026-09-28 盘点）
+
+| 加速 | shmup | ecs | qb | kit | rrootage |
+|---|---|---|---|---|---|
+| 引擎基础 DMA（COPY/BLEND/FILL）+ WRP2 2px 写 + RDP2 + 行管线 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| op4 仿射 + 纹理 cache + dual_sample | ✗ | ✗ | ✓ | ✓ | ✓ |
+| **op9 sprite_batch 硬件喂弹（描述符数学下放）** | ✗ | ✗ | ✗ | **✓身体** | **✓** |
+| **QMTH Q16.48 公式 ALU** | ✗ | ✗ | ✗ | ✗ | **✓** |
+
+- 基础管线加速（blit() 统一注入 flags，hw.c L104-108 由硬件能力探测置默认）**五款共享** ✓。
+- op9 喂弹：**rRootage 弹幕 + kit 敌人身体**（2026-09-28 第三段，见上）；QMTH 仅 rRootage。
+  shmup/ecs 的精灵走 OP_COPY/OP_BLEND 基础算子
+  （game_shmup_branch.c 的 sh_blit_sprite），qb 有仿射但无 sprite_batch 下放。
+- **下一档（用户目标：所有游戏吃到硬件增益）**：把精灵/弹幕重的游戏（shmup 弹幕、ecs 敌潮投射物、
+  qb 精灵）改走 sprite_batch/op9 喂弹通道（cell 表 + 4 字/弹）；QMTH 仅对
+  定点数学的游戏有意义。参照 rRootage/kit 的接入面：gen_draw2_soa 的 sp_draw_bullet/sp_draw_cell +
+  `g_sp_bullets`/`g_sp_kit` A/B 开关模式；新增用户记得登记 `sp_cell_owner`。
+
+## 2026-09-28：op9 喂弹路径首次完整跑通风暴，bullet 段 24.4→6.8ms
+
+**结论（实测）**：`scripts/rr_bench.py 15` 完整跑通 485 步 0 FAIL；bullet 段
+w3=**6.8ms** @1012 弹（此前 CPU 路径 24.4ms），total w3=55ms。[RREV] 引擎归因
+（报告周期合计，事件有并发不可直加）：DDR 读 rwait+rdat≈33%、仿射采样
+samp+sfeed≈36%、写 wbeat+wpend≈23%、纹理装载 cache≈1.6%；引擎忙≈393k 拍/帧。
+
+**根因链（每一环都有仿真/诊断实锤，勿回退）**：
+
+1. **构建破损 3+2 处**：`gen_rr_port_soa` 的 `_PER_DEFS` 注入 static 未用变量
+   （-Werror=unused）；`rr_perf.c` 缺 `extern`/`B()` 宏/`rr_printf` 声明（链接错）。
+   `_PER_DEFS` 只留 `g_rr_ev[14]` + 3 声明；`g_rr_ev` 唯一定义在生成的
+   `rr_port_soa.c`（两处定义 GCC13 必然重定义）。
+2. **探针无辜（A/B 证据）**：`RR_NO_RREV=1` 构建剥掉全部 [RREV] 调用后 FAIL=8
+   照旧——故障在基路径，不在测量探针。
+3. **交接"bench 无 FAIL"是 CPU 路径**：rr_op9b/rr_sb_hw4 的 `RRD cmds=1244`
+   （弹数计入 g_cmds=d2_shape 路径）；op9 路径 cmds≈232。op9 风暴此前从未干净通过。
+4. **FIFO 满 + sb_go 背压死锁**（`tb_op9full`：Q_SPDRAIN 卡 29932 拍、sb 卡 wcnt0）：
+   Q_SPDRAIN 不 pop，取指器把 16 深 FIFO 灌满后 sb_room 的 count<15 永远关着。
+   **修复**：子描述符不再进 FIFO——staging→核心旁路（Q_CONFIG 的 child_mode 流出），
+   Q_SPDRAIN 内就地消费；保序严格（子描述符先于下一条环命令执行），FIFO 只放环命令。
+5. **fe_kick 与末颗 fe_we 同拍丢最后一颗**（`tb_fe_kick`：n_run=3/4，25% 弹幕丢失）：
+   `n_run <= (fe_we && fe_slot==3) ? wr_i+1 : n_spr`。
+6. **busy 未含 fe_kick → Q_SPDRAIN 首拍 1 拍早退**：kick 与末颗提交同拍时
+   busy_r 要到拍末才置 1，队列见 idle 直接放行，下一批覆盖在制槽位。
+   `assign busy = busy_r | fe_kick`。
+7. **sb_stb 写 staging 与 APB 写同拍静默丢写**（`if(sb_stb_we)...else if(access...)`
+   优先级）：`B(0xb4)` 发布丢失 → f_tail 停走 → 已提交未取指堆到 64 →
+   ring_slot 转满 200ms FAIL=8。**诊断实锤**（fail(8) 现场打印）：
+   `r_st=0`（队列排空）`r_b8=f_got` `r_b4=0`（f_tail==f_got）`r_sub=f_got+64`。
+   **修复**：sb_stb 拍拉低 pready，APB 写推迟完成（≤20 拍）。
+8. **固件 ring 计数源**：completed（B(0x64)）被子描述符放大 ~5 倍——回收改用
+   f_got（B(0xb8)，槽位可复用的真实条件），帧栅栏改等队列排空（0x58 的
+   count/active/packing）；`sp_flush` 尾组补空弹（屏外+零缩放，bbox 裁剪丢弃），
+   不留槽位旧字。
+9. **tb 的 AXI 写模型**：B 跟 WLAST 而非拍数（旧模型 wready 依赖 wactive 与桥互等，
+   aw_blk 98% 假象）；修好后 `tb_op9` 从"MISS descriptors=1"变 PASS。
+   子描述符抽头改为 `cmd_word`（child_mode 时取 staging），tb_sbq 对拍语义不变。
+
+**坑（新）**：`build_fpga_w2.cmd` 内部会用 stock `build_firmware.py` **覆盖
+blit.bin**——每次综合后必须重跑 `stream/scripts/build_firmware_soa.py` 再
+`dev.py --boot`，否则上板的是 stock 固件（弹数会计入 cmds、无 [RREV]）。
+
+**验证状态（终验全过）**：tb_fe_kick / tb_op9full / tb_op9 PASS；综合
+map/interface/pnr/pgm 全 PASS；上板终验（bit 2026-09-28 01:57 + SOA 固件）：
+`scripts/rr_bench.py 15 rr_final` **486 步 0 FAIL**，bullet w3=**7.0ms** @1012 弹
+（基线 24.4ms）、total w3=56ms；`scripts/test_all_games_board.py` **五款全 PASS**
+（shmup/qb/ecs/rrootage/kit，含暂停/恢复/重进）。tb_sbq 金标：**66 条通过
+逐位对拍零差异**（对拍语义完好）；3 个流程类 ERROR 全部溯源到 tb 自身的
+AXI 写模型（B 按拍数推断、与宽度桥突发切分不一致 → 引擎卡 RUN/Q_WAIT，
+即交接记录的 aw_blk 98% 假象同一根源）——已把 tb_sbq 的写模型改为 B 跟
+WLAST（与 tb_op9/tb_op9full 同款），并把两处超时保护放宽（大图元批的合法慢速
+~145µs/颗不是卡死，tb_apbbatch 同款随机几何放宽保护后 PASS 实证）。放宽后
+run5 跑到全局超时 **errors=0**（已完成场景零失配）；run6（全局超时 400ms→4s）
+收尾跑中——大图元节奏下整套需要数小时仿真时间，完成记录于本节。
+
+## 2026-09-23 第四段：固定弹幕压测场景 + 真热点定位
 
 ### 固定场景（键 `y`，`rr_bench.c` / `scripts/rr_bench.py`）
 
@@ -1497,3 +2224,19 @@ Kit 由大厅启动后 60 FPS、`underflow=0 axi=0`，Kit 主菜单按 `Q` 回�
 **未做**：Flash 写入（应用区/配置区都还是旧版本，断电冷启动仍是旧 bit+旧应用）；
 未提交/未推送。
 
+
+
+## 2026-09-27 op9 环内喂弹（stream，板上已验证）
+
+- 链路：CPU 每弹 4 字进 DDR 命令环（4 颗/op9 描述符）→ 队列 Q_SPFEED 直喂
+  sprite_batch → sb 描述符回 FIFO → 引擎。保序：Q_SPDRAIN 等 sb 排空再弹下一条。
+- tb_sbq（stream/tb）对拍 sb→FIFO 描述符与 C 参考式逐位一致；tb_op9 结构验证。
+- 板上：rr_bench 15 无 FAIL、五款回归全 PASS、axi/underflow=0。
+- **bullet≈24.4ms 未降**：瓶颈是引擎对 1012 条小块仿射命令的固定开销
+  （engine 12.4ms + 队列串行 + 环等待），CPU 侧准备已归零。喂弹路径不再是瓶颈。
+- 关键坑（勿回退）：fifo_wen 必须在（blit_queue_w2.v）；提交须等 fetch_idle；
+  mul16 真 64 位；微码乘法器放块尾+阻塞操作数；pr[31:0] 走 signed 线；
+  div3 用魔数乘（n<0 时 +1）；sprite 数组 syn_ramstyle=registers（宽数组）；
+  0x08 忙位 {done,busy,24'b0,n_spr}；sp_init_cells 必须被调；队列 SPFEED 期间
+  fifo_read_enable 必须覆盖 Q_SPFEED。
+- 诊断键 k 切 g_sp_bullets（1=op9 喂弹，0=CPU 环路径）。

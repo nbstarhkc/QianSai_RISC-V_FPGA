@@ -1,6 +1,169 @@
 # riscv_hdmi：操作约定与当前状态
 
-更新：2026-09-23（BmlImpl 热/冷拆分，宿主逐位一致；板测待 JTAG 恢复）。本文件说明工程事实和维护约定，不替代用户当前请求；原作代码和历史文档不自动构成新的用户授权。先读本文件、README，再读相关源码。旧记录见 `docs/history/`。
+更新：2026-10-12（第十二段：素材朝向/黑剪影修复——镜像 Assassin 16 帧+RockMonster+Crow（朝右基准），13 个黑剪影怪 gamma 提亮（填充平色 2~25→中位 58，备份 art/kit_fix_backup_20261012），Flash 应用分区已重烧验证；见 HANDOFF 第十二段。第十一段：wm4 世界地图整图分页**已实现但按用户要求回退**——上移卡顿（垂直条带合成开销），**当前板上与 Flash=v3c 小块地面**（4,906,012 B 验证 PASS）；wm4 工具链留档（build_world_map.py/flash_world_map.py、Flash 0x700000 载荷闲置），再做必须先按 HANDOFF 第十一段的四条降开销；**JTAG 抓帧必须先发 '%'（裸停假死 fail(8)）；重链后 nm 地址漂移，poke 前必重取；分页类改动必须分别测上下左右移动**；见 HANDOFF 第十一段。更早：第十段 v3c 宏观调制+裸停抓帧伪影；第九段 kit 素材史诗化替换+repack 管线、五款 PASS；第八段 mini 支路访存延迟全谱（冷读 353 拍=3.53μs、热读 39 拍=0.39μs、写 B≈0）；CPU 微延迟谱待续）。本文件说明工程事实和维护约定，不替代用户当前请求；原作代码和历史文档不自动构成新的用户授权。先读本文件、README，逐文件职责地图见 `docs/file-index.md`（FRAS 四字段；改文件职责/接口/约束时同步改对应行），再读相关源码。旧记录见 `docs/history/`。
+
+## 世界地图整图分页 wm4（2026-10-12 第十一段，最新）
+
+- **地面=map_world.png 整图（1:1 无平铺）**：3200×3200 世界锚定，无砖无接缝。
+  存储链：1024² RGB565 Z_FIXED（~1.02MB）驻 **Flash 0x700000**（应用 5MiB 载荷
+  上限之下、存档 0x7FE000 之上，余 7KB——**应用不得逼近 5MiB**，否则顶地图区）。
+  kit 启动 SPI 读→gc_inflate→高位 DDR（RGB565 0xdb0000/ARGB 0xfc0000）；
+  运行时 CPU 双线性（8/25=3.125）按 8px 条带合成 1024×512 环形 staging
+  （0x600000，与地牢地图窗/tiling 共用——各游戏启动自装资产），引擎 COPY 出图。
+  生成/烧写：`stream/scripts/build_world_map.py` / `flash_world_map.py`。
+- **存储格式教训**：RGB332 在暗色渐变上色带毁图（目视坐实）；Z_FIXED 实测
+  RGB565 1024²=1.02MB、800²=624KB、1600²=2.53MB，调色板/无差分都压不动噪点。
+  改地图先跑 build_world_map.py 看大小，超 0x7FE000-0x700000 直接拒。
+- **【抓帧伪影，重要】JTAG 抓帧前必须先发 '%'**（gc_hold_for_capture：排空+
+  present_wait 后空转），等 `GC hold` 再 halt+dump。**裸停 CPU 2~5s 会让
+  ring_slot 等待的超时判定（200M tick=2s）先于条件复检触发 → fail(8) 假死**。
+- **【地址漂移】每次重链接后 .bss 符号地址变**，JTAG poke（如 force_software）
+  前必须重跑 `riscv-none-elf-nm` 取地址；判据用"开关生效的物理现象"兜底
+  （force_software 生效则 fps 显著下降），打错地址会假通过/假失败。
+- **诊断手法**：OpenOCD `read_memory` 裸输出不进日志（要 `set`+`echo`）；
+  `reg ra/sp` 不可用（`reg pc` 可）；"error during select" 时机性，脚本要首尾
+  双回显才算跑完；栈转储 0xF9004000..0xF9007E00 + blit.map 解析调用链。
+- 仿射纹理硬约束仍在（≤64×64 连续源，超限 CHECK 拒=FAIL=201）——但 wm4 的
+  地面已不再用仿射（纯 COPY）；kit_ground_macro/v3c 着色块已退役（repack 仍
+  生成宏表但无人消费）。改动面仅 kit draw_world/kit_upload；五款全量回归未跑；
+  1024² 3.125× 双线性略有柔化，要更清晰需更大 Flash 空闲区或运行时 JPEG。
+
+## 访存延迟全谱 mini 支路（2026-10-07 第八段，最新）
+
+- **实测（独立 27.3K XLR mini 工程，stream/exp/）**：DDR 读回程**冷读（行
+  miss）353 拍=3.53μs、热读（行 hit）39 拍=0.39μs**（d4/d8 恒等，65.9 万+
+  12.8 万样本）；**写 B 响应≈0 拍（posting）**。与 kit 板测 rwait 折算的
+  224 拍/笔平均自洽（冷热混合）。写路径无延迟问题。
+- **mini 工程构成**：stream/exp/{exp_top.v,probe_gen.v,exp_fw.c,exp_link.ld,
+  exp.sdc}+stream/riscv_hdmi_exp.xml。综合 27.3K XLR、slack +0.116ns。
+- **坑**：Efinity XML 路径基准=XML 所在目录；vexriscv `resume <addr>` 不设
+  PC（先 reg pc）；OpenOCD "error during select" 有时机性（开头=脚本没跑，
+  要 echo 校验+重试）；verilog_2k 不认 0x 字面量；探针 lat_n 20 位会回绕
+  （burst 用短窗）。
+
+## mux 池深实验支路结论（2026-10-01/04 第七段，最新）
+
+- **裁决：加深在途到此为止。** 桥 NCTX=6 之下，`axi_read_mux` 的 DEPTH=4 全局池
+  （引擎/扫描/命令环三家共享）运行时加深到 6/8，冻结 B@384 实测 eng 全帧
+  979K cycles 逐拍零差异（±0.04%）。停表口径最终数据（UART p0e/p0f 解析，
+  `firmware/main.c:310/401/424` 的 60 帧停表快照协议）：池满拍 0.69% 占空
+  四档一致、池满拒绝 8.4μs/帧（rwait 的 0.37%）、下游口零拒绝；rRootage
+  弹幕负载同测 0.705% 两档相同。**b/c 口各为单笔状态机，系统总在途上限
+  = a6+b1+c1 = 8 = DEPTH_MAX——需求端已到顶，读回程是 DDR 读通道的物理
+  串行墙（传输 16.5% vs 等回程 34.2%），NCTX=8 及其 XLR 腾挪手术取消**。
+  rwait 剩余只能靠减少读需求/合并读来吃。
+- **PER1 读数口径**：kit 场景每报告周期（60 帧）走"写 0x04=0 停表→读 32 事件
+  打印→写 0x04=1 清零重开"的设计协议（`firmware/main.c:310/401/424`；
+  rrootage 侧 RRP1 在 `rr_port_soa.c:721`，RR_ENGINE_PROF 未编入 SOA 固件）。
+  **PER1 绝对值从 UART 报告行取**；JTAG 跨窗双快照会撞清零周期得到残留值。
+  解析打印数字时注意十进制/hex 混淆（hex 误读会翻倍数值）。
+- **探针已收编为常备能力**：mux 池深运行时可写（APB 0xF81002F0，0=默认 4，
+  上限 8，>8 钳回 DEPTH）、池满事件 ev14/ev15 在 PER1（0xF8100248/24C）、
+  JTAG 直读写实测可用（零固件依赖）。改动面：`rtl/axi_read_mux.v`（DEPTH_MAX=8
+  +depth_limit_i+cnt_o）、`rtl/perf_monitor.v`（0xF0 RW 槽）、顶层探针接线在
+  `stream/scripts/gen_top_w2.py` subs 幂等生成（**w2 顶层是生成物，勿手改**）；
+  主树顶层与 tests/ 直例化已补口（悬空 z 会出 X 死锁）。tb 覆盖：
+  `stream/tb/tb_mux_depth.sv`（8 seed）+ `tb_mux_depth_ext.sv`（钳位/参数组合，
+  3 seed）。
+- 综合：map/interface/pnr/pgm 全 PASS，core setup **+0.657 ns**（探针 −0.026）、
+  XLR **60661/60800**（+109）、mem 252/256。板测：像素审计 depth 4/6/8 三档
+  WORLD 0（front A/B 不同）+ 五款回归 PASS（`logs/exp_muxdepth_games.json`）；
+  数据 `logs/exp_muxdepth/`。**Flash 未写、未提交/推送**。
+- 板载串口本轮重枚举为 **COM26/27**（COM22 不存在）；run_on_board/dev.py/
+  审计脚本已走 COM26（`rr_bench.py` 现接受端口参数）。JTAG execute 的退出
+  噪音偶发伴随 resume 未生效会卡死固件（hub 态写最安全；卡死用 `load_ddr`
+  重载恢复）。存量过时台（与本轮无关、有 HEAD 基线对照）：tb_op9 FAIL、
+  tb_sbq/tb_integration 超时——不在现行回归清单，别当回归门槛。
+
+## 并行性审计结论（2026-09-29/30 第六段）
+
+- **已全并行**：CPU 提交∥引擎、行内采样∥bg 读∥写回（4 块行环+4 bg 槽+wpipe）、
+  读/采样/写各 2px/拍、6 在途读（NCTX=6）、世界/HUD 同批无 fence、扫描∥引擎。
+- **唯一剩余"一个等一个"**：bg 读等采样撞第一个半透明像素才发 AR。**bg eager
+  （flag14）已闭环**（三个洪泛竞态逐个实证根治：stale done→块代数；收端活读几何
+  →槽位快照且**在 AR 接受同拍捕获**；ink 门双请求→eager 封门）。板上 0 FAIL、
+  压力 sim 多 seed 全绿。**但性能 A/B 实测净损 ~1.6%（白读>重叠收益）→ 默认关**，
+  数字键 4 实验用；行长更长的负载再评估。
+- **综合坑**：`optimization_level=congestion` 无效被忽略（要用 CONGESTION_1/2/3）；
+  60.5K+ XLR 必须 CONGESTION_2 才路由收敛。**AR 背压竞态用 arready 恒 1 的
+  slave 测不出**——tb_eager_stress（随机背压）与 tb_r2px（真桥）是必备覆盖。
+- kit 战斗诊断键：'2'=g_sp_kit、'3'=g_sp_full、'4'=bg_eager。收尾板测（默认关）：
+  像素审计 WORLD 0 + 五款全 PASS。细节见 `HANDOFF.md` 第六段。
+
+## 当前有效结论：crop 盒 + AR 延迟墙 NCTX=6（2026-09-29 第五段）
+
+- **crop 盒**：op9（raw=1）体盒=透明包围盒（crop 矩形），盒由 (sx0,sy0,cw,ch,w,h)
+  推导，u0f 全纹素坐标不动；c_box 存 `efx_bram_sdp`（寄存器阵列会顶爆 XLR）。
+  同路 A/B（'3'=`g_sp_full`）实测 **eng −4.1%/帧**（体盒面积 −17% × 体占引擎 ~24%）。
+  **像素审计 0**（op9 ≡ enemy_identity）。
+- **AR 墙**：桥 **NCTX 4→6**、rf 窗 16→8 行、r_wd/rf_head 组合派生（省 685 XLR）。
+  实测 body 窗 **rwait −25%、busy −14.3%、sfeed −50%、eng 全帧 −12%**；
+  流量计数 ±0.1% 不变（只加深重叠）。rwait 尚余 2.25ms/帧，NCTX=8 要先腾 XLR
+  （候选：sprite_batch 槽位数组 BRAM 化/NSPR 减半；或 bg 读 eager 发射）。
+- **NCTX=6 非 2 幂：环加法必须显式 mod-6 回绕**（3 位自然回绕 mod 8 会指到未分配槽）。
+- 综合 map/interface/pnr/pgm 全 PASS，XLR **60179/60800**、core setup **+0.683 ns**
+  （关键路径仍是 qmath 除法链，勿再塞逻辑）。五款板测全 PASS。
+- **stock `build_firmware.py` 弱符号坑**：RISC-V `--no-relax` 不折叠未定义弱符号；
+  sp_flush 兜底定义放 main.c（非调用 TU，防 GCC 局部绑定）。综合后必须重跑
+  `stream/scripts/build_firmware_soa.py`（stock 会覆盖 blit.bin）再 `dev.py --no-build --boot`。
+- **比流量的正确口径**：窗口事件会被提交时序污染（跨路径窗口数可差 3× 而像素
+  0 差异）——看 eng 全帧（B(0x60)）或同路 A/B（g_sp_full），别拿跨路径窗口直比。
+- 细节与逐项证据见 `HANDOFF.md` 2026-09-29 第五段。
+
+## 当前有效结论：kit 敌人身体走 op9 + 两个卡死根因（2026-09-28 第三段）
+
+- **验收（板测）**：kit 固定弹幕 demo（`9`，300 敌人）**g_sp_kit=1 像素审计 0**（op9 ≡
+  enemy_identity）；同场景 A/B **body 段 14.8ms vs CPU 19.2ms（−23%）**；五款回归
+  `scripts/test_all_games_board.py` 全 PASS；综合全 PASS，core slack +0.046 ns。
+- **卡死根因 1（环交错撕裂）**：`sp_draw_cell` 半组占 `ring_slot` 时
+  death_sprite/player_sprite 等普通环写抢同一槽 → op4/op9 字互相覆盖 + 幽灵 commit
+  未写槽 → 引擎不排空。**修复**：hw.c `ring_slot`/`ring_flush_all` 的 weak
+  `sp_flush` 收口钩子（补空弹再提交，pad 零像素、保序）。`stream/tb/tb_kitsp.sv`
+  B 段逐拍复现、C 段修复验证。
+- **卡死根因 2（开机 FAIL=201）**：`.rrbss`（link.ld 把 `rr_*.o` 的 .bss 单独截走）
+  **不在任何清零表里**——上一会话残留 `sp_cnt/sp_slot` 让钩子开机即提交幽灵组，
+  取指器读到 op=0 未写槽 → CHECK fault。**修复**：`blit_queue_init` 清
+  `__rrbss_start..__rrbss_end`；顺带修 realign drain 的 8 位盲判据（0xb4 读回
+  `{f_busy,f_remain}`，旧 `&0xff` 对 256 倍数盲）。JTAG 现场取证脚本
+  `scripts/kitsp_diag*.py`。
+- **sprite_batch raw=1（kit 约定）**：w1=tint、w2=add **完整 32 位直通**（burn 红 /
+  受击加亮逐位等价；kit add[31]=0 走 floor blend）；sc/inv 隐含 1.0、ang=0、位置=
+  精灵中心、锚点=(w/2,h/2)、flip 仅约定 ang=0。**不做 rr 的 3/4 网格重映射**、盒裁剪
+  上界 360、u0f 半锚点 `w·32768±32768`（奇数 w 不能用整数锚点）。flip 两处修正：v 用
+  id（≠ia）、角点 y 用 cc·ox+d·oy。cell 6 位（bit23=cell[5]）。
+- **时序红线**：sprite_batch 的槽位小数组**必须寄存器实现**（同步读会被推断成
+  EFX_RAM10+写旁路 → 86 级组合链，core slack −3.7ns）。显式异步读线
+  `wire q=s[rd_i]` 强制逻辑映射（`syn_ram_style` 属性 Efinity 不认）；bbox 与裁剪
+  分拍（phase 22/43）。
+- **cell 表归属**：kit 28 类与 rr 32 类共用 cell 0..27/31，`sp_cell_owner`
+  （1=rr 2=kit）按归属重装；新增 sprite_batch 用户必须登记。
+- **坑**：`build_fpga_w2.cmd` 内部 stock build_firmware.py 覆盖 blit.bin——综合后必重跑
+  `stream/scripts/build_firmware_soa.py`；`run_on_board.py` 的 UART 检查 regex 过期
+  （'HW fps='/'axi_errors=' vs 现行 'GC hub idle'/'axi='）——该检查的 FAIL 不影响
+  JTAG 装载；kit 退出链 `q,s,f,s,f,q`（暂停→选退出→确认→选是→确认→回大厅）。
+- **未做**：kit op9 的 crop-盒收窄（当前全纹理盒，语义等价、引擎采样面积大）；
+  shmup/ecs/qb 的精灵还没上 op9。
+
+## 当前有效结论：op9 环内喂弹路径打通 + 风暴 FAIL=8 根因链（2026-09-28）
+
+- **实测（终验）**：`scripts/rr_bench.py 15 rr_final` **486 步 0 FAIL**，bullet w3=**7.0ms**
+  @1012 弹（CPU 路径 24.4ms，3.5×），total w3=56ms；`scripts/test_all_games_board.py`
+  **五款全 PASS**（shmup/qb/ecs/rrootage/kit）；综合 map/interface/pnr/pgm 全 PASS。
+  [RREV] 引擎归因：DDR 读≈33%、仿射采样≈36%、写≈23%、纹理装载≈1.6%（事件并发不可直加）。
+  根因链与逐条证据见 `HANDOFF.md` 2026-09-28 段。
+- **RTL 四处修复（stream/，勿回退）**：① 子描述符 staging→核心旁路（不进 FIFO，
+  Q_SPDRAIN 内就地消费——旧路径 FIFO 满 + sb_go 背压必死锁）；② `n_run` 计入
+  fe_kick 同拍的末颗提交（否则每批丢 25%）；③ `busy=busy_r|fe_kick`（防 Q_SPDRAIN
+  1 拍早退覆盖在制槽位）；④ sb_stb 拍拉低 pready（否则同拍 APB 写被 if/else-if
+  静默吞掉，B(0xb4) 发布丢失 → FAIL=8）。
+- **固件两处**：ring 回收改用 f_got=B(0xb8)（completed 被子描述符放大 ~5 倍）、
+  帧栅栏改等队列排空（0x58）；`sp_flush` 尾组补空弹（屏外+零缩放）。
+- **坑**：`build_fpga_w2.cmd` 内部用 stock build_firmware.py **覆盖 blit.bin**——
+  综合后必须重跑 `stream/scripts/build_firmware_soa.py` 再 `dev.py --boot`。
+- **交接更正**：旧"bench 无 FAIL"是 CPU 路径（`RRD cmds` 计入弹数=1244）；op9 路径
+  cmds≈232。op9 风暴在修复前从未干净通过。
+- 测量探针 [RREV]（`stream/firmware/rr_perf.c`，PER1 14 事件）无副作用（A/B 已证）；
+  `stream/scripts/rrev_analyze.py` 解析归因。
 
 ## 当前有效结论：BmlImpl 热/冷字段拆分（2026-09-23，板测待做）
 
@@ -411,6 +574,8 @@ RTL 入口 `python3 scripts/test_rtl.py`，主机 `python3 scripts/test_kit.py`�
 最终硬件RAM225/256、LUT26495、FF25204，最小setup+0.286ns/hold+0.026ns，core_clk100MHz setup+2.186ns，map/interface/pnr/pgm全PASS。应用4503960B、CRC32=3180441557；hot_end=f9008a28、bss_end=f900c988、ddr_bss_end=00c9b080，OCR热点/状态余1656B，仍64KiB；纹理小槽已恢复8个。镜像/读回哈希 `logs/latency_images.json`、`logs/latency_readback.json`；细节 `docs/ddr-latency-realtime.md`。新硬件及新固件已经JTAG/DDR上板；首次组合测试串口中断，独立重测完整180秒通过，采用logs/latency_final_N_retry_*结果。已恢复正常主菜单60FPS，8项自检/14报告通过，scene0/frame0/rx0、限幅/欠载/AXI0，COM22释放。最终状态以HANDOFF为准。本轮未写Flash，掉电仍启动15:23旧版本；未提交/推送。
 
 ## 边界与维护
+
+- `docs/file-index.md`（2026-10-09 建）：逐文件 FRAS 索引，437 个手写文件每文件一行（F 职责/R 连读/A 契约/S 约束）+ 6 个树级条目（vendor/ip/docs_history/qb 原版）；完整性由 `logs/_fi_check.py` 核对（现 MISSING 0/EXTRA 0）。维护：改文件职责/接口/约束同步改行，增删文件加行/删行；纯重跑生成脚本不改行；与本文件冲突时以本文件最新节为准并回改索引。
 
 - 用户要求优化 FPGA、还原 Survivors Roguelike Kit 1.7，追加中文、Flash→DDR、64 KiB OCR 热点和电脑直接下载 DDR；最新反馈敌人扫描感、拖尾随技能尺寸、视口伤害、奖励频率、全局无限成长；已实现用户选择的31波后无尽，角色原有上限不变，实测以HANDOFF为准。
 - **只改 C/翻译/素材时，绝不综合布线。** 使用 `scripts/dev.py`。仅 RTL/IP/引脚/时钟或配置内启动器改变才运行 FPGA flow。

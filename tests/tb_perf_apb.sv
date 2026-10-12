@@ -7,6 +7,7 @@ reg [7:0] paddr=0;
 reg psel=0,penable=0,pwrite=0;
 wire [31:0] prdata;
 wire pready,pslverror;
+wire [3:0] depth_cfg_o; // depth-probe RW slot; this TB leaves it at the reset default
 perf_monitor dut(.*);
 reg running=0;
 reg [31:0] expected[0:31];

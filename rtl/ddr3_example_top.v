@@ -726,7 +726,8 @@ axi_read_mux u_read_mux(
  .c_addr(fq_araddr),.c_len(fq_arlen),.c_size(fq_arsize),.c_valid(fq_arvalid),.c_ready(fq_arready),
  .c_data(fq_rdata),.c_resp(fq_rresp),.c_last(fq_rlast),.c_rvalid(fq_rvalid),.c_rready(fq_rready),
  .m_addr(shared_araddr),.m_len(shared_arlen),.m_size(shared_arsize),.m_valid(shared_arvalid),.m_ready(shared_arready),
- .m_data(shared_rdata),.m_resp(shared_rresp),.m_last(shared_rlast),.m_rvalid(shared_rvalid),.m_rready(shared_rready)
+ .m_data(shared_rdata),.m_resp(shared_rresp),.m_last(shared_rlast),.m_rvalid(shared_rvalid),.m_rready(shared_rready),
+ .depth_limit_i(4'd0),.cnt_o()  // main-tree top: legacy DEPTH=4 pool, no probe wiring
 );
 wire [23:0] video_rgb;
 wire video_hs,video_vs,video_de;

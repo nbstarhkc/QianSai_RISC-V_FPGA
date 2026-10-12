@@ -89,6 +89,9 @@ void handle_input(void){
   if(ch=='!'){blit_fence();identity_fast^=1;continue;}
  if(ch=='?'){blit_fence();vid_fast^=1;continue;}
  if(ch==']'){blit_fence();sort_kc^=1;continue;}
+ if(ch=='2'){blit_fence();{extern uint32_t g_sp_kit;g_sp_kit^=1;}continue;}
+ if(ch=='4'){blit_fence();{extern uint32_t bg_eager;bg_eager^=1;}continue;}
+ if(ch=='3'){blit_fence();{extern uint32_t g_sp_full;g_sp_full^=1;{extern uint32_t sp_cell_owner __attribute__((weak));if(&sp_cell_owner)sp_cell_owner=0;}}continue;}
  if(ch=='~'){blit_fence();prof_cmd^=1;continue;}   /* per-command make/submit timing */
  if(ch=='@'){blit_fence();hud_skiptext^=1;continue;}
   if(ch=='j'){present_wait();if(V(0x24)==0x42554633u)triple_buffer^=1;continue;}

@@ -79,7 +79,8 @@ axi_read_mux u_mux(
  .c_addr(32'h0),.c_len(8'd0),.c_size(3'd0),.c_valid(1'b0),.c_ready(),
  .c_data(),.c_resp(),.c_last(),.c_rvalid(),.c_rready(1'b0),
  .m_addr(m_addr),.m_len(m_len),.m_size(m_size),.m_valid(m_valid),.m_ready(m_ready),
- .m_data(m_data),.m_resp(m_resp),.m_last(m_last),.m_rvalid(m_rvalid),.m_rready(m_rready));
+ .m_data(m_data),.m_resp(m_resp),.m_last(m_last),.m_rvalid(m_rvalid),.m_rready(m_rready),
+ .depth_limit_i(4'd0),.cnt_o()); // 0 = legacy DEPTH cap; new probe ports must be tied
 
 // -------------------------------------------------- slave: 16 B/beat, random gaps,
 // strictly serial (one burst in flight at a time); length comes from the accepted AR.

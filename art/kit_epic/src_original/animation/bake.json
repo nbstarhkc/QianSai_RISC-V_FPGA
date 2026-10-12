@@ -1,0 +1,19 @@
+{
+  "frames_per_action": 8,
+  "actions": [
+    "Idle",
+    "Run"
+  ],
+  "characters": [
+    "Fighter",
+    "Assassin",
+    "Mage"
+  ],
+  "width": 64,
+  "height": 64,
+  "bytes": 786432,
+  "source": "PSB layers/skin weights, Unity curves, two-bone IK",
+  "limitations": [
+    "Unity material/shader effects excluded"
+  ]
+}

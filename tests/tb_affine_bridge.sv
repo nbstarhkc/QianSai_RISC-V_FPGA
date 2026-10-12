@@ -61,7 +61,8 @@ axi_read_mux mux(.clk(clk),.reset(reset),
  .c_addr(32'h0),.c_len(8'd0),.c_size(3'd0),.c_valid(1'b0),.c_ready(),
  .c_data(),.c_resp(),.c_last(),.c_rvalid(),.c_rready(1'b0),
  .m_addr(sa_araddr),.m_len(sa_arlen),.m_size(sa_arsize),.m_valid(sa_arvalid),.m_ready(sa_arready),
- .m_data(sa_rdata),.m_resp(sa_rresp),.m_last(sa_rlast),.m_rvalid(sa_rvalid),.m_rready(sa_rready));
+ .m_data(sa_rdata),.m_resp(sa_rresp),.m_last(sa_rlast),.m_rvalid(sa_rvalid),.m_rready(sa_rready),
+ .depth_limit_i(4'd0),.cnt_o()); // 0 = legacy DEPTH cap; new probe ports must be tied
 always @(posedge clk)if(!reset)begin
  scan_gap<=scan_gap+1;
  case(scan_state)

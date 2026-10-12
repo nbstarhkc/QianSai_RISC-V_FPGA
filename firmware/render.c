@@ -299,12 +299,45 @@ static void shadow_sprite(uint32_t fb,unsigned type,int32_t x,int32_t y,unsigned
    angle-zero/cropped matrix from the per-type record instead of re-running the
    generic transform derivation for every visible enemy.  The formula is the
    identity branch of affine_make_cropped: same shifts, clip and source origin. */
+/* kit op9 v2 */
+#define SPB_BASE 0xF8100900u
+extern void sp_draw_cell(int cell,int x,int y,uint32_t tint,uint32_t add,int ang,int flip) __attribute__((weak));
+extern uint32_t sp_cell_owner __attribute__((weak));
+uint32_t g_sp_kit __attribute__((section(".ddr_bss")));  /* '2' A/B：1=op9，0=旧 blit_affine */
+uint32_t g_sp_full __attribute__((section(".ddr_bss")));  /* '3' A/B：1=全纹理盒（crop 前行为，量流量刀用） */
+static void sp_kit_frame(uint32_t fb){
+  extern uint32_t affine_uncached,row_pipeline,background_pipeline,read_pipe2,write_pipe2,dual_sample,burst_cap,bg_eager;
+  if(&sp_cell_owner&&sp_cell_owner!=2){ int t;
+    for(t=0;t<28;t++){ const EnemyHot* hh=enemy_hot(t);
+      REG(SPB_BASE+0x10)=t;
+      REG(SPB_BASE+0x14)=(uint32_t)(uintptr_t)(kit_atlas+hh->offset/4u);
+      REG(SPB_BASE+0x18)=((uint32_t)hh->h<<16)|(uint16_t)hh->w;
+      REG(SPB_BASE+0x1c)=((uint32_t)(hh->h/2u)<<16)|(uint16_t)(hh->w/2u);  /* 锚点（raw=1 不用，语义留 raw=0） */
+      REG(SPB_BASE+0x34)=g_sp_full?(((uint32_t)hh->h<<24)|((uint32_t)hh->w<<16)):hh->crop; }   /* crop 盒 {ch,cw,sy0,sx0}，RTL 直接推导盒 */
+    if(&sp_cell_owner)sp_cell_owner=2; }
+  { uint32_t flags=(affine_uncached?256u:0u)|(row_pipeline?0u:512u)|(background_pipeline?0u:1024u)
+      |(read_pipe2?2048u:0u)|(write_pipe2?4096u:0u)|(dual_sample?8192u:0u)|(bg_eager?16384u:0u);
+    /* 配置寄存器每帧一次（fb 换缓冲才重写）：每体 4 次 APB 写是纯浪费。 */
+    static uint32_t sp_last_fb; static uint32_t sp_last_flags;
+    if(fb!=sp_last_fb||flags!=sp_last_flags){
+      REG(SPB_BASE+0x40)=fb; REG(SPB_BASE+0x44)=flags; REG(SPB_BASE+0x48)=burst_cap;
+      REG(SPB_BASE+0x4c)=((uint32_t)640u<<16);
+      sp_last_fb=fb; sp_last_flags=flags;
+    } }
+}
+static void sp_kit_body(uint32_t fb,const EnemyHot* hh,int32_t x,int32_t y,unsigned flip,uint32_t tint,uint32_t add){
+  sp_kit_frame(fb);
+  sp_draw_cell((int)(hh-enemy_hot(0)),(int)((x+128)>>8),(int)((y+128)>>8),
+               tint,add,0,(int)flip);
+}
+
 __attribute__((noinline,section(".text.ddr"))) static void enemy_identity(uint32_t fb,const EnemyHot *h,int32_t x,int32_t y,
  unsigned flip,int32_t shear,uint32_t tint,uint32_t add){
  if(software||!affine_present||!identity_fast||!h->w||!h->h||h->w>64||h->h>64||shear!=0){
   transformed(fb,kit_atlas+h->offset/4,h->w,h->h,x,y,h->w*KQ,h->h*KQ,0,flip,shear,tint,add,h->crop);
   return;
  }
+ if(g_sp_kit&&sp_draw_cell){ sp_kit_body(fb,h,x,y,flip,tint,add); return; }
  Affine out;
  unsigned sx=h->crop&255u,sy=(h->crop>>8)&255u,cw=(h->crop>>16)&255u,ch=h->crop>>24;
  if(!cw||!ch||sx+cw>h->w||sy+ch>h->h)return;
@@ -434,7 +467,14 @@ __attribute__((section(".text.ddr.upload"))) void kit_upload(void){
  for(unsigned t=0;t<6;t++){const KitSprite *s=&kit_sprites[kit_terrain[t][0]];
   for(unsigned i=0;i<(unsigned)s->w*s->h;i++)REG(TILES+s->offset+i*4)=map_bright(kit_atlas[s->offset/4+i]);
  }
- for(unsigned i=0;i<65536;i++)REG(GROUND_BASE+i*4)=kit_ground_palette[kit_ground_pixels[i]];
+  /* ground 256x256 -> 16 contiguous 64x64 tiles (tile-major):
+    the affine texture cache only accepts contiguous <=64x64
+    sources (tex_shape_ok/tex_source_ok), and per-block tint needs
+    the affine sampler, so each tile must be one contiguous 16KB. */
+ for(unsigned t=0;t<16;t++)for(unsigned r=0;r<64;r++)for(unsigned c=0;c<64;c++)
+  REG(GROUND_BASE+(t*4096u+r*64u+c)*4u)=
+   kit_ground_palette[kit_ground_pixels[((t>>2)*64u+r)*256u+(t&3u)*64u+c]];
+
  sync_cache();barrier();blit_textures_changed();report("kit_atlas_bytes=",KIT_ATLAS_BYTES);
 }
 /* Diagnostic: accumulate engine-busy cycles completed during one world stage.
@@ -454,22 +494,69 @@ static void stage_sample(unsigned idx){
 }
 void draw_world(uint32_t fb,int sw){
  ui_text=0;software=(unsigned)sw||force_software;tile_begin(fb,software);blit_batch_begin();blit_sample();unsigned start=eng_cycles;stage_ep=eng_cycles;unsigned ct=tick();
- /* Cached 256x256 terrain: details are already composed once at startup.
-    Each visible part is a contiguous FPGA copy, including camera seams. */
- /* The opaque HUD replaces rows 0..43. Keep the software reference full
-    so frame audits verify that skipping this terrain copy is invisible. */
- for(int y=software?0:44;y<H;){
-  unsigned sy=(kg.cam_y+y)&255,rows=256-sy;if(rows>(unsigned)(H-y))rows=H-y;
-  for(int x=0;x<W;){
-   unsigned sx=(kg.cam_x+x)&255,cols=256-sx;if(cols>(unsigned)(W-x))cols=W-x;
-   uint32_t src=GROUND_BASE+(sy*256+sx)*4,dst=fb+(unsigned)y*STRIDE+(unsigned)x*4;
-   if(software){for(unsigned r=0;r<rows;r++)for(unsigned c=0;c<cols;c++)REG(dst+r*STRIDE+c*4)=REG(src+r*1024+c*4);}
-   else blit(OP_COPY,src,dst,cols,rows,1024,STRIDE,0,0,0);
-   calls_bg++;x+=(int)cols;
+ /* Cached 256x256 terrain, macro-modulated (v3c): the 100x100 packed world
+    map (kit_ground_macro: gain byte + warm byte per 32px world block, derived
+    from art/kit/ground/map_world.png by repack_kit.py) shades each 64px
+    world-anchored block through the affine sampler, breaking the 256-tile
+    repetition. Ground is laid out as 16 contiguous 64x64 tiles (tile-major);
+    the affine texture cache only accepts contiguous <=64x64 sources, so every
+    block is one tw=th=64 command with identity u0=(ux<<16)+32768, du=rv=65536
+    (algebraically identical to affine_make_cropped's identity branch). Edge
+    blocks clip via u0/v0 offsets and narrowed w/h. Tint = 2x2 average of the
+    32px macro cells (clamped 99) to soften block boundaries; darken-only keeps
+    bright attacks/pickups readable. Software reference shares the decode +
+    affine_shade math with integer texel indexing (bit-exact audits). */
+ {
+  int ytop=software?0:44;
+  int camx=(int)kg.cam_x,camy=(int)kg.cam_y;
+  int tx0=camx>>6,ty0=camy>>6;
+  if(tx0<0)tx0=0;
+  if(ty0<0)ty0=0;
+  for(int ty=ty0;;ty++){
+   int Y=ty*64-camy;
+   if(Y>=H)break;
+   int uy=0,bh=64;
+   if(Y<ytop){uy=ytop-Y;bh=64-uy;Y=ytop;}
+   if(Y+bh>H)bh=H-Y;
+   if(bh<=0)continue;
+   for(int tx=tx0;;tx++){
+    int X=tx*64-camx;
+    if(X>=W)break;
+    int ux=0,bw=64;
+    if(X<0){ux=-X;bw=64-ux;X=0;}
+    if(X+bw>W)bw=W-X;
+    if(bw<=0)continue;
+    unsigned tile=((unsigned)tx&3u)+(((unsigned)ty&3u)<<2);
+    unsigned mx=(unsigned)tx*2,my=(unsigned)ty*2,gs=0,wm=0;
+    for(unsigned j=0;j<2;j++)for(unsigned i=0;i<2;i++){
+     unsigned cx2=mx+i,cy2=my+j;
+     if(cx2>99u)cx2=99u;
+     if(cy2>99u)cy2=99u;
+     unsigned mm=kit_ground_macro[cy2*100u+cx2];
+     gs+=(mm>>8)&255u;
+     wm+=mm&255u;
+    }
+    gs=(gs+2u)/4u;
+    wm=(wm+2u)/4u;
+    int tilt=(int)((wm>=128u?wm-128u:128u-wm))*3/255; if(wm<128u)tilt=-tilt;
+    unsigned base=184u+gs*72u/255u;
+    int tr=(int)base+tilt,tg=(int)base,tb=(int)base-tilt;
+    uint32_t tint=0xff000000u
+      |((tr>256?255u:((unsigned)tr*255u)>>8)<<16)
+      |((tg>256?255u:((unsigned)tg*255u)>>8)<<8)
+      | (tb>256?255u:((unsigned)tb*255u)>>8);
+    uint32_t src=GROUND_BASE+tile*16384u,dst=fb+(unsigned)Y*STRIDE+(unsigned)X*4;
+    if(software){for(unsigned r=0;r<(unsigned)bh;r++)for(unsigned c=0;c<(unsigned)bw;c++)
+     REG(dst+r*STRIDE+c*4)=affine_shade(
+      REG(src+((unsigned)uy+r)*64u*4u+((unsigned)ux+c)*4u),tint,0u);}
+    else blit_affine_scalars(src,fb,(unsigned)X,(unsigned)Y,(unsigned)bw,(unsigned)bh,
+      ((int32_t)ux<<16)+32768,((int32_t)uy<<16)+32768,65536,0,0,65536,
+      ((uint32_t)64<<16)|64u,tint,0u);
+    calls_bg++;
+   }
   }
-  y+=(int)rows;
  }
- cpu_terrain+=tick()-ct;ct=tick();
+cpu_terrain+=tick()-ct;ct=tick();
  /* Sort while the background DMA is running. Visible Q24.8 depths span less
     than 2^18 units; two stable 9-bit passes preserve exact subpixel ordering. */
  uint16_t order[KE_MAX+KDEATH_MAX],temp[KE_MAX+KDEATH_MAX],counts[512];unsigned n=0;
@@ -518,6 +605,7 @@ void draw_world(uint32_t fb,int sw){
  /* Depth order: measured, moving this before the sort costs more than the
     engine idle it was meant to fill (the CPU submission then serialises with the
     ring back-pressure instead of overlapping the sort). */
+ {extern void rr_perf_snap1(void)__attribute__((weak));if(rr_perf_snap1)rr_perf_snap1();}
  unsigned t_marker=tick();
  for(unsigned k=0;k<n;k++)enemy_marker(fb,order[k]);
  diag_enemy_marker_us+=tick()-t_marker;
@@ -532,8 +620,10 @@ void draw_world(uint32_t fb,int sw){
  }
  for(unsigned i=0;i<KD_MAX;i++)if(kdrops[i].alive)drop_sprite(fb,&kdrops[i]);
  cpu_shadow+=tick()-ct;stage_sample(2);
+ {extern void rr_perf_accum1(void)__attribute__((weak));if(rr_perf_accum1)rr_perf_accum1();}
  /* Low-opacity trails stay behind the combatants so silhouettes remain clear. */
  extern uint32_t trail_ticks;unsigned trail_start=tick();trails(fb);trail_ticks+=tick()-trail_start;
+ {extern void rr_perf_snap2(void)__attribute__((weak));if(rr_perf_snap2)rr_perf_snap2();}
  unsigned player_drawn=0;ct=tick();
  unsigned enemy_count_visible=0;
  for(unsigned k=0;k<n;k++){
@@ -542,6 +632,7 @@ void draw_world(uint32_t fb,int sw){
   calls_enemy++;
  }
  if(!player_drawn)player_sprite(fb);
+ {extern void rr_perf_accum2(void)__attribute__((weak));if(rr_perf_accum2)rr_perf_accum2();}
  unsigned cpu_enemy_render=tick()-ct;
  diag_enemy_render_us+=cpu_enemy_render;
  diag_enemy_visible_sum+=enemy_count_visible;

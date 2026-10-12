@@ -1,6 +1,24 @@
 # RISC-V / FPGA 幸存者游戏
 
-**最新（2026-09-21）：手柄按键补全、板载按键移除、全部界面写明手柄键位。**
+逐文件职责地图见 [docs/file-index.md](docs/file-index.md)（每文件一行 FRAS 索引：F 职责 / R 连读 / A 契约 / S 约束）。
+
+**最新（2026-10-12）：地面=v3c 小块宏观调制（wm4 整图分页已实现后回退）。**
+map_world 整图当地面的分页方案工程上跑通（无平铺、SW/HW 审计 0 差异），但
+CPU 合成开销在上移时卡顿，按用户要求换回 v3c。**Flash 应用分区=v3c 并已验证**
+（配置分区未动）。wm4 工具链与降开销清单见 [HANDOFF](HANDOFF.md) 2026-10-12
+第十一段——再做先按其四条降开销（阈值+分帧预算条带、可分离双线性等）。
+
+**2026-09-29：渲染引擎 crop 盒 + 读在途加深（NCTX=6）。**
+kit 敌人身体走硬件批喂（op9）后，体盒从全纹理盒收紧为透明包围盒（crop），
+同板同固件 A/B 实测引擎忙 −4.1%/帧；桥侧窄读在途 4→6（rf 窗 16→8 行 +
+两个计数器改组合派生）后，体窗 AR 等待 **−25%**、引擎忙 **−14.3%**、
+采样供给等待 **−50%**、全帧引擎忙 **−12%**，绘制像素零差异。
+冻结 384 敌人场景 g_sp_kit A/B **像素审计 0**、五款板测全 PASS；
+综合 map/interface/pnr/pgm 全 PASS（XLR 60179/60800、core setup +0.683 ns）。
+口径提醒：跨路径的窗口计数会被提交时序污染，比流量要看全帧引擎忙或同路 A/B。
+细节见 [HANDOFF](HANDOFF.md) 2026-09-29 第五段。
+
+**2026-09-21：手柄按键补全、板载按键移除、全部界面写明手柄键位。**
 手柄映射：左摇杆/十字键=方向，**A=主键**（确认/开火/开始），**B 或 X=副键**
 （技能/暂停/切模式），**START 或 BACK=返回/暂停**（等同键盘 Q）。
 板载 KEY0-3 已从输入路径移除，只保留电脑键盘/`Play.bat` 控制器和手柄。
@@ -181,6 +199,19 @@ setx EFINITY_RISCV_TOOLCHAIN "E:\RISCV\toolchain\bin"
 call "%EFINITY_HOME%\bin\setup.bat"
 ```
 
+> **stream（op9 环内喂弹）工作流注意**：固件用 `python stream/scripts/build_firmware_soa.py`
+> 构建（产物仍是 `firmware/build/blit.bin`）；RTL 改动用
+> `stream\scripts\build_fpga_w2.cmd` 综合。**综合脚本内部会用 stock
+> build_firmware.py 覆盖 blit.bin**——每次综合后必须重跑 build_firmware_soa.py
+> 再 `dev.py --boot`，否则上板的是 stock 固件。测量：`scripts/rr_bench.py 15 <name>`
+> + `stream/scripts/rrev_analyze.py <uart.log>`（[RREV] 引擎 14 事件归因）。
+> **kit 敌人身体也走 op9**（`g_sp_kit`，游戏内按 `2` 切换做像素对拍；demo 场景 `9`）：
+> raw=1 紧凑约定 w1=tint、w2=add 直通，sc/inv=1、ang=0、锚点 (w/2,h/2)；cell 表
+> kit/rr 共用 0..27/31，由 `sp_cell_owner` 按归属重装。新增 sprite_batch 用户必须
+> 登记 owner，并遵守 raw=1 约定（详见 `HANDOFF.md` 2026-09-28 第三段）。
+> **时序红线**：sprite_batch 槽位数组必须寄存器实现（显式异步读线），bbox 与裁剪
+> 分拍；改动这两处后必须看 core slack ≥ 0。
+
 之后使用该终端执行：
 
 ```bat
@@ -263,6 +294,8 @@ CPU100MHz setup **+2.029ns**。桥读写缓冲用同步RAM，CPU OCR保持64KiB�
 上一轮源码59a688c已同步到私有仓库 `nbstarhkc/QianSai_RISC-V_FPGA` 的 `main`；当前BUF3、DDR/行缓冲优化及游戏改动仍在本地。上一轮 AFF1 预编译镜像与验证记录见 [v2026.09.14-affine](https://github.com/nbstarhkc/QianSai_RISC-V_FPGA/releases/tag/v2026.09.14-affine)。下载发布附件，按包内说明将 `outflow/` 与 `firmware/build/` 放回同版本源码目录，即可使用现有下载/Flash工具，无需重新综合。压缩包附 SHA256 清单、完整色深阴影截图、九技能审计、性能与 Flash 启动记录；不包含个人存档或旧Flash备份。
 
 ## DDR 与 FPGA 性能优化
+
+**mux 池深实验支路（2026-10-01，最新）**：`axi_read_mux` 的在途池（DEPTH=4，引擎/扫描/命令环三家共享）改为运行时可调（APB `0xF81002F0`，0=默认 4、上限 8），并新增池满事件 PER1 ev14/ev15。板测（冻结 B@384）depth 4→6→8 引擎周期逐拍零差异（979K cycles/帧，±0.04%）、池满拒绝仅 ~8 拍/帧、下游口零拒绝——**读回程是 DDR 读通道的物理串行墙，NCTX=8 取消**。mini 支路直测回程延迟：冷读（行 miss）353 拍=3.53μs、热读（行 hit）39 拍=0.39μs、写 B≈0（posting），d4/d8 恒等（HANDOFF 第八段）。最终口径（固件 60 帧停表快照）：池满拍占空 0.69% 四档一致（kit）/0.705%（rr 弹幕，4/8 两档相同）、池满拒绝 8.4μs/帧（rwait 的 0.37%）、下游口零拒绝；系统总在途需求上限 a6+b1+c1=8 恰为 DEPTH_MAX，需求端已到顶。探针保留为常备诊断（`stream/tb/tb_mux_depth.sv`/`tb_mux_depth_ext.sv` + `scripts/exp_muxdepth.py`，`_crop_audit.py` 支持 `--depth`），数据见 `logs/exp_muxdepth/`，完整链路见 `HANDOFF.md` 第七段。本轮综合 core setup +0.657 ns、XLR 60661/60800（+109），未写 Flash。
 
 固定384敌人场景测出：主要耗时来自短小背景读请求的延迟，以及32位像素逐拍供给DDR时的空拍。新增硬件计数器 `PER1`（APB `0xf8100200`）可以分别查看采样、读写等待、请求数量和外部DMA/HDMI流量；它不包含CPU内部DDR访问，不能直接代表整条DDR总线利用率。
 

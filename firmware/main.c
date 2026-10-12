@@ -26,6 +26,9 @@ extern uint32_t kit_hit_calls,kit_hit_cells,kit_hit_checks;
 extern uint32_t vector_accel;
 extern unsigned kit_siege_kills,kit_siege_spawns,kit_siege_refill_off;
 
+/* stock 链接的 sp_flush 弱兜底（无喂入器=空操作；SOA 强定义覆盖） */
+void sp_flush(void) __attribute__((weak));
+__attribute__((weak)) void sp_flush(void) {}
 /* Boot + engine self-test + asset upload. Returns the first back buffer the
    caller may draw into. Shared by every screen of the game center. */
 static uint32_t boot_init(void) {
@@ -343,6 +346,7 @@ void gc_run_kit(uint32_t *fbin) {
    report(" skc=",sort_kc);
    report(" prof=",prof_cmd);
    report(" chit=",B(0x94));report(" cmiss=",B(0x98));
+  {extern void rr_perf_report1(const char*)__attribute__((weak));extern void rr_perf_report2(const char*)__attribute__((weak));if(rr_perf_report1)rr_perf_report1("shad");if(rr_perf_report2)rr_perf_report2("body");}
    report(" alive=",live_count());
    report("  enemies=",count_enemies());
    report("  bullets=",count_bullets());

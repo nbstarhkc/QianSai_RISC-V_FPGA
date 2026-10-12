@@ -1977,6 +1977,10 @@
         [
           23,
           100
+        ],
+        [
+          0,
+          30
         ]
       ],
       "curve": [
@@ -2041,6 +2045,10 @@
         [
           19,
           100
+        ],
+        [
+          1,
+          30
         ]
       ],
       "curve": [
@@ -2070,6 +2078,10 @@
         [
           5,
           100
+        ],
+        [
+          25,
+          30
         ]
       ],
       "curve": [
@@ -2099,6 +2111,10 @@
         [
           4,
           100
+        ],
+        [
+          3,
+          30
         ]
       ],
       "curve": [
@@ -2128,6 +2144,10 @@
         [
           14,
           100
+        ],
+        [
+          24,
+          30
         ]
       ],
       "curve": [
@@ -2186,6 +2206,10 @@
         [
           10,
           100
+        ],
+        [
+          2,
+          30
         ]
       ],
       "curve": [
@@ -2244,6 +2268,10 @@
         [
           6,
           100
+        ],
+        [
+          0,
+          30
         ]
       ],
       "curve": [
@@ -2360,6 +2388,10 @@
         [
           15,
           100
+        ],
+        [
+          27,
+          30
         ]
       ],
       "curve": [
@@ -2476,6 +2508,10 @@
         [
           8,
           100
+        ],
+        [
+          24,
+          30
         ]
       ],
       "curve": [
@@ -2563,6 +2599,10 @@
         [
           6,
           100
+        ],
+        [
+          27,
+          30
         ]
       ],
       "curve": [
@@ -2592,6 +2632,10 @@
         [
           9,
           100
+        ],
+        [
+          2,
+          30
         ]
       ],
       "curve": [
@@ -2621,6 +2665,10 @@
         [
           13,
           100
+        ],
+        [
+          26,
+          30
         ]
       ],
       "curve": [
@@ -2650,6 +2698,10 @@
         [
           16,
           100
+        ],
+        [
+          25,
+          30
         ]
       ],
       "curve": [
@@ -2679,6 +2731,10 @@
         [
           18,
           100
+        ],
+        [
+          1,
+          30
         ]
       ],
       "curve": [
@@ -2708,6 +2764,10 @@
         [
           21,
           100
+        ],
+        [
+          26,
+          30
         ]
       ],
       "curve": [
@@ -2737,6 +2797,10 @@
         [
           22,
           100
+        ],
+        [
+          3,
+          30
         ]
       ],
       "curve": [
@@ -4908,10 +4972,10 @@
       "height": 32,
       "offset": 0,
       "crop": [
-        0,
-        16,
-        32,
-        16
+        5,
+        5,
+        22,
+        22
       ],
       "preview": "000_bothside_icon.png"
     },
@@ -4932,10 +4996,10 @@
       "height": 32,
       "offset": 4096,
       "crop": [
-        0,
-        12,
-        32,
-        20
+        4,
+        2,
+        24,
+        27
       ],
       "preview": "001_bothside_effect.png"
     },
@@ -4956,10 +5020,10 @@
       "height": 32,
       "offset": 8192,
       "crop": [
-        0,
+        3,
         1,
-        32,
-        31
+        26,
+        29
       ],
       "preview": "002_bouncing_icon.png"
     },
@@ -4974,10 +5038,10 @@
       "height": 32,
       "offset": 12288,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        3,
+        3,
+        26,
+        26
       ],
       "preview": "003_chain_icon.png"
     },
@@ -4998,10 +5062,10 @@
       "height": 32,
       "offset": 16384,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        4,
+        4,
+        24,
+        25
       ],
       "preview": "004_circularattack_icon.png"
     },
@@ -5022,10 +5086,10 @@
       "height": 32,
       "offset": 20480,
       "crop": [
-        2,
-        0,
-        28,
-        32
+        6,
+        4,
+        21,
+        24
       ],
       "preview": "005_circularmotion_icon.png"
     },
@@ -5046,9 +5110,9 @@
       "height": 32,
       "offset": 24576,
       "crop": [
-        4,
         0,
-        23,
+        0,
+        32,
         32
       ],
       "preview": "006_fourcorner_icon.png"
@@ -5070,10 +5134,10 @@
       "height": 32,
       "offset": 28672,
       "crop": [
-        0,
-        0,
-        32,
-        32
+        2,
+        2,
+        28,
+        28
       ],
       "preview": "007_insidescope_icon.png"
     },
@@ -5094,10 +5158,10 @@
       "height": 32,
       "offset": 32768,
       "crop": [
-        9,
-        0,
-        13,
-        32
+        10,
+        1,
+        12,
+        30
       ],
       "preview": "008_random_icon.png"
     },
@@ -5118,10 +5182,10 @@
       "height": 32,
       "offset": 36864,
       "crop": [
-        0,
-        23,
-        32,
-        9
+        3,
+        3,
+        25,
+        26
       ],
       "preview": "009_tonearest_icon.png"
     },
@@ -5142,10 +5206,10 @@
       "height": 32,
       "offset": 40960,
       "crop": [
-        1,
-        0,
-        30,
-        32
+        4,
+        4,
+        24,
+        24
       ],
       "preview": "010_might_icon.png"
     },
@@ -5166,10 +5230,10 @@
       "height": 32,
       "offset": 45056,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        1,
+        1,
+        30,
+        30
       ],
       "preview": "011_armor_icon.png"
     },
@@ -5190,10 +5254,10 @@
       "height": 32,
       "offset": 49152,
       "crop": [
-        1,
-        0,
-        30,
-        32
+        5,
+        5,
+        22,
+        22
       ],
       "preview": "012_hpmax_icon.png"
     },
@@ -5214,10 +5278,10 @@
       "height": 32,
       "offset": 53248,
       "crop": [
-        1,
-        0,
-        30,
-        32
+        4,
+        2,
+        24,
+        28
       ],
       "preview": "013_recovery_icon.png"
     },
@@ -5238,10 +5302,10 @@
       "height": 32,
       "offset": 57344,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        1,
+        1,
+        30,
+        30
       ],
       "preview": "014_cooldown_icon.png"
     },
@@ -5262,10 +5326,10 @@
       "height": 32,
       "offset": 61440,
       "crop": [
-        0,
-        1,
-        32,
-        31
+        4,
+        4,
+        24,
+        24
       ],
       "preview": "015_area_icon.png"
     },
@@ -5286,10 +5350,10 @@
       "height": 32,
       "offset": 65536,
       "crop": [
-        0,
-        0,
-        32,
-        32
+        3,
+        4,
+        26,
+        24
       ],
       "preview": "016_skillspeed_icon.png"
     },
@@ -5310,10 +5374,10 @@
       "height": 32,
       "offset": 69632,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        1,
+        1,
+        30,
+        29
       ],
       "preview": "017_duration_icon.png"
     },
@@ -5334,10 +5398,10 @@
       "height": 32,
       "offset": 73728,
       "crop": [
-        1,
-        0,
-        30,
-        32
+        2,
+        2,
+        28,
+        28
       ],
       "preview": "018_amount_icon.png"
     },
@@ -5358,10 +5422,10 @@
       "height": 32,
       "offset": 77824,
       "crop": [
-        0,
-        0,
-        32,
-        32
+        3,
+        3,
+        26,
+        26
       ],
       "preview": "019_movespeed_icon.png"
     },
@@ -5382,10 +5446,10 @@
       "height": 32,
       "offset": 81920,
       "crop": [
-        1,
-        0,
-        30,
-        32
+        6,
+        4,
+        20,
+        24
       ],
       "preview": "020_magnet_icon.png"
     },
@@ -5406,10 +5470,10 @@
       "height": 32,
       "offset": 86016,
       "crop": [
-        0,
-        0,
-        32,
-        32
+        5,
+        6,
+        22,
+        21
       ],
       "preview": "021_growth_icon.png"
     },
@@ -5430,10 +5494,10 @@
       "height": 32,
       "offset": 90112,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        2,
+        6,
+        28,
+        22
       ],
       "preview": "022_greed_icon.png"
     },
@@ -5454,10 +5518,10 @@
       "height": 32,
       "offset": 94208,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        4,
+        4,
+        24,
+        24
       ],
       "preview": "023_curse_icon.png"
     },
@@ -5472,10 +5536,10 @@
       "height": 48,
       "offset": 98304,
       "crop": [
-        0,
         3,
-        27,
-        44
+        4,
+        26,
+        40
       ],
       "preview": "024_fighter.png"
     },
@@ -5490,10 +5554,10 @@
       "height": 96,
       "offset": 104448,
       "crop": [
-        0,
-        5,
-        52,
-        91
+        2,
+        1,
+        60,
+        94
       ],
       "preview": "025_fighter_portrait.png"
     },
@@ -5508,10 +5572,10 @@
       "height": 48,
       "offset": 129024,
       "crop": [
-        2,
-        0,
-        27,
-        48
+        1,
+        1,
+        30,
+        46
       ],
       "preview": "026_assassin.png"
     },
@@ -5526,10 +5590,10 @@
       "height": 96,
       "offset": 135168,
       "crop": [
-        4,
-        0,
-        55,
-        96
+        2,
+        3,
+        53,
+        90
       ],
       "preview": "027_assassin_portrait.png"
     },
@@ -5544,10 +5608,10 @@
       "height": 48,
       "offset": 159744,
       "crop": [
-        0,
-        4,
-        32,
-        44
+        3,
+        2,
+        26,
+        43
       ],
       "preview": "028_mage.png"
     },
@@ -5562,10 +5626,10 @@
       "height": 96,
       "offset": 165888,
       "crop": [
-        0,
-        8,
-        64,
-        88
+        3,
+        2,
+        57,
+        91
       ],
       "preview": "029_mage_portrait.png"
     },
@@ -5586,10 +5650,10 @@
       "height": 32,
       "offset": 190464,
       "crop": [
-        6,
-        0,
-        20,
-        32
+        5,
+        2,
+        22,
+        29
       ],
       "preview": "030_cherrymonster.png"
     },
@@ -5604,10 +5668,10 @@
       "height": 32,
       "offset": 194560,
       "crop": [
-        0,
-        0,
-        32,
-        32
+        1,
+        2,
+        29,
+        28
       ],
       "preview": "031_clockmonster.png"
     },
@@ -5622,10 +5686,10 @@
       "height": 48,
       "offset": 198656,
       "crop": [
-        3,
-        0,
-        42,
-        48
+        2,
+        5,
+        43,
+        39
       ],
       "preview": "032_compassmonster.png"
     },
@@ -5646,10 +5710,10 @@
       "height": 32,
       "offset": 207872,
       "crop": [
-        1,
-        0,
-        29,
-        32
+        4,
+        3,
+        23,
+        27
       ],
       "preview": "033_garbagemonster.png"
     },
@@ -5670,10 +5734,10 @@
       "height": 16,
       "offset": 211968,
       "crop": [
-        0,
-        0,
-        16,
-        16
+        3,
+        2,
+        10,
+        11
       ],
       "preview": "034_bluemagic.png"
     },
@@ -5695,9 +5759,9 @@
       "offset": 212992,
       "crop": [
         0,
-        3,
-        32,
-        29
+        4,
+        30,
+        26
       ],
       "preview": "035_bat1.png"
     },
@@ -5718,10 +5782,10 @@
       "height": 16,
       "offset": 217088,
       "crop": [
-        0,
-        0,
-        16,
-        16
+        1,
+        2,
+        12,
+        11
       ],
       "preview": "036_greenmagic.png"
     },
@@ -5742,10 +5806,10 @@
       "height": 32,
       "offset": 218112,
       "crop": [
-        0,
-        1,
-        32,
-        31
+        3,
+        2,
+        26,
+        28
       ],
       "preview": "037_boyfairy.png"
     },
@@ -5766,10 +5830,10 @@
       "height": 48,
       "offset": 222208,
       "crop": [
-        0,
-        0,
-        47,
-        48
+        2,
+        3,
+        44,
+        42
       ],
       "preview": "038_crow.png"
     },
@@ -5790,10 +5854,10 @@
       "height": 16,
       "offset": 231424,
       "crop": [
-        0,
-        0,
-        16,
-        16
+        2,
+        1,
+        12,
+        14
       ],
       "preview": "039_snowmagic.png"
     },
@@ -5814,10 +5878,10 @@
       "height": 48,
       "offset": 232448,
       "crop": [
-        0,
-        1,
-        48,
-        47
+        2,
+        4,
+        44,
+        41
       ],
       "preview": "040_crystalhealerfairy.png"
     },
@@ -5838,10 +5902,10 @@
       "height": 32,
       "offset": 241664,
       "crop": [
-        2,
-        0,
-        27,
-        32
+        1,
+        1,
+        30,
+        29
       ],
       "preview": "041_eyeball1.png"
     },
@@ -5862,10 +5926,10 @@
       "height": 16,
       "offset": 245760,
       "crop": [
-        0,
-        0,
-        16,
-        16
+        3,
+        1,
+        9,
+        13
       ],
       "preview": "042_redmagic.png"
     },
@@ -5886,10 +5950,10 @@
       "height": 48,
       "offset": 246784,
       "crop": [
-        0,
-        1,
+        4,
+        3,
         41,
-        46
+        43
       ],
       "preview": "043_fairy.png"
     },
@@ -5911,9 +5975,9 @@
       "offset": 256000,
       "crop": [
         3,
-        0,
-        41,
-        48
+        2,
+        42,
+        44
       ],
       "preview": "044_flamedancerfairy.png"
     },
@@ -5934,10 +5998,10 @@
       "height": 32,
       "offset": 265216,
       "crop": [
-        0,
-        12,
-        32,
-        20
+        1,
+        3,
+        30,
+        27
       ],
       "preview": "045_flyskull1.png"
     },
@@ -5958,10 +6022,10 @@
       "height": 32,
       "offset": 269312,
       "crop": [
-        3,
-        0,
-        25,
-        32
+        5,
+        4,
+        22,
+        26
       ],
       "preview": "046_forestguardianfairy.png"
     },
@@ -5982,10 +6046,10 @@
       "height": 48,
       "offset": 273408,
       "crop": [
-        5,
-        0,
-        38,
-        48
+        1,
+        1,
+        47,
+        46
       ],
       "preview": "047_frostcrystalfairy.png"
     },
@@ -6006,10 +6070,10 @@
       "height": 32,
       "offset": 282624,
       "crop": [
-        0,
-        10,
-        32,
-        22
+        4,
+        5,
+        24,
+        25
       ],
       "preview": "048_gear1.png"
     },
@@ -6030,10 +6094,10 @@
       "height": 32,
       "offset": 286720,
       "crop": [
-        0,
-        0,
-        31,
-        32
+        5,
+        2,
+        22,
+        28
       ],
       "preview": "049_ghost.png"
     },
@@ -6054,10 +6118,10 @@
       "height": 16,
       "offset": 290816,
       "crop": [
-        0,
-        1,
-        16,
-        15
+        2,
+        2,
+        12,
+        12
       ],
       "preview": "050_pinkmagic.png"
     },
@@ -6078,10 +6142,10 @@
       "height": 48,
       "offset": 291840,
       "crop": [
-        0,
-        4,
-        48,
-        44
+        1,
+        7,
+        45,
+        38
       ],
       "preview": "051_pinkfairy.png"
     },
@@ -6102,10 +6166,10 @@
       "height": 32,
       "offset": 301056,
       "crop": [
-        0,
-        4,
-        32,
-        28
+        2,
+        5,
+        27,
+        25
       ],
       "preview": "052_slime1.png"
     },
@@ -6126,10 +6190,10 @@
       "height": 32,
       "offset": 305152,
       "crop": [
-        10,
-        0,
-        12,
-        32
+        3,
+        2,
+        26,
+        28
       ],
       "preview": "053_pencilmonster.png"
     },
@@ -6150,10 +6214,10 @@
       "height": 48,
       "offset": 309248,
       "crop": [
-        0,
-        16,
-        48,
-        32
+        4,
+        3,
+        40,
+        40
       ],
       "preview": "054_rockmonster.png"
     },
@@ -6174,9 +6238,9 @@
       "height": 32,
       "offset": 318464,
       "crop": [
-        0,
-        2,
-        32,
+        6,
+        1,
+        19,
         30
       ],
       "preview": "055_skullmonster.png"
@@ -6198,9 +6262,9 @@
       "height": 32,
       "offset": 322560,
       "crop": [
-        0,
-        6,
-        32,
+        5,
+        3,
+        22,
         26
       ],
       "preview": "056_woodmonster.png"
@@ -6222,9 +6286,9 @@
       "height": 72,
       "offset": 326656,
       "crop": [
-        12,
+        1,
         0,
-        103,
+        127,
         72
       ],
       "preview": "057_firstlevel.png"
@@ -6276,10 +6340,10 @@
       "height": 32,
       "offset": 371712,
       "crop": [
-        0,
-        0,
-        32,
-        32
+        1,
+        3,
+        30,
+        29
       ],
       "preview": "060_terrain_2.png"
     },
@@ -6294,10 +6358,10 @@
       "height": 32,
       "offset": 375808,
       "crop": [
-        0,
-        0,
-        32,
-        32
+        1,
+        1,
+        31,
+        31
       ],
       "preview": "061_terrain_3.png"
     },
@@ -6312,9 +6376,9 @@
       "height": 32,
       "offset": 379904,
       "crop": [
+        1,
         0,
-        0,
-        32,
+        30,
         32
       ],
       "preview": "062_terrain_4.png"
@@ -6348,10 +6412,10 @@
       "height": 24,
       "offset": 388096,
       "crop": [
+        5,
         4,
-        2,
-        17,
-        21
+        15,
+        19
       ],
       "preview": "064_missing_exp.png",
       "limitation": "Original GUID missing in Kit 1.7; generated placeholder gem"
@@ -6367,10 +6431,10 @@
       "height": 24,
       "offset": 390400,
       "crop": [
+        7,
         4,
-        2,
-        17,
-        21
+        10,
+        16
       ],
       "preview": "065_missing_exp.png",
       "limitation": "Original GUID missing in Kit 1.7; generated placeholder gem"
@@ -6386,10 +6450,10 @@
       "height": 24,
       "offset": 392704,
       "crop": [
-        0,
-        1,
-        24,
-        23
+        2,
+        2,
+        20,
+        20
       ],
       "preview": "066_prop.png"
     },
@@ -6410,10 +6474,10 @@
       "height": 24,
       "offset": 395008,
       "crop": [
-        1,
-        0,
-        22,
-        24
+        3,
+        4,
+        18,
+        18
       ],
       "preview": "067_purse.png"
     },
@@ -6434,10 +6498,10 @@
       "height": 24,
       "offset": 397312,
       "crop": [
-        0,
-        0,
-        24,
-        24
+        7,
+        1,
+        10,
+        22
       ],
       "preview": "068_replyhp.png"
     },
@@ -6458,10 +6522,10 @@
       "height": 24,
       "offset": 399616,
       "crop": [
-        0,
-        0,
-        23,
-        24
+        4,
+        4,
+        16,
+        16
       ],
       "preview": "069_suck.png"
     },
@@ -6482,9 +6546,9 @@
       "height": 24,
       "offset": 401920,
       "crop": [
-        0,
+        1,
         2,
-        24,
+        22,
         22
       ],
       "preview": "070_treasurebox.png"

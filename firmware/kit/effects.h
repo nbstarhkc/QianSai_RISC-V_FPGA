@@ -17,5 +17,5 @@ extern const KitEnemyVisual kit_enemy_visuals[28];
 #define KIT_MAP_BRIGHTNESS 768u
 #define KIT_SLOW_VISUAL 9
 #define KIT_WHITE_VISUAL 10
-#define KIT_EFFECT_BYTES 3152244u
+#define KIT_EFFECT_BYTES 3153272u
 #endif

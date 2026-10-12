@@ -106,6 +106,7 @@ uint32_t read_pipe2;            /* RDP2: two outstanding affine background reads
 uint32_t no_midfence=1;         /* 1: non-blocking phase samples keep the 16-deep ordered queue saturated */
 uint32_t write_pipe2;           /* WRP2: two outstanding non-fill write bursts */
 uint32_t dual_sample;           /* flag13: affine sampler issues two pixels per clock */
+uint32_t bg_eager;             /* flag14: bg read issued at row alloc (eager) */
 static uint32_t cfg_shadow[37] KDDR,cfg_valid[2] KDDR;   /* legacy APB cfg path only; ring DMA bypasses it */
 static uint32_t affine_dirty;
 /* Call after fenced CPU texture uploads. Reloading any affine texture clears
@@ -147,6 +148,7 @@ static uint32_t r_reclaimed;  /* abs completed (rel r_base) */
 static uint32_t r_cleaned;    /* abs cleaned+pushed tail */
 static uint32_t r_base;
 static void ring_flush_all(void);     /* forward: used by blit_fence above */
+extern void sp_flush(void) __attribute__((weak));  /* op9 组收口；stock 链接=0 */
 /* Command count only (no per-command timing: mtime reads perturbed the hot
    submit path by several ms). */
 uint32_t blit_cmds;
@@ -195,6 +197,8 @@ void blit_sample(void) {
  uint32_t c=B(0x60); eng_cycles+=c-queue_cycles; queue_cycles=c;
 }
 __attribute__((section(".text.ddr"))) void blit_queue_init(void) {
+ { extern uint32_t __rrbss_start[],__rrbss_end[];
+   for(uint32_t *p=__rrbss_start;p<__rrbss_end;p++)*p=0; }
  tile_present=B(0xa4)==0x54494c31u;
  background_pipeline=B(0xa0)==0x42475031u;
  read_pipe2=B(0xa8)==0x52445032u;   /* RDP2 present: default to two-in-flight */
@@ -202,6 +206,7 @@ __attribute__((section(".text.ddr"))) void blit_queue_init(void) {
  /* Flag13 is ignored by older bitstreams, so enabling it unconditionally is
     backward compatible: a bit without the dual sampler behaves as before. */
  dual_sample=1;
+ bg_eager=0;   /* 默认关：竞态已闭环但实测净损 ~1.6%（白读>重叠收益）；数字键 4 实验用 */
  row_pipeline=B(0x9c)==0x50495034u;
  affine_present=B(0x4c)==0x41464631u;affine_dirty=1;cfg_valid[0]=cfg_valid[1]=0;
  queue_present=B(0x50)==0x51424c31u;
@@ -216,7 +221,9 @@ __attribute__((section(".text.ddr"))) void blit_queue_init(void) {
       so drain any published-but-unfetched descriptors, then realign the software
       counters to the hardware's absolute position instead of assuming zero. */
    uint32_t wt=tick();
-   while((B(0xb4)&0xffu)!=0u){ if(B(0x58)&0x200u)break; if(tick()-wt>100000000u)break; }
+   { unsigned idle=0; while(idle<4){ if(B(0x58)&0x200u)break;
+    if((B(0xb4)&0x1ffu)==0u){ if(++idle>=4)break; } else idle=0;
+    if(tick()-wt>100000000u)break; } }
    uint32_t g=B(0xb8);
    r_submitted=r_cleaned=r_reclaimed=g;
    r_base=B(0x64)-g;
@@ -252,6 +259,7 @@ void blit_batch_end(void){blit_fence();queue_batch=0;}
    never overwritten while in flight. This wait overlaps engine execution. */
 __attribute__((section(".text.ddr")))
 static uint32_t* ring_slot(void){
+ if(sp_flush)sp_flush();   /* 抢槽前收口未满 op9 组（弱符号；无喂入器时空操作） */
  uint32_t limit=ring_sw_slots?ring_sw_slots:RING_SLOTS;
  if(limit>RING_SLOTS)limit=RING_SLOTS;
  if(r_submitted-r_reclaimed >= limit){
@@ -264,11 +272,11 @@ static uint32_t* ring_slot(void){
      Keep the fault and timeout checks, but sample them every 8th spin. */
   uint32_t spins=0;
   while(r_submitted-r_reclaimed >= limit){
-   uint32_t done=B(0x64)-r_base;
+   uint32_t done=B(0xb8);
    if(done>r_reclaimed)r_reclaimed=done;
    if(!(++spins&7u)){
     if(B(0x58)&0x200u) fail(0x200u|B(0x68));
-    if(tick()-t>200000000u) fail(8);
+    if(tick()-t>200000000u){ report(" r_st=",B(0x58));report(" r_b8=",B(0xb8));report(" r_b4=",B(0xb4));report(" r_64=",B(0x64));report(" r_sb=",REG(0xf8100908u));report(" r_sub=",r_submitted);report(" r_rec=",r_reclaimed); fail(8); }
    }
   }
   stage_eng[0]+=tick()-t;   /* diag: cycles stalled waiting for a free ring slot */
@@ -292,17 +300,20 @@ static void ring_commit(void){
   ring_flush_ticks+=tick()-t;
  }
 }
+uint32_t* blit_ring_slot_raw(void){ return ring_slot(); }
+void blit_ring_commit_raw(void){ ring_commit(); }
 /* Frame fence: the tail is already current; wait for the engine to finish every
    command produced this frame (matches the legacy APB blit_fence ordering). */
 __attribute__((section(".text.ddr")))
 static void ring_flush_all(void){
+ if(sp_flush)sp_flush();
  if(r_cleaned!=r_submitted){
   uint32_t t=tick();
   sync_cache(); barrier(); B(0xb4)=r_submitted; barrier(); r_cleaned=r_submitted;
   ring_flushes++; ring_flush_ticks+=tick()-t;
  }
  uint32_t target=r_base+r_submitted,t=tick();
- while(B(0x64)!=target){
+ while(B(0x58)&0x11fu){
   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
   if(tick()-t>200000000u){
    report(" f_tg=",target);report(" f_cp=",B(0x64));report(" f_st=",B(0x58));
@@ -334,6 +345,7 @@ static void ring_emit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t t
   flags|=read_pipe2?2048u:0u;
   flags|=write_pipe2?4096u:0u;
   flags|=dual_sample?8192u:0u;
+  flags|=bg_eager?16384u:0u;
  uint32_t* s=ring_slot();
  s[0]=4u;s[1]=src;s[2]=fb+a->y*stride+a->x*4u;s[3]=a->w;s[4]=a->h;
  s[5]=0u;s[6]=stride;s[7]=0u;s[8]=0u;s[9]=flags;s[10]=burst_cap;
@@ -471,6 +483,7 @@ void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t
    flags|=read_pipe2?2048u:0u;
    flags|=write_pipe2?4096u:0u;
    flags|=dual_sample?8192u:0u;
+  flags|=bg_eager?16384u:0u;
    uint32_t* s=ring_slot();
    s[0]=4u;s[1]=src;s[2]=fb+y*stride+x*4u;s[3]=w;s[4]=h;
    s[5]=0u;s[6]=stride;s[7]=0u;s[8]=0u;s[9]=flags;s[10]=burst_cap;

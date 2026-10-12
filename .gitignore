@@ -74,3 +74,13 @@ __pycache__/
 /tests/schk/
 /tests/v720/
 /tests/vfix/
+
+# --- stream 工程构建产物与根目录杂散生成物 ---
+/stream/build/
+/riscv_hdmi_w2.peri.xml
+/exp_latency.peri.xml
+/rtlnb/
+/logsrr_*.uart.log
+/work_pnr_w2/
+/work_syn_w2/
+/work_syn_exp/

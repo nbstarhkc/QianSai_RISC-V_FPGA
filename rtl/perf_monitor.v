@@ -23,10 +23,21 @@ module perf_monitor(
  input wire [31:0] pwdata,
  output reg [31:0] prdata,
  output wire pready,
- output wire pslverror
+ output wire pslverror,
+ // Depth probe: 0xF0 is a plain RW slot (outstanding-read pool cap for
+ // axi_read_mux). Reset value 0 = legacy default, so existing firmware keeps
+ // the old behaviour until something writes the register.
+ output wire [3:0] depth_cfg_o,
+ // Latency probe readback (pure round-trip beats of the empty-pool AR,
+ // computed inside axi_read_mux): 0x94 sum, 0x98 samples, 0x9C max.
+ // Latched accumulators; software diffs consecutive reads.
+ input wire [27:0] lat_sum_i,
+ input wire [19:0] lat_n_i,
+ input wire [11:0] lat_max_i
 );
 reg enabled;
 reg [31:0] elapsed;
+reg [3:0] depth_cfg;
 // Flat register files: 32x8 + 32x24 bits. The old efx_bram chi ate 3 M9K for
 // 352 bytes -- pure waste on a device with 14 free blocks.
 reg [255:0] pre_flat;          // 32 x 8
@@ -41,8 +52,9 @@ localparam CLEAR=0,IDLE=1,CARRY=2,RADDR=3,READY=4;
 reg [2:0] state;
 
 wire control=psel&&penable&&pwrite&&paddr==8'h04;
+wire depth_we=psel&&penable&&pwrite&&paddr==8'hF0;
 wire is_cnt=psel&&paddr>=8'h10&&paddr<8'h90;
-assign pslverror=psel&&penable&&(paddr[1:0]!=0||(pwrite&&paddr!=8'h04));
+assign pslverror=psel&&penable&&(paddr[1:0]!=0||(pwrite&&paddr!=8'h04&&paddr!=8'hF0));
 assign pready=(!is_cnt)||pwrite||state==READY;
 wire reading=state==RADDR||state==READY;
 wire [4:0] mem_addr=state==CARRY?svc:reading?rd_idx:scan;
@@ -54,6 +66,10 @@ always @* begin
  else if(paddr==4)prdata={31'b0,enabled};
  else if(paddr==8)prdata=elapsed;
  else if(paddr==12)prdata=32'h26091801;
+ else if(paddr==8'hF0)prdata={28'b0,depth_cfg};
+ else if(paddr==8'h94)prdata={4'b0,lat_sum_i};
+ else if(paddr==8'h98)prdata={12'b0,lat_n_i};
+ else if(paddr==8'h9C)prdata={20'b0,lat_max_i};
  else if(paddr>=8'h10&&paddr<8'h90)prdata=rd_q;
  else prdata=0;
 end
@@ -67,11 +83,13 @@ integer i;
 always @(posedge clk)begin
  if(reset||(control&&pwdata[0]))begin
   enabled<=!reset;elapsed<=0;
+  depth_cfg<=0;
   pre_flat<=0;
   pend<=0;scan<=0;svc<=0;state<=CLEAR;
   rd_idx<=0;rd_q<=0;rd_low<=0;rd_carry<=0;
  end else begin
   if(control)enabled<=0;
+  if(depth_we)depth_cfg<=pwdata[3:0];
   if(enabled)begin
    elapsed<=elapsed+1'b1;
    for(i=0;i<32;i=i+1)if(events[i])begin
@@ -98,5 +116,6 @@ always @(posedge clk)begin
   endcase
  end
 end
+assign depth_cfg_o=depth_cfg;
 endmodule
 `endif

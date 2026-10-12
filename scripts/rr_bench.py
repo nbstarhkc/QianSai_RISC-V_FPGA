@@ -16,7 +16,7 @@ secs = float(sys.argv[1]) if len(sys.argv) > 1 else 20.0
 name = sys.argv[2] if len(sys.argv) > 2 else 'rr_bench'
 out = ROOT / 'logs' / name
 
-board = Board('COM22', out.with_suffix('.uart.log'))
+board = Board(sys.argv[3] if len(sys.argv) > 3 else 'COM22', out.with_suffix('.uart.log'))
 try:
     board.pad(0)
     board.send(b'q')

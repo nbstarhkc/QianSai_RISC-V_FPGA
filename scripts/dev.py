@@ -88,7 +88,7 @@ def read_frame(port, deadline):
     """Collect FRM2 bands until a full frame arrives, then write a BMP."""
     import serial
     s = serial.Serial(port, args.baud, timeout=0.2)
-    s.write(b'P')
+    s.write(b'p')
     buf = bytearray()
     bands, hdr = {}, None
     diagnostics = bytearray()
