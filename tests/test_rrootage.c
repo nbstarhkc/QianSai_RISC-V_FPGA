@@ -110,5 +110,18 @@ int main(void){
     assert(player_foe_hit(&fe)==1&&lives==2&&ship.absEng==1);
     printf("rRootage: 160 stage/mode combinations, held movement, %u checked DMA transforms PASS\n",affines);
     printf("desc_hash=%016llx ops=%llu\n",(unsigned long long)desc_hash,(unsigned long long)desc_ops);
+    /* RRBD 动态印证：宿主把全部 160 stage/mode 跑一遍，直方图若超出静态上界
+     * （ref ≤2、repeat ≤2、nn ≤4，见 tools/bml_stack_static.py）就是静态模型漏了路径。 */
+    {   extern uint32_t g_bml_hist_refd[],g_bml_hist_repd[],g_bml_hist_nn[];
+        extern uint32_t g_bml_ref_mx,g_bml_rep_mx,g_bml_nn_mx,g_bml_pid_over;
+        assert(g_bml_ref_mx<=2&&g_bml_rep_mx<=2&&g_bml_nn_mx<=4);
+        printf("RRBD refmx=%u repmx=%u nnmx=%u over=%u"
+               " rd=[%u %u %u] rp=[%u %u %u] nn=[%u %u %u %u %u]\n",
+               g_bml_ref_mx,g_bml_rep_mx,g_bml_nn_mx,g_bml_pid_over,
+               g_bml_hist_refd[0],g_bml_hist_refd[1],g_bml_hist_refd[2],
+               g_bml_hist_repd[0],g_bml_hist_repd[1],g_bml_hist_repd[2],
+               g_bml_hist_nn[0],g_bml_hist_nn[1],g_bml_hist_nn[2],g_bml_hist_nn[3],
+               g_bml_hist_nn[4]);
+    }
     return 0;
 }

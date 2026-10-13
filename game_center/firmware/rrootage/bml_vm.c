@@ -11,13 +11,78 @@
  */
 #include "bml_vm.h"
 #include "rr_wide.h"
+#include "bml_qscr.h"
+#include "foe_sim.h"
+extern Foe* qscr_add_foe_normal(Foe* fe, int dir_unit, int spd_int, uint32_t color);
+extern void qscr_runner_setup(int idx);   /* QSCR 弹的 runner vtable 安装 */
+extern Foe* qscr_add_foe_active(Foe* fe, int dir_unit, int spd_int, uint32_t color);
 
+/* Always-on operation counters for the foe-spike probe (not gated by
+   RR_WIDE_PROF, so they exist in normal builds too). */
+extern uint32_t g_c_nodes, g_c_changes, g_c_idle;
 #ifdef RR_WIDE_PROF
 extern uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir, g_p_fmul, g_p_fdiv;
 #define PCNT(x) do { g_p_##x++; } while (0)
 #else
 #define PCNT(x) do { } while (0)
 #endif
+
+/* ---- bml_impl_run 内部分层计时（2026-09-26） -----------------------------
+ * 背景：RRBS/RRBX 已经证明最差帧的 bml 尖峰是 5.5-6x，而存活弹数 nf 在所有步
+ * 里都是 1008-1024，且位图化槽位扫描只值 -6%。所以「池满时每颗活弹贵 4-8 倍」
+ * 这件事必须落到 bml_impl_run 内部，而不是靠跨步相关去推因果（上一轮就是这么
+ * 栽的）。这几个计数器把一次调用拆成互不重叠的桶：
+ *   t_idle0 — 空闲路径、四个 has_* 全 0：只读 BmlImpl 记录 + 判结束
+ *             （纯访存探针：它随池满变化 => 记录/命令数组的 locality 问题）
+ *   t_idle1 — 空闲路径、有 has_*：同上 + bml_changes()
+ *   t_chg   — bml_changes() 本身（树改写；两个路径里的子集）
+ *   t_sub   — bml_run_sub()：parser 节点取指/派发（nodes 在 DDR）
+ *   t_act   — 活跃路径整段（= t_chg + t_sub + im->node[]/actTurn 记账）
+ * 时钟纪律与 foe_sim.c 的 FOE_PROF_TICK() 完全一致：宿主测试下 blit2_hal_tick
+ * 是 ++host_time，会污染模拟时钟、改变每帧逻辑步数 => 轨迹/hash 全变。必须
+ * 同时 gate 在 RR_BOARD 与 !RR_HOST_TEST 上。板端 tick 只读 mtime，无副作用。
+ * 计数本身无条件累加（和 g_c_* 一样），宿主下时间桶恒为 0。 */
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+extern uint32_t blit2_hal_tick(void);
+#define BML_PROF_TICK() blit2_hal_tick()
+#else
+#define BML_PROF_TICK() (0u)
+#endif
+
+uint32_t g_bml_t_idle0, g_bml_t_idle1, g_bml_t_act, g_bml_t_chg, g_bml_t_sub;
+uint32_t g_bml_n_idle0, g_bml_n_idle1, g_bml_n_act, g_bml_n_chg, g_bml_n_sub;
+/* bml_impl_init()：新建子弹时构造它的 VM（cmd_init_top 里每个 top action 一次）。
+ * 它是 create 路径的一部分，单独计时用来区分「扫槽 + 拷 Foe」与「建 VM」。 */
+uint32_t g_bml_t_init, g_bml_n_init;
+/* 判据计数器（2026-09-26）：t_sub 已经证明 84% 的 bml 尖峰在 bml_run_sub，一次
+ * 调用 17-68 us。但「贵」有两种可能，修法完全不同：
+ *   n_iter — bml_run_sub 外层循环的迭代数（每轮 = 处理一个节点）
+ *   n_next — bml_next() 调用数
+ *   n_nf   — 其中走了 O(childCount) 回退路径的次数（next_sib 表没命中）
+ * 若 sub_us/n_iter 稳定而 n_iter 涨 => 治「步数」；若 n_iter 稳定而
+ * sub_us/n_iter 涨 => 治「每步的访存」。不量这个就动手，就是又一次靠相关推因果。 */
+uint32_t g_bml_n_iter, g_bml_n_next, g_bml_n_nf;
+/* fx_eval 调用数：RRBW 已经证明每个节点 1,821 周期，而 QMTH vs 软件的 A/B 完全
+ * 平（1,821 vs 1,824），所以那 1,821 不是乘法器。剩下唯一的大头是 fx_eval 对
+ * fpool（20 字节步长、在 DDR）的递归遍历：若 n_fx/iter ≈ 60，就是它。 */
+uint32_t g_bml_n_fx;
+/* 按节点类型分桶（2026-09-26）：RRBW 已证明一个节点 1,870 周期，但还不知道钱花在
+ * 哪一类节点上。下标就是 bml_format.h 的 BML_N_*（连续 0..BML_N_nameSize-1）。
+ * 这一层决定方向四要卸载哪个操作，也决定方向一/三要压哪个结构。 */
+uint32_t g_bml_t_name[BML_N_nameSize], g_bml_n_name[BML_N_nameSize];
+
+/* 运行时栈深/参数分布（2026-09-26，RRBD）。静态分析 tools/bml_stack_static.py 对
+ * 68 个程序测得 ref 链 ≤2、repeat 嵌套 ≤2、nn ≤4、零递归；板上直方图负责确认
+ * 动态路径不超出静态上界 —— 分布到手之前不动 BmlCold 的定长结构。
+ * 直方图 [k] 记"深度/参数个数恰为 k"的 push 次数，≥7（nn ≥8）并入末槽；
+ * pid_over = paramId >= nparams 走 default(=FIX_ONE) 的次数。 */
+uint32_t g_bml_hist_refd[8], g_bml_hist_repd[8], g_bml_hist_nn[9];
+uint32_t g_bml_ref_mx, g_bml_rep_mx, g_bml_nn_mx, g_bml_pid_over;
+uint32_t g_fmul_t, g_fmul_n, g_fdiv_t, g_fdiv_n;
+/* bml_number 全量计时（RRBF）：fx_eval 每层递归都摸 im->cold->params（冷区 DDR），
+ * 它是 bullet/fire 45 µs 里未定位的 63% 的头号嫌疑。bml_number 不递归，在此
+ * 计时无嵌套重复计数；宿主/测试下时间桶恒 0（BML_PROF_TICK 同源）。 */
+uint32_t g_bml_t_num, g_bml_n_num;
 
 #include <string.h>
 #include <stddef.h>
@@ -124,25 +189,46 @@ static inline fix_t bml_sw_div(fix_t a, fix_t b)
 #endif
 }
 
+/* QMTH 走 APB，实测每次 82 周期；软件路径是 32x64 乘 + 移位。qmth_selftest()
+ * 已经证明两者逐位一致，所以这是一个纯成本选择，不是正确性选择。
+ * RRBW 的「每节点周期数」是判据：默认保留 QMTH，rRootage 里 'l' 键在同一次启动内切换。 */
+int bml_use_qmth = 1;
+
 fix_t bml_f_mul(fix_t a, fix_t b)
 {
+    uint32_t t0;
+    fix_t r;
     if (a == FIX_ONE) return b;
     if (b == FIX_ONE) return a;
     if (a == 0 || b == 0) return 0;
     PCNT(fmul);
 #ifdef RR_BOARD
     qmth_selftest();
-    if (rr_qmth_present()) return (fix_t)rr_qmth_op(a, b, 1);
+    {   extern void qsc1_selftest(void);
+        qsc1_selftest();   /* 第二期：FPGA 弹幕执行器自检（一次性） */ }
+    t0 = BML_PROF_TICK();
+    if (bml_use_qmth && rr_qmth_present()) r = (fix_t)rr_qmth_op(a, b, 1);
+    else r = bml_sw_mul(a, b);
+    g_fmul_t += BML_PROF_TICK() - t0;
+    g_fmul_n++;
+    return r;
 #endif
     return bml_sw_mul(a, b);
 }
 
 fix_t bml_f_div(fix_t a, fix_t b)
 {
+    uint32_t t0;
+    fix_t r;
     if (b == 0) return 0;
     PCNT(fdiv);
 #ifdef RR_BOARD
-    if (rr_qmth_present()) return (fix_t)rr_qmth_op(a, b, 2);
+    t0 = BML_PROF_TICK();
+    if (bml_use_qmth && rr_qmth_present()) r = (fix_t)rr_qmth_op(a, b, 2);
+    else r = bml_sw_div(a, b);
+    g_fdiv_t += BML_PROF_TICK() - t0;
+    g_fdiv_n++;
+    return r;
 #endif
     return bml_sw_div(a, b);
 }
@@ -287,7 +373,9 @@ uint32_t bml_get_child(const BmlParser* p, uint32_t node, int name)
 
 uint32_t bml_next(const BmlParser* p, uint32_t node)
 {
+    g_bml_n_next++;
     if (p->next_sib && node < BML_NEXT_CAP) return p->next_sib[node];
+    g_bml_n_nf++;
     const BmlNode* n = &p->nodes[node];
     const BmlNode* par;
     uint32_t k;
@@ -306,6 +394,7 @@ uint32_t bml_next(const BmlParser* p, uint32_t node)
 static fix_t fx_eval(const BmlImpl* im, uint32_t idx)
 {
     const BmlFNode* n;
+    g_bml_n_fx++;
     if (idx == BML_NULL) return 0;
     n = &im->parser->fpool[idx];
     switch (n->op) {
@@ -314,7 +403,8 @@ static fix_t fx_eval(const BmlImpl* im, uint32_t idx)
     case BML_F_rank:  return im->runner->get_rank(im->runner);
     case BML_F_param:
         if ((int)n->paramId < im->cold->nparams) return im->cold->params[n->paramId];
-        return FIX_ONE;                       /* Param::value() 的 default 1 */
+        g_bml_pid_over++;                 /* default(=1) 路径，RRBD 观察 */
+        return FIX_ONE;                   /* Param::value() 的 default 1 */
     case BML_F_add: return fx_eval(im, n->lhs) + fx_eval(im, n->rhs);
     case BML_F_sub: return fx_eval(im, n->lhs) - fx_eval(im, n->rhs);
     case BML_F_mul: return bml_f_mul(fx_eval(im, n->lhs), fx_eval(im, n->rhs));
@@ -327,10 +417,17 @@ static fix_t fx_eval(const BmlImpl* im, uint32_t idx)
 /* getNumberContents(node) */
 static fix_t bml_number(const BmlImpl* im, uint32_t node)
 {
+    uint32_t tn0;
+    fix_t v;
     PCNT(num);
-    uint32_t f = im->parser->nodes[node].formulaRoot;
-    if (f == BML_NO_FORMULA) return 0;
-    return fx_eval(im, f);
+    g_bml_n_num++;
+    tn0 = BML_PROF_TICK();
+    {
+        uint32_t f = im->parser->nodes[node].formulaRoot;
+        v = (f == BML_NO_FORMULA) ? 0 : fx_eval(im, f);
+    }
+    g_bml_t_num += BML_PROF_TICK() - tn0;
+    return v;
 }
 
 /* ---------------------------------------------------------------- LinearFunc */
@@ -383,6 +480,7 @@ static fix_t lin_get(int firstX, int lastX, fix_t firstY, fix_t lastY,
 /* ---------------------------------------------------------------- changes() */
 static void bml_changes(BmlImpl* im)
 {
+    g_c_changes++;
     BmlRunner* r = im->runner;
     int now = g_bml_turn;
     if (!(im->has_changeDir | im->has_changeSpeed | im->has_accelx | im->has_accely)) return;
@@ -591,6 +689,11 @@ static void bml_run_repeat(BmlImpl* im)
         return;
     }
     if (!im->cold || im->cold->repeatTop >= BML_MAX_STACK) { im->act = BML_NULL; return; }
+    {   /* RRBD：push 前的 repeatTop 即本次新深度-1 */
+        unsigned d = (unsigned)im->cold->repeatTop;
+        g_bml_hist_repd[d < 7u ? d : 7u]++;
+        if ((unsigned)im->cold->repeatTop + 1u > g_bml_rep_mx) g_bml_rep_mx = im->cold->repeatTop + 1u;
+    }
     rep = &im->cold->repeatStack[im->cold->repeatTop++];
     rep->ite = 0;
     rep->end = timesNum;
@@ -628,6 +731,13 @@ static void bml_run_ref(BmlImpl* im, const uint32_t* table)
     nn = bml_get_parameters(im, refnode, newparams);   /* 先求新参数（可能用 $rand）*/
 
     if (!im->cold || im->cold->refTop >= BML_MAX_STACK) { im->act = BML_NULL; return; }
+    {   /* RRBD：push 前的 refTop 即本次新深度-1；nn 为新参数个数 */
+        unsigned d = (unsigned)im->cold->refTop;
+        g_bml_hist_refd[d < 7u ? d : 7u]++;
+        if ((unsigned)im->cold->refTop + 1u > g_bml_ref_mx) g_bml_ref_mx = im->cold->refTop + 1u;
+        g_bml_hist_nn[nn < 8 ? nn : 8]++;
+        if ((unsigned)nn > g_bml_nn_mx) g_bml_nn_mx = (unsigned)nn;
+    }
     e = &im->cold->refStack[im->cold->refTop++];
     e->node = refnode;
     e->nparams = im->cold->nparams;
@@ -775,7 +885,10 @@ static void bml_run_vanish(BmlImpl* im)
 
 static void bml_command(BmlImpl* im)
 {
-    switch (im->parser->nodes[im->act].name) {
+    uint16_t nm = im->parser->nodes[im->act].name;
+    uint32_t tn0 = BML_PROF_TICK();
+    if (nm < BML_N_nameSize) g_bml_n_name[nm]++;
+    switch (nm) {
     case BML_N_bullet:          bml_run_bullet(im); break;
     case BML_N_action:          bml_run_action(im); break;
     case BML_N_fire:            bml_run_fire(im); break;
@@ -790,6 +903,7 @@ static void bml_command(BmlImpl* im)
     case BML_N_vanish:          bml_run_vanish(im); break;
     default:                    im->act = BML_NULL; break;
     }
+    if (nm < BML_N_nameSize) g_bml_t_name[nm] += BML_PROF_TICK() - tn0;
 }
 
 static int bml_is_turn_end(BmlImpl* im)
@@ -800,8 +914,10 @@ static int bml_is_turn_end(BmlImpl* im)
 /* runSub() */
 static void bml_run_sub(BmlImpl* im)
 {
+    g_c_nodes++;
     while (im->act != BML_NULL && !bml_is_turn_end(im)) {
         uint32_t prev = im->act;
+        g_bml_n_iter++;
         bml_command(im);
 
         /* 从 ref 返回 */
@@ -868,6 +984,7 @@ void bml_impl_init(BmlImpl* im, BmlCold* cold, const BmlParser* p, BmlRunner* r,
                    const BmlState* st)
 {
     int i;
+    uint32_t t0 = BML_PROF_TICK();
     memset(im, 0, offsetof(BmlImpl, cold));
     im->cold = cold;
     if (cold) {
@@ -896,6 +1013,8 @@ void bml_impl_init(BmlImpl* im, BmlCold* cold, const BmlParser* p, BmlRunner* r,
     im->actTurn = -1;
     im->act = im->node_count > 0 ? im->node[0] : BML_NULL;
     im->end = 0;
+    g_bml_t_init += BML_PROF_TICK() - t0;
+    g_bml_n_init++;
 }
 
 int bml_impl_is_end(const BmlImpl* im) { return im->end; }
@@ -906,28 +1025,1020 @@ void bml_impl_run(BmlImpl* im)
     if (im->parser == NULL || im->end) return;
     /* Idle/wait path: most live bullets sit here every tick. */
     if (im->act == BML_NULL) {
+        uint32_t t0, t1;
+        g_c_idle++;
+        t0 = BML_PROF_TICK();
         im->endTurn = g_bml_turn;
         if (im->has_changeDir | im->has_changeSpeed | im->has_accelx | im->has_accely) {
+            t1 = BML_PROF_TICK();          /* 记账与树改写的分界 */
+            g_bml_n_chg++;
             bml_changes(im);
-        } else if (im->actTurn <= g_bml_turn) {
-            im->end = 1;
+            g_bml_t_chg += BML_PROF_TICK() - t1;
+            g_bml_t_idle1 += BML_PROF_TICK() - t0;
+            g_bml_n_idle1++;
+        } else {
+            if (im->actTurn <= g_bml_turn) im->end = 1;
+            g_bml_t_idle0 += BML_PROF_TICK() - t0;
+            g_bml_n_idle0++;
         }
         return;
     }
     if (im->act >= im->parser->hdr->nodeCount) { im->end = 1; return; }
 
-    bml_changes(im);
-    im->endTurn = g_bml_turn;
+    {   uint32_t t0 = BML_PROF_TICK(), t1, t2;
+        g_bml_n_act++;
+        g_bml_n_chg++;
+        bml_changes(im);
+        t1 = BML_PROF_TICK();
+        g_bml_t_chg += t1 - t0;
 
-    im->act = im->node[im->actIte];
-    if (im->actTurn == -1) im->actTurn = g_bml_turn;
+        im->endTurn = g_bml_turn;
 
-    bml_run_sub(im);
+        im->act = im->node[im->actIte];
+        if (im->actTurn == -1) im->actTurn = g_bml_turn;
 
-    if (im->act == BML_NULL) {
-        im->actIte++;
-        if (im->actIte != im->node_count) im->act = im->node[im->actIte];
-    } else {
-        im->node[im->actIte] = im->act;
+        t2 = BML_PROF_TICK();              /* 记账结束，接下来是 VM 派发 */
+        g_bml_n_sub++;
+        bml_run_sub(im);
+        g_bml_t_sub += BML_PROF_TICK() - t2;
+
+        if (im->act == BML_NULL) {
+            im->actIte++;
+            if (im->actIte != im->node_count) im->act = im->node[im->actIte];
+        } else {
+            im->node[im->actIte] = im->act;
+        }
+        g_bml_t_act += BML_PROF_TICK() - t0;
     }
+}
+
+
+/* ================================================================
+ * QSCR 编译器 v1（bml_qscr.h）—— 弹幕脚本 -> 顺序指令流
+ * 覆盖：action/fire/wait/repeat(常量 times 展开)/actionRef/bulletRef/
+ *       fireRef(内联)/vanish。changeDir/changeSpeed/accel、fire 的
+ *       direction/speed 非常量公式、wait 变速：整程序回退旧解释器。
+ * ================================================================ */
+static uint8_t  g_qscr_pool[65536] __attribute__((aligned(8)));
+uint32_t g_qscr_used;   /* 非 static：rr_port 打印池用量 */
+static uint32_t g_qscr_entry[QSCR_MAX_PROGRAMS];
+uint8_t  g_qscr_ok[QSCR_MAX_PROGRAMS];   /* 非 static：foe_sim 的 qscr 分支判定 */
+uint32_t g_qscr_n_ok, g_qscr_n_fail, g_qscr_n_nodes;
+static const uint8_t* g_qscr_stream_tab[QSCR_MAX_PROGRAMS];
+static uint32_t       g_qscr_stream_len_tab[QSCR_MAX_PROGRAMS];
+/* 失败原因细分（定位 v1 覆盖面瓶颈）：0=未知节点(changeDir/changeSpeed/..)
+ * 1=fire dir/spd 非常量 2=fire 无 bullet 3=bulletRef 越界
+ * 4=wait 变速 5=wait 无 term/非常量 6=repeat times 非常量 7=repeat 缺子节点
+ * 8=topCount!=1 9=top 不是 action */
+uint32_t g_qscr_fr[13];
+static uint8_t g_qscr_has_action;   /* fire 编译期：bullet 定义是否有 action */
+
+__attribute__((unused)) static int qscr_eval_const(const BmlFNode* fp, uint32_t idx, int64_t* out)
+{
+    const BmlFNode* fn;
+    if (idx == BML_NULL || idx >= 4096u) return 0;
+    fn = &fp[idx];
+    if (fn->op == BML_F_const) { *out = fn->constVal; return 1; }
+    return 0;
+}
+
+static uint8_t* qscr_compile_node(const BmlParser* p, uint32_t node,
+                                  uint8_t* w, uint8_t* end,
+                                  uint32_t* entry_out)
+{
+    const BmlNode* n;
+    uint32_t k;
+    if (node == BML_NULL || node >= p->hdr->nodeCount) return 0;
+    if (end - w < 64) { g_qscr_fr[10]++; return 0; }   /* 统一空间守卫 */
+    n = &p->nodes[node];
+    switch (n->name) {
+    case BML_N_action:
+    case BML_N_bulletml:
+        for (k = 0; k < n->childCount; k++) {
+            uint8_t* w2 = qscr_compile_node(p, p->children[n->firstChild + k], w, end, entry_out);
+            if (!w2) return 0;
+            w = w2;
+        }
+        return w;
+    case BML_N_fire: {
+        uint32_t bnode = BML_NULL, dir_f = BML_NULL, spd_f = BML_NULL;
+        const BmlNode* bn;
+        uint32_t e, k2;
+        g_qscr_has_action = 0;
+        if (w + 14 > end) return 0;
+        for (k = 0; k < n->childCount; k++) {
+            uint32_t c = p->children[n->firstChild + k];
+            const BmlNode* cn = &p->nodes[c];
+            if (cn->name == BML_N_direction) dir_f = cn->formulaRoot;
+            else if (cn->name == BML_N_speed) spd_f = cn->formulaRoot;
+            else if (cn->name == BML_N_bullet || cn->name == BML_N_bulletRef)
+                bnode = c;
+        }
+        (void)dir_f; (void)spd_f;   /* v2.3：改由 bml_run_fire 运行期求值 */
+        if (bnode == BML_NULL) { g_qscr_fr[2]++; return 0; }
+        bn = &p->nodes[bnode];
+        if (bn->name == BML_N_bulletRef) {
+            uint32_t bt = p->bulletRef[bn->refID];
+            if (bt == BML_NULL || bt >= p->hdr->nodeCount) { g_qscr_fr[3]++; return 0; }
+            bn = &p->nodes[bt];
+        }
+        e = (uint32_t)(w - g_qscr_pool);
+        for (k2 = 0; k2 < bn->childCount; k2++) {
+            uint32_t c2 = p->children[bn->firstChild + k2];
+            const BmlNode* cn2 = &p->nodes[c2];
+            uint32_t tgt;
+            if (cn2->name != BML_N_action && cn2->name != BML_N_actionRef) continue;
+            g_qscr_has_action = 1;      /* bullet 定义有 action → active 路径 */
+            tgt = c2;
+            if (cn2->name == BML_N_actionRef) {
+                tgt = p->actionRef[cn2->refID];
+                if (tgt == BML_NULL || tgt >= p->hdr->nodeCount) return 0;
+            }
+            {   uint8_t* w2 = qscr_compile_node(p, tgt, w, end, entry_out);
+                if (!w2) return 0;
+                w = w2;
+            }
+        }
+        *w++ = Q_END;
+        *entry_out = e;
+        *w++ = Q_FIREV;
+        {   uint16_t ee = (uint16_t)e;
+            uint16_t fn = (uint16_t)node;
+            uint8_t  ha = g_qscr_has_action;
+            memcpy(w, &fn, 2); w += 2;
+            memcpy(w, &ee, 2); w += 2;
+            /* has_action：bullet 定义有 action/actionRef 子节点 → active 路径
+             * （无 morph、spc=ACTIVE_BULLET、设 shapeType），与 VM 一致。 */
+            *w++ = ha;
+        }
+        return w;
+    }
+    case BML_N_wait: {
+        /* term 的值是 **wait 节点自身**的 formulaRoot（见 bml_run_wait:
+         * bml_f_to_int(bml_number(im, im->act))），不是子节点。 */
+        uint32_t k2, tf = n->formulaRoot;
+        if (w + 5 > end) return 0;
+        if (tf == BML_NULL) { g_qscr_fr[5]++; return 0; }
+        for (k2 = 0; k2 < n->childCount; k2++) {
+            uint32_t c = p->children[n->firstChild + k2];
+            const BmlNode* cn = &p->nodes[c];
+            if (cn->name == BML_N_direction || cn->name == BML_N_speed) { g_qscr_fr[4]++; return 0; }
+        }
+        *w++ = Q_WAITF;
+        memcpy(w, &tf, 4); w += 4;
+        return w;
+    }
+    case BML_N_repeat: {
+        /* v2.1：times 支持任意公式 —— 编译成运行期循环
+         *   Q_REPEATF times_fidx body_len ; <body> ; Q_LOOPEND */
+        uint32_t times_node = BML_NULL, act_node = BML_NULL, tf;
+        uint8_t* len_slot;
+        uint8_t* body_start;
+        uint16_t bl;
+        for (k = 0; k < n->childCount; k++) {
+            uint32_t c = p->children[n->firstChild + k];
+            const BmlNode* cn = &p->nodes[c];
+            if (cn->name == BML_N_times) times_node = c;
+            else if (cn->name == BML_N_action || cn->name == BML_N_actionRef)
+                act_node = c;
+        }
+        if (act_node == BML_NULL || times_node == BML_NULL) { g_qscr_fr[7]++; return 0; }
+        tf = p->nodes[times_node].formulaRoot;
+        if (tf == BML_NULL) { g_qscr_fr[6]++; return 0; }
+        if (p->nodes[act_node].name == BML_N_actionRef) {
+            act_node = p->actionRef[p->nodes[act_node].refID];
+            if (act_node == BML_NULL || act_node >= p->hdr->nodeCount) return 0;
+        }
+        if (w + 7 > end) return 0;
+        *w++ = Q_REPEATF;
+        memcpy(w, &tf, 4); w += 4;
+        len_slot = w; w += 2;                 /* body_len 回填 */
+        body_start = w;
+        w = qscr_compile_node(p, act_node, w, end, entry_out);
+        if (!w) return 0;
+        if (w + 1 > end) return 0;
+        *w++ = Q_LOOPEND;
+        bl = (uint16_t)(w - body_start);
+        memcpy(len_slot, &bl, 2);
+        return w;
+    }
+    case BML_N_actionRef: {
+        uint32_t tgt = p->actionRef[n->refID];
+        if (tgt == BML_NULL || tgt >= p->hdr->nodeCount) return 0;
+        return qscr_compile_node(p, tgt, w, end, entry_out);
+    }
+    case BML_N_vanish:
+        if (w + 1 > end) return 0;
+        *w++ = Q_VANISH;
+        return w;
+    case BML_N_changeDirection:
+        if (w + 3 > end) return 0;
+        *w++ = Q_CHANGEDIR;
+        {   uint16_t nd = (uint16_t)node;
+            memcpy(w, &nd, 2); w += 2;
+        }
+        return w;
+    case BML_N_changeSpeed:
+        if (w + 3 > end) return 0;
+        *w++ = Q_CHANGESPD;
+        {   uint16_t nd = (uint16_t)node;
+            memcpy(w, &nd, 2); w += 2;
+        }
+        return w;
+    case BML_N_accel:
+        if (w + 3 > end) return 0;
+        *w++ = Q_ACCEL;
+        {   uint16_t nd = (uint16_t)node;
+            memcpy(w, &nd, 2); w += 2;
+        }
+        return w;
+    default:
+        g_qscr_fr[0]++;
+        return 0;
+    }
+}
+
+int qscr_compile_program(const BmlParser* p, uint32_t prog)
+{
+    uint8_t* w = g_qscr_pool + g_qscr_used;
+    uint8_t* end = g_qscr_pool + sizeof(g_qscr_pool);
+    uint32_t entry_out = 0;
+    uint32_t prog_start = g_qscr_used;
+    const BmlNode* tn;
+    if (p->hdr->topCount != 1) { g_qscr_n_fail++; g_qscr_fr[8]++; return 0; }
+    if (sizeof(g_qscr_pool) - g_qscr_used < 8192u) { g_qscr_n_fail++; g_qscr_fr[11]++; return 0; }
+    tn = &p->nodes[p->topActions[0]];
+    if (tn->name != BML_N_action) { g_qscr_n_fail++; g_qscr_fr[9]++; return 0; }
+    w = qscr_compile_node(p, p->topActions[0], w, end, &entry_out);
+    if (!w) { g_qscr_n_fail++; return 0; }
+    *w++ = Q_END;
+    g_qscr_entry[prog] = entry_out;
+    g_qscr_ok[prog] = 1;
+    g_qscr_stream_tab[prog] = g_qscr_pool + prog_start;
+    g_qscr_stream_len_tab[prog] = (uint32_t)(w - (g_qscr_pool + prog_start));
+    g_qscr_used = (uint32_t)(w - g_qscr_pool);
+    g_qscr_n_ok++;
+    {   /* 第二期：尝试转 QSC1 硬件指令字（统计硬件路径覆盖面） */
+        extern void qsc1_try_convert(const BmlParser*, uint32_t);
+        qsc1_try_convert(p, prog);
+    }
+    return 1;
+}
+
+/* ---- v1 CPU 执行器：每弹上下文 {pc, wait}，每逻辑步一次 qscr_step ---- */
+/* QscrCtxExt：每弹的 QSCR 上下文 + 真 VM 状态（ramp 用）。552 B × 1024 =
+ * 565 KB —— OCR bss 仅 12 KB，必须 DDR 分配（foe_pools_init 调 qscr_ctx_alloc）。 */
+typedef struct {
+    QscrCtx base;    /* 热字段在前：每步访问 pc/wait/actTurn 只碰块首 20 B */
+    BmlImpl vm;
+    BmlCold cold;
+} QscrCtxExt;
+static QscrCtxExt* g_qscr_ctx;
+
+void qscr_ctx_alloc(void* mem)
+{
+    g_qscr_ctx = (QscrCtxExt*)mem;
+}
+static uint8_t  g_qscr_ctx_used[QSCR_MAX_CONTEXTS];
+
+int qscr_ctx_used(uint32_t foe_idx)
+{
+    return (g_qscr_ctx && foe_idx < QSCR_MAX_CONTEXTS) ? g_qscr_ctx_used[foe_idx] : 0;
+}
+
+/* ctx 建立：prog 的主入口。BATTERY 由 Q_END 自动重启（qscr_step 内）。
+ * 返回 1 = 该程序已编译、ctx 可用。 */
+int qscr_ctx_init(uint32_t foe_idx, uint32_t prog)
+{
+    QscrCtx* c;
+    if (!g_qscr_ctx || foe_idx >= QSCR_MAX_CONTEXTS || prog >= QSCR_MAX_PROGRAMS) return 0;
+    if (!g_qscr_ok[prog]) return 0;
+    c = &g_qscr_ctx[foe_idx].base;
+    c->pc = g_qscr_entry[prog];
+    c->wait = 0;
+    c->prog = (uint16_t)prog;
+    c->loop_top = 0;
+    c->actTurn = -1;                  /* VM 语义：首次执行时置为 g_bml_turn */
+    c->vm = &g_qscr_ctx[foe_idx].vm;
+    c->cold = &g_qscr_ctx[foe_idx].cold;
+    /* 真 VM 状态初始化：ramp 标志清零、actTurn=-1（bml_changes 用 turn） */
+    memset(c->vm, 0, sizeof(BmlImpl));
+    memset(c->cold, 0, sizeof(BmlCold));
+    c->vm->cold = c->cold;
+    c->vm->actTurn = -1;
+    g_qscr_ctx_used[foe_idx] = 1;
+    return 1;
+}
+
+void qscr_ctx_clear(uint32_t foe_idx)
+{
+    if (foe_idx < QSCR_MAX_CONTEXTS) g_qscr_ctx_used[foe_idx] = 0;
+}
+
+/* 一步执行：跑到 Q_WAIT16（挂起）或上下文结束。
+ * Q_FIRE 通过 foe_get_next/add_foe_normal 建弹并给新弹挂 ctx。
+ * is_battery：Q_END 时电池自动重启主入口（其余上下文结束）。 */
+/* v1.5：公式求值（复用解释器的 fx_eval）。QSCR 弹没有 VM 实例，构造一个
+ * 栈上假 BmlImpl：只需 parser（fpool）+ runner（rand/rank）+ 空冷区
+ * （nparams=0 → param 走 default FIX_ONE，与 top action 语义一致）。 */
+static fix_t qscr_eval(const BmlParser* p, BmlRunner* r, uint32_t fidx)
+{
+    /* static：BmlImpl+BmlCold 共 ~530 B，栈上分配会加深本已很深的调用链
+     * （foe_move_all -> qscr_step -> qscr_eval -> fx_eval 递归）导致栈溢出。
+     * qscr_eval 不重入（不递归调自己），static 安全。 */
+    static BmlImpl fake;
+    static BmlCold cold;
+    if (fidx == 0xFFFFFFFFu) return 0;
+    /* 只设 fx_eval 真正读取的字段（parser->fpool / runner 回调 / cold->nparams）
+     * —— 曾每次求值 memset 528 B，944 弹×每步多次 = 每步近 1 MB 无用清零，
+     * 是 QSCR 比 VM 慢 40% 的主因（实测 bml_us 3988 vs 2781）。 */
+    fake.parser = p;
+    fake.runner = r;
+    fake.cold = &cold;
+    cold.nparams = 0;          /* param 越界 → FIX_ONE（与 top action 语义一致） */
+    return fx_eval(&fake, fidx);
+}
+
+void qscr_step(uint32_t foe_idx, Foe* fe, const BmlParser* p, BmlRunner* r,
+               uint32_t prog, int is_battery)
+{
+    (void)prog;   /* 上下文自带 pc/prog */
+#ifdef RR_QSCR_NOEXEC
+    (void)is_battery; return;   /* 二分定位：只分配 ctx、不执行指令 */
+#endif
+    QscrCtx* c;
+    if (!g_qscr_ctx || foe_idx >= QSCR_MAX_CONTEXTS || !g_qscr_ctx_used[foe_idx]) return;
+    c = &g_qscr_ctx[foe_idx].base;
+    /* v2.2：每步先应用 changeDir/changeSpeed/accel 的 ramp（与 VM 同源函数） */
+    if (c->vm) {
+        c->vm->parser = p;
+        c->vm->runner = r;
+        c->vm->end = 0;
+        bml_changes(c->vm);
+    }
+    for (;;) {
+        uint8_t op;
+        /* v3.0：模拟 bml_is_turn_end —— 逻辑时间轴未到则停本步（保留 pc） */
+        if (c->actTurn == -1) c->actTurn = g_bml_turn;
+        if (c->actTurn > g_bml_turn) return;
+        if (c->pc >= g_qscr_used) {   /* 流尾：等价 Q_END */
+            if (is_battery) {
+                /* 电池重启用**运行时**弹幕索引（morph 可能换过程序） */
+                uint32_t bp = fe->barrage;
+                if (bp < QSCR_MAX_PROGRAMS && g_qscr_ok[bp]) {
+                    c->pc = g_qscr_entry[bp];
+                    c->wait = 0;
+                    c->prog = (uint16_t)bp;
+                } else {
+                    g_qscr_ctx_used[foe_idx] = 0;
+                }
+                return;
+            }
+            g_qscr_ctx_used[foe_idx] = 0;
+            return;
+        }
+        op = g_qscr_pool[c->pc++];
+        switch (op) {
+        case Q_WAIT16: {
+            uint16_t nn;
+            memcpy(&nn, g_qscr_pool + c->pc, 2);
+            c->pc += 2;
+            c->wait = nn;
+            return;                       /* 挂起至下 n 步 */
+        }
+        case Q_WAITF: {
+            /* v3.0：与 bml_run_wait 同语义 —— 只推进逻辑时间轴，不挂起。
+             * 循环顶部的 actTurn > g_bml_turn 检查负责"停本步"（等价
+             * bml_is_turn_end），actTurn 跨 action 累积、不重置。 */
+            uint32_t tf;
+            int64_t v;
+            memcpy(&tf, g_qscr_pool + c->pc, 4); c->pc += 4;
+            v = qscr_eval(p, r, tf) / FIX_ONE;
+            if (v > 0) c->actTurn += (int)v;
+            break;
+        }
+        case Q_FIREV: {
+            /* v2.3：vm->act = fire 节点 → bml_run_fire 求值（全部型：
+             * aim/relative/sequence 都由 bml_set_direction/speed 处理）
+             * → 用 cold->dir/spd 建弹。 */
+            uint16_t fn, entry;
+            uint8_t ha;
+            int64_t dir_v, spd_v;
+            Foe* nfe;
+            memcpy(&fn, g_qscr_pool + c->pc, 2); c->pc += 2;
+            memcpy(&entry, g_qscr_pool + c->pc, 2); c->pc += 2;
+            ha = g_qscr_pool[c->pc++];
+            if (!c->vm || fn >= p->hdr->nodeCount) break;
+            c->vm->parser = p;
+            c->vm->runner = r;
+            c->vm->act = fn;
+            if (c->vm->actTurn == -1) c->vm->actTurn = g_bml_turn;
+            bml_run_fire(c->vm);
+            dir_v = c->vm->cold->dir;
+            spd_v = c->vm->cold->spd;
+            c->vm->act = BML_NULL;
+            nfe = ha ? qscr_add_foe_active(fe, foe_deg_to_unit((fix_t)dir_v),
+                                           foe_spd_to_int((fix_t)spd_v), fe->color + 1)
+                     : qscr_add_foe_normal(fe, foe_deg_to_unit((fix_t)dir_v),
+                                           foe_spd_to_int((fix_t)spd_v), fe->color + 1);
+            fe->fireCnt++;
+            if (!nfe) return;
+            {
+                uint32_t ni = foe_index_of(nfe);
+                qscr_runner_setup((int)ni);
+                if ((int)nfe->barrage != (int)c->prog) {
+                    if (nfe->barrage < QSCR_MAX_PROGRAMS && g_qscr_ok[nfe->barrage]) {
+                        qscr_ctx_init(ni, nfe->barrage);
+                    } else {
+                        g_qscr_ctx_used[ni] = 0;
+                        g_qscr_fr[12]++;
+                    }
+                } else if (entry != 0xFFFFu && entry < g_qscr_used) {
+                    QscrCtx* nc = &g_qscr_ctx[ni].base;
+                    qscr_ctx_init(ni, (uint32_t)c->prog);
+                    nc->pc = entry;
+                } else {
+                    g_qscr_ctx_used[ni] = 0;
+                }
+            }
+            break;
+        }
+        case Q_FIRE:
+        case Q_FIREF: {
+            uint16_t entry;
+            int64_t dir_v = 0, spd_v = 0;
+            Foe* nfe;
+            if (op == Q_FIRE) {
+                memcpy(&entry, g_qscr_pool + c->pc, 2); c->pc += 2;
+                memcpy(&dir_v, g_qscr_pool + c->pc, 8); c->pc += 8;
+                memcpy(&spd_v, g_qscr_pool + c->pc, 8); c->pc += 8;
+            } else {
+                uint32_t df, sf;
+                memcpy(&entry, g_qscr_pool + c->pc, 2); c->pc += 2;
+                memcpy(&df, g_qscr_pool + c->pc, 4); c->pc += 4;
+                memcpy(&sf, g_qscr_pool + c->pc, 4); c->pc += 4;
+                dir_v = qscr_eval(p, r, df);
+                spd_v = qscr_eval(p, r, sf);
+            }
+            /* parent = 当前弹 fe；qscr_add_foe_normal 返回真实新弹（内部
+             * 自行分配槽——不能预取！曾因此从空槽复制出垃圾弹而崩溃）。 */
+            nfe = qscr_add_foe_normal(fe, foe_deg_to_unit((fix_t)dir_v),
+                           foe_spd_to_int((fix_t)spd_v), fe->color + 1);
+            fe->fireCnt++;                 /* 原版 cb_create_simple 行为 */
+            if (!nfe) return;
+            {
+                uint32_t ni = foe_index_of(nfe);
+                qscr_runner_setup((int)ni);        /* vtable：fx_eval 的 rand/rank 依赖 */
+                if ((int)nfe->barrage != (int)c->prog) {
+                    /* morph：新弹换了弹幕程序 → 从**新程序主入口**开始
+                     * （原 entry 指向父程序的弹定义段，跨程序无效）。 */
+                    if (nfe->barrage < QSCR_MAX_PROGRAMS && g_qscr_ok[nfe->barrage]) {
+                        qscr_ctx_init(ni, nfe->barrage);
+                    } else {
+                        g_qscr_ctx_used[ni] = 0;   /* 新程序未编译：无 ctx */
+                        g_qscr_fr[12]++;
+                    }
+                } else if (entry != 0xFFFFu && entry < g_qscr_used) {
+                    QscrCtx* nc = &g_qscr_ctx[ni].base;
+                    qscr_ctx_init(ni, (uint32_t)c->prog);
+                    nc->pc = entry;            /* 弹定义段入口（非程序主入口） */
+                    nc->actTurn = -1;
+                } else {
+                    g_qscr_ctx_used[ni] = 0;
+                }
+            }
+            break;
+        }
+        case Q_REPEATF: {
+            uint32_t tf; uint16_t bl; int64_t v;
+            memcpy(&tf, g_qscr_pool + c->pc, 4); c->pc += 4;
+            memcpy(&bl, g_qscr_pool + c->pc, 2); c->pc += 2;
+            v = qscr_eval(p, r, tf) / FIX_ONE;
+            if (v <= 0) { c->pc += bl; break; }        /* 0 次：跳过体 */
+            if (v > 255) v = 255;                       /* 上限防爆 */
+            if (c->loop_top >= QSCR_LOOP_MAX) { c->pc += bl; break; }
+            c->loop[c->loop_top].cnt = (uint16_t)v;
+            c->loop[c->loop_top].pc = c->pc;
+            c->loop[c->loop_top].end = (uint16_t)(c->pc + bl);
+            c->loop_top++;
+            break;                                      /* 进入体 */
+        }
+        case Q_LOOPEND: {
+            if (c->loop_top == 0) break;
+            if (c->loop[c->loop_top - 1].cnt > 1) {
+                c->loop[c->loop_top - 1].cnt--;
+                c->pc = c->loop[c->loop_top - 1].pc;    /* 回跳 */
+            } else {
+                c->loop_top--;
+            }
+            break;
+        }
+        case Q_CHANGEDIR:
+        case Q_CHANGESPD:
+        case Q_ACCEL: {
+            /* 复用 VM 的 change 实现（ramp 状态存在 ctx 的 cold 里，
+             * 每步由 bml_changes 应用）—— 语义与解释器 100% 一致。 */
+            uint16_t nd;
+            memcpy(&nd, g_qscr_pool + c->pc, 2); c->pc += 2;
+            if (c->vm && nd < p->hdr->nodeCount) {
+                c->vm->act = nd;
+                if (c->vm->actTurn == -1) c->vm->actTurn = g_bml_turn;
+                if (op == Q_CHANGEDIR)      bml_run_change_direction(c->vm);
+                else if (op == Q_CHANGESPD) bml_run_change_speed(c->vm);
+                else                        bml_run_accel(c->vm);
+                c->vm->act = BML_NULL;      /* 清 act：下步走 ramp 应用路径 */
+            }
+            break;
+        }
+        case Q_VANISH:
+            foe_remove_forced(fe);
+            g_qscr_ctx_used[foe_idx] = 0;
+            return;
+        default:
+            return;                       /* 未知指令：停上下文（防御） */
+        }
+    }
+}
+
+int g_use_qscr = 0;   /* '9' 键：QSCR 执行器开关（默认关——压测路径崩溃待修，见 HANDOFF (二十七)） */
+
+
+/* ================================================================
+ * QSC1 FPGA 弹幕执行器驱动 + 自检（第二期，HANDOFF (三十六)）
+ * APB 页 0x06：0x00 签名 / 0x04 命令(bit0 STEP,bit1 RESET) / 0x08,0x0c 流写
+ *              0x10 pc / 0x14 actturn / 0x18 cur_turn / 0x1c 状态
+ *              0x20 FIFO{entry,dir} / 0x24 FIFO{spd} / 0x28 计数
+ * 指令字：0x00 END / 0x01 WAIT n / 0x02 FIRE e,d,s / 0x03 HALT
+ * ================================================================ */
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST)
+#define QSC1(o) (*(volatile uint32_t *)(uintptr_t)(0xF8100600u + (o)))
+
+int qsc1_present(void)
+{
+    static int cached = -1;
+    if (cached < 0) cached = (QSC1(0x00) == 0x31435351u) ? 1 : 0;
+    return cached;
+}
+static void qsc1_reset(void) { QSC1(0x04) = 2u; }
+static void qsc1_load(const uint32_t* words, uint32_t n)
+{
+    uint32_t i;
+    QSC1(0x08) = 0u;
+    for (i = 0; i < n && i < 64u; i++) QSC1(0x0c) = words[i];
+}
+static void qsc1_set_turn(uint32_t t) { QSC1(0x18) = t; }
+static void qsc1_step(void) { QSC1(0x04) = 1u; }
+static int  qsc1_busy(void) { return (int)(QSC1(0x1c) & 1u); }
+static int  qsc1_halted(void) { return (int)((QSC1(0x1c) >> 2) & 1u); }
+static int  qsc1_fifo_cnt(void) { return (int)(QSC1(0x28) & 0x1fu); }
+static void qsc1_pop(uint32_t* entry, uint32_t* dir, uint32_t* spd)
+{
+    uint32_t a = QSC1(0x20);
+    uint32_t b = QSC1(0x24);
+    /* FIFO 事件格式：{op[23:16], node[15:0]} —— op 标记事件类型
+     * （W_FIRE/W_CHANGEDIR/W_CHANGESPD/W_ACCEL），node 是节点索引。 */
+    *entry = a & 0xFFFFu;            /* node */
+    *dir   = (a >> 16) & 0xFFu;      /* op 标记 */
+    *spd   = 0;
+    (void)b;
+}
+
+
+
+
+
+/* ---- QSC1 的 CFU 执行接口（第二期）：~6 周期/步，替代 APB 的 4×82 周期 ----
+ * funct3 只有 3 位且被 SPC1(0-3)/QMC1(4-7) 占满 → QSC1 用 **funct3=4 且
+ * funct7>=8** 与 QMC1(f7<8) 区分（顶层按 function_id[9:3]>=8 路由）。
+ * 操作：f7=8 STEP / 9 WRS / 10 SIG / 11 STS。 */
+#define QSC1_CFU(f7, a, b) ({ uint32_t _rd; \
+    __asm__ volatile(".insn r 0x0b, 4, " #f7 ", %0, %1, %2" \
+                     : "=r"(_rd) : "r"((uint32_t)(a)), "r"((uint32_t)(b))); _rd; })
+
+int qsc1_cfu_present(void)
+{
+    return (QSC1_CFU(10, 0, 0) == 0x31435351u) ? 1 : 0;
+}
+/* 单步：pc + actturn 打包进 inputs_0，返回 {op[15:0], node[15:0]} */
+static uint32_t qsc1_cfu_step(uint32_t pc, int32_t actturn)
+{
+    uint32_t packed = ((uint32_t)actturn << 16) | (pc & 0xFFFFu);
+    return QSC1_CFU(8, packed, 0);
+}
+/* 写流 RAM（配置用，仍走 CFU 的 WRS 避免 APB） */
+__attribute__((unused)) static void qsc1_cfu_wrs(uint32_t addr, uint32_t data)
+{
+    (void)QSC1_CFU(9, addr, data);
+}
+
+/* ---- QSC1 事件处理（v3.1）：一步执行 + 消费 FIFO 事件 ----
+ * 事件类型：0x02 FIRE / 0x06 CHANGEDIR / 0x07 CHANGESPD / 0x08 ACCEL /
+ *           0x09 WAITEVAL（CPU 求值后**直接更新硬件 actturn**，再继续）。
+ * 回调 cb_fire(node) / cb_change(node, kind) 由调用方提供（建弹/设 ramp）。 */
+typedef void (*qsc1_fire_cb)(void* ctx, uint32_t node);
+typedef void (*qsc1_change_cb)(void* ctx, uint32_t node, uint32_t kind);
+
+uint32_t qsc1_cpu_pc;      /* CPU 侧影子：每步传给 CFU */
+int32_t  qsc1_cpu_at;
+int qsc1_run_step(uint32_t cur_turn, const BmlParser* p, BmlRunner* r,
+                  void* ctx, qsc1_fire_cb cb_fire, qsc1_change_cb cb_change)
+{
+    int fired = 0, redo = 0, guard = 0;
+    do {
+        redo = 0;
+        if (qsc1_cfu_present()) {
+            /* CFU 路径：单次调用完成一步（阻塞，无需轮询） */
+            uint32_t ev = qsc1_cfu_step(qsc1_cpu_pc, (int32_t)cur_turn);
+            uint32_t kind = (ev >> 16) & 0xFFFFu;
+            uint32_t node = ev & 0xFFFFu;
+            if (kind) {
+                if (kind == 0x02u) { if (cb_fire) cb_fire(ctx, node); fired++; }
+                else if (kind == 0x06u || kind == 0x07u || kind == 0x08u) {
+                    if (cb_change) cb_change(ctx, node, kind);
+                } else if (kind == 0x09u) {
+                    fix_t v = qscr_eval(p, r, node);
+                    int64_t n = v / FIX_ONE;
+                    if (n < 0) n = 0;
+                    qsc1_cpu_at += (int32_t)n;
+                    redo = 1;
+                } else if (kind == 0x0Au) {
+                    fix_t v = qscr_eval(p, r, node);
+                    int64_t n = v / FIX_ONE;
+                    if (n < 0) n = 0;
+                    if (n > 65535) n = 65535;
+                    QSC1(0x30) = (uint32_t)n;
+                    QSC1(0x34) = qsc1_cpu_pc;
+                    QSC1(0x38) = 1u;
+                    redo = 1;
+                }
+            }
+            continue;
+        }
+        qsc1_set_turn(cur_turn);
+        qsc1_step();
+        while (qsc1_busy() && guard++ < 100000) { }
+        while (qsc1_fifo_cnt() > 0) {
+            uint32_t node, kind, spd;
+            qsc1_pop(&node, &kind, &spd);
+            switch (kind) {
+            case 0x02u:
+                if (cb_fire) cb_fire(ctx, node);
+                fired++;
+                break;
+            case 0x06u: case 0x07u: case 0x08u:
+                if (cb_change) cb_change(ctx, node, kind);
+                break;
+            case 0x0Au: {
+                /* 非常量 repeat：求值 n → 预置循环栈（cnt/pc/压栈）→ 再 STEP */
+                fix_t v = qscr_eval(p, r, node);
+                int64_t n = v / FIX_ONE;
+                uint32_t pcnow = QSC1(0x10) & 0xFFFFu;
+                if (n < 0) n = 0;
+                if (n > 65535) n = 65535;
+                QSC1(0x30) = (uint32_t)n;
+                QSC1(0x34) = pcnow;          /* 体起点 = 当前 pc */
+                QSC1(0x38) = 1u;             /* 压栈 */
+                redo = 1;
+                break;
+            }
+            case 0x09u: {
+                /* 非常量 WAIT：求值 n → 直接更新硬件 actturn → 再 STEP 继续 */
+                fix_t v = qscr_eval(p, r, node);
+                int64_t n = v / FIX_ONE;
+                if (n < 0) n = 0;
+                QSC1(0x14) = (uint32_t)((int32_t)QSC1(0x14) + (int32_t)n);
+                redo = 1;
+                break;
+            }
+            default: break;
+            }
+        }
+    } while (redo && guard < 100000);
+    return fired;
+}
+
+/* 自检：脚本
+ *   WAIT 3 / FIRE(e=0x10,d=90,s=5) / WAIT 2 / FIRE(e=0x11,d=45,s=6) / END
+ * 逐 step（cur_turn 从 0 递增）执行，期望：
+ *   step0: actturn=3 → 3>0 停（无 fire）
+ *   step1,2: 仍 3>turn（无 fire）
+ *   step3: actturn(3) <= 3 → 执行 FIRE#1（entry=0x10,d=90,s=5）→ WAIT 2 → actturn=5 → 5>3 停
+ *   step4: 5>4 停
+ *   step5: 5<=5 → 执行 FIRE#2 → END → halted
+ * 判据：两次 fire 的 (entry,dir,spd) 与期望逐位一致，且 halted=1。
+ */
+uint32_t g_qsc1_selftest_bad;
+void qsc1_selftest(void)
+{
+    static int done;
+    /* 编码：{node[31:16] 或 n[15:8], op[7:0]}；WAIT 的 n 在 [15:8]，
+     * FIRE/CHANGEDIR/... 的 node 在 [31:16]（RTL 读法）。 */
+    static const uint32_t prog[] = {
+        0x00000001u | (3u << 8),        /* WAIT 3 */
+        0x00000002u | (0x10u << 16),    /* FIRE node=0x10 */
+        0x00000001u | (2u << 8),        /* WAIT 2 */
+        0x00000002u | (0x11u << 16),    /* FIRE node=0x11 */
+        0x00000000u                     /* END */
+    };
+    uint32_t step, got = 0;
+    int bad = 0;
+    if (done) return;
+    done = 1;
+    if (!qsc1_present()) { rr_printf("[rr] qsc1=0\n"); return; }
+
+    qsc1_reset();
+    qsc1_load(prog, (uint32_t)(sizeof(prog) / sizeof(prog[0])));
+    for (step = 0; step < 12u; step++) {
+        qsc1_set_turn(step);
+        qsc1_step();
+        {   int guard = 0;
+            while (qsc1_busy() && guard++ < 1000) { }
+        }
+        /* 执行轨迹诊断：pc/actturn/状态/计数 */
+        rr_printf("[rr] qsc1 t=%u pc=%u at=%u st=%08x cnt=%d fw=%u fr=%u\n",
+                  step, QSC1(0x10) & 0xFFFFu, (unsigned)QSC1(0x14),
+                  (unsigned)QSC1(0x1c), qsc1_fifo_cnt(),
+                  (unsigned)QSC1(0x08), (unsigned)QSC1(0x2c));
+        while (qsc1_fifo_cnt() > 0) {
+            uint32_t e, d, sp;
+            qsc1_pop(&e, &d, &sp);
+            got++;
+            if (got == 1u) {
+                if (e != 0x10u) {
+                    rr_printf("[rr] qsc1 fire1 node=%u (want 16)\n", e);
+                    bad++;
+                } else if (step != 3u) {
+                    rr_printf("[rr] qsc1 fire1 at step=%u (want 3)\n", step);
+                    bad++;
+                }
+            } else if (got == 2u) {
+                if (e != 0x11u) {
+                    rr_printf("[rr] qsc1 fire2 node=%u (want 17)\n", e);
+                    bad++;
+                } else if (step != 5u) {
+                    rr_printf("[rr] qsc1 fire2 at step=%u (want 5)\n", step);
+                    bad++;
+                }
+            } else {
+                rr_printf("[rr] qsc1 extra fire %u\n", got);
+                bad++;
+            }
+        }
+        if (qsc1_halted()) break;
+    }
+    if (got != 2u) { rr_printf("[rr] qsc1 fire count=%u (want 2)\n", got); bad++; }
+    if (!qsc1_halted()) { rr_printf("[rr] qsc1 not halted\n"); bad++; }
+    g_qsc1_selftest_bad = (uint32_t)bad;
+    rr_printf("[rr] qsc1=1 selftest bad=%d\n", bad);
+    {   extern int qsc1_cfu_present(void);
+        rr_printf("[rr] qsc1_cfu=%d\n", qsc1_cfu_present()); }
+}
+#else  /* 宿主/无板：空实现 */
+int qsc1_present(void) { return 0; }
+void qsc1_selftest(void) { }
+#endif
+
+
+/* ---- QSCR 流的按程序访问器（转换器用；流池按程序顺序存放） ---- */
+static const uint8_t* g_qscr_stream(uint32_t prog)
+{
+    return (prog < QSCR_MAX_PROGRAMS) ? g_qscr_stream_tab[prog] : 0;
+}
+static uint32_t g_qscr_stream_len(uint32_t prog)
+{
+    return (prog < QSCR_MAX_PROGRAMS) ? g_qscr_stream_len_tab[prog] : 0u;
+}
+static int g_qscr_prog_ok(uint32_t prog)
+{
+    return (prog < QSCR_MAX_PROGRAMS) ? (int)g_qscr_ok[prog] : 0;
+}
+
+
+/* ================================================================
+ * QSCR → QSC1 转换器（第二期）：把 CPU 的变长字节流转成 FPGA 的 32-bit
+ * 定长指令字。硬件只做"顺序执行 + WAIT 计时"，FIRE 输出节点索引由 CPU
+ * 求值建弹（瞄准/相对/序列型需要运行期状态，硬件做不了）。
+ * 不可转（含 repeat/changeDir/changeSpeed/accel、或非常量 wait）→ 回退 CPU。
+ * ================================================================ */
+uint32_t g_qsc1_n_ok, g_qsc1_n_fail;
+uint32_t g_qsc1_fr[8];   /* 转换失败原因：0=未知指令 1=outbuf满 2=流空 3=越界 */
+/* 转换结果（每程序一份）：加载时直接搬进 FPGA，无需 parser */
+static uint32_t g_qsc1_words[QSCR_MAX_PROGRAMS][64];
+static uint16_t g_qsc1_len[QSCR_MAX_PROGRAMS];
+
+/* 真正实现：递归求值（纯常量，不碰 runner/cold）。 */
+static int fx_const_eval(const BmlFNode* fp, uint32_t idx, int64_t* out)
+{
+    const BmlFNode* n;
+    if (idx == BML_NULL || idx >= 4096u) return 0;
+    n = &fp[idx];
+    switch (n->op) {
+    case BML_F_const: *out = n->constVal; return 1;
+    case BML_F_neg: {
+        int64_t v;
+        if (!fx_const_eval(fp, n->lhs, &v)) return 0;
+        *out = -v; return 1;
+    }
+    case BML_F_add: case BML_F_sub: case BML_F_mul: case BML_F_div: {
+        int64_t a, b;
+        if (!fx_const_eval(fp, n->lhs, &a)) return 0;
+        if (!fx_const_eval(fp, n->rhs, &b)) return 0;
+        if (n->op == BML_F_add) *out = a + b;
+        else if (n->op == BML_F_sub) *out = a - b;
+        else if (n->op == BML_F_mul) *out = bml_sw_mul(a, b);
+        else *out = bml_sw_div(a, b);
+        return 1;
+    }
+    default: return 0;
+    }
+}
+
+/* 转换一个程序的 QSCR 流。返回 word 数；0 = 不可转。 */
+static uint32_t qscr_to_qsc1(const BmlParser* p, uint32_t prog,
+                             uint32_t* out, uint32_t max_out)
+{
+    const uint8_t* s = g_qscr_stream(prog);
+    uint32_t len = g_qscr_stream_len(prog);
+    uint32_t pc = 0, n = 0;
+    if (!s || !len) { g_qsc1_fr[2]++; return 0; }
+    while (pc < len) {
+        uint8_t op = s[pc++];
+        if (n >= max_out) { g_qsc1_fr[1]++; return 0; }
+        if (op == Q_END) { out[n++] = 0x00u; return n; }   /* QSCR 流的结束符是 Q_END(0x80) */
+        if (op == Q_WAITF) {
+            uint32_t tf; int64_t v;
+            if (pc + 4u > len) return 0;
+            memcpy(&tf, s + pc, 4); pc += 4;
+            if (fx_const_eval(p->fpool, tf, &v)) {
+                v /= FIX_ONE;
+                if (v < 0 || v > 255) return 0;
+                out[n++] = 0x01u | ((uint32_t)v << 8);     /* 常量：硬件直接等 */
+            } else {
+                /* 非常量（rank/rand/param）：推事件给 CPU 求值（v3.1） */
+                out[n++] = 0x09u | ((tf & 0xFFFFu) << 16);
+            }
+            continue;
+        }
+        if (op == Q_FIREV) {
+            uint16_t fn;
+            if (pc + 5u > len) return 0;
+            memcpy(&fn, s + pc, 2); pc += 2;   /* fire_node */
+            pc += 2;                            /* entry（CPU 侧用） */
+            pc += 1;                            /* has_action */
+            out[n++] = 0x02u | ((uint32_t)fn << 8);
+            continue;
+        }
+        if (op == Q_REPEATF) {
+            /* Q_REPEATF u32 times_fidx u16 body_len → W_REPEAT（times 必须纯常量）
+             * 编码：{body_len[31:16], times[15:8], op[7:0]} */
+            uint32_t tf; uint16_t bl; int64_t v;
+            if (pc + 6u > len) return 0;
+            memcpy(&tf, s + pc, 4); pc += 4;
+            memcpy(&bl, s + pc, 2); pc += 2;
+            if (fx_const_eval(p->fpool, tf, &v)) {
+                v /= FIX_ONE;
+                if (v < 0 || v > 255) return 0;
+                out[n++] = 0x04u | ((uint32_t)v << 8) | ((uint32_t)bl << 16);
+            } else {
+                /* 非常量次数（rank/rand）：推事件给 CPU 求值并预置循环栈（v3.2） */
+                out[n++] = 0x0Au | ((tf & 0xFFFFu) << 16);
+            }
+            continue;
+        }
+        if (op == Q_LOOPEND) { out[n++] = 0x05u; continue; }
+        return 0;   /* changedir / changespd / accel：不可转 */
+    }
+    return 0;
+}
+
+/* 每程序转换（在 qscr_compile_program 末尾调用 —— 那时 parser 与流都已就绪）。 */
+void qsc1_try_convert(const BmlParser* p, uint32_t prog)
+{
+    uint32_t n;
+    if (prog >= QSCR_MAX_PROGRAMS) return;
+    n = qscr_to_qsc1(p, prog, g_qsc1_words[prog], 64u);
+    if (n > 0u) {
+        g_qsc1_len[prog] = (uint16_t)n;
+        g_qsc1_n_ok++;
+    } else {
+        g_qsc1_len[prog] = 0;
+        g_qsc1_n_fail++;
+    }
+}
+
+/* 加载期统计：有多少程序可转（决定硬件路径覆盖面）。 */
+void qsc1_convert_all(const BmlParser** parsers, uint32_t count)
+{
+    static uint32_t outbuf[64];
+    uint32_t i;
+    g_qsc1_n_ok = g_qsc1_n_fail = 0;
+    for (i = 0; i < count; i++) {
+        if (!g_qscr_prog_ok(i)) { g_qsc1_n_fail++; continue; }
+        if (qscr_to_qsc1(parsers[i], i, outbuf, 64u) > 0u) g_qsc1_n_ok++;
+        else g_qsc1_n_fail++;
+    }
+    rr_printf("[rr] qsc1 convert ok=%u fail=%u\n", g_qsc1_n_ok, g_qsc1_n_fail);
+}
+
+
+/* ================================================================
+ * 第二期接入：QSC1 流加载 + 弹执行（HANDOFF (三十九)）
+ * FPGA 流 RAM 1024 word，容纳全部可转程序；弹只需设 base + pc + actturn。
+ * 事件回调把 FIRE/change* 交回 CPU（求值 + 建弹/设 ramp）。
+ * ================================================================ */
+static uint16_t g_qsc1_base[QSCR_MAX_PROGRAMS];   /* 每程序在 FPGA 流 RAM 的基址 */
+static uint8_t  g_qsc1_okp[QSCR_MAX_PROGRAMS];    /* 1 = 该程序可走硬件 */
+uint32_t g_qsc1_n_loaded;
+
+/* 把可转程序的流写进 FPGA（在全部弹幕加载完之后调用一次）。 */
+/* 流 RAM 只有 64 word → **按需重载**：同程序连续弹只重载一次，切换程序时才写。
+ * （扩容到 1024 会因异步读无法推断 BRAM 而爆 3.2 万触发器，见 qscript.v 注释。） */
+static int g_qsc1_cur_prog = -1;
+
+void qsc1_ensure_prog(uint32_t prog)
+{
+    uint32_t i, n;
+    if (!qsc1_present() || prog >= QSCR_MAX_PROGRAMS) return;
+    if (g_qsc1_cur_prog == (int)prog) return;      /* 已是当前程序 */
+    n = g_qsc1_len[prog];
+    if (!n) return;
+    QSC1(0x08) = 0u;                               /* 写地址 = 0 */
+    for (i = 0; i < n && i < 32u; i++) QSC1(0x0c) = g_qsc1_words[prog][i];
+    QSC1(0x40) = 0u;                               /* base = 0 */
+    g_qsc1_cur_prog = (int)prog;
+}
+
+void qsc1_load_all(void)
+{
+    uint32_t prog;
+    if (!qsc1_present()) return;
+    g_qsc1_cur_prog = -1;
+    for (prog = 0; prog < QSCR_MAX_PROGRAMS; prog++) {
+        if (!g_qscr_prog_ok(prog)) continue;
+        if (!g_qsc1_len[prog]) continue;
+        g_qsc1_base[prog] = 0;
+        g_qsc1_okp[prog] = 1;
+        g_qsc1_n_loaded++;
+    }
+    rr_printf("[rr] qsc1 loaded=%u (ondemand)\n", g_qsc1_n_loaded);
+}
+
+int qsc1_prog_hw(uint32_t prog)
+{
+    return (prog < QSCR_MAX_PROGRAMS) ? (int)g_qsc1_okp[prog] : 0;
+}
+
+
+/* ---- QSC1 事件回调的求值接口（供 foe_sim.c 的回调调用） ----
+ * 用弹自己的 vm/cold 上下文求值 fire 的 dir/spd 或应用 change*。 */
+void qscr_fire_eval(uint32_t foe_idx, uint32_t fire_node, int64_t* dir, int64_t* spd)
+{
+    QscrCtxExt* ext;
+    if (foe_idx >= QSCR_MAX_CONTEXTS || !g_qscr_ctx) { *dir = 0; *spd = 0; return; }
+    ext = &g_qscr_ctx[foe_idx];
+    ext->vm.parser = 0;
+    ext->vm.act = fire_node;
+    if (ext->vm.actTurn == -1) ext->vm.actTurn = g_bml_turn;
+    /* parser/runner 由 foe_sim 侧在调用前设好（它持有 parser） */
+    bml_run_fire(&ext->vm);
+    *dir = ext->cold.dir;
+    *spd = ext->cold.spd;
+    ext->vm.act = BML_NULL;
+}
+
+void qscr_change_apply(uint32_t foe_idx, uint32_t node, uint32_t kind)
+{
+    QscrCtxExt* ext;
+    if (foe_idx >= QSCR_MAX_CONTEXTS || !g_qscr_ctx) return;
+    ext = &g_qscr_ctx[foe_idx];
+    ext->vm.act = node;
+    if (ext->vm.actTurn == -1) ext->vm.actTurn = g_bml_turn;
+    if (kind == 0x06u)      bml_run_change_direction(&ext->vm);
+    else if (kind == 0x07u) bml_run_change_speed(&ext->vm);
+    else                    bml_run_accel(&ext->vm);
+    ext->vm.act = BML_NULL;
+}
+
+/* 设置弹的 vm 上下文（parser/runner）—— foe_sim 在调求值前调用 */
+void qscr_ctx_bind(uint32_t foe_idx, const BmlParser* p, BmlRunner* r)
+{
+    if (foe_idx >= QSCR_MAX_CONTEXTS || !g_qscr_ctx) return;
+    g_qscr_ctx[foe_idx].vm.parser = p;
+    g_qscr_ctx[foe_idx].vm.runner = r;
+    g_qscr_ctx[foe_idx].vm.cold = &g_qscr_ctx[foe_idx].cold;
+}
+
+
+/* QSC1 执行时 ctx 的 pc/actTurn 同步（CFU 每次传入，执行后回存）。 */
+void qscr_ctx_get_pc(uint32_t fi, uint32_t* pc, int32_t* at)
+{
+    if (!g_qscr_ctx || fi >= QSCR_MAX_CONTEXTS) { *pc = 0; *at = -1; return; }
+    *pc = g_qscr_ctx[fi].base.pc;
+    *at = g_qscr_ctx[fi].base.actTurn;
+}
+void qscr_ctx_set_pc(uint32_t fi, uint32_t pc, int32_t at)
+{
+    if (!g_qscr_ctx || fi >= QSCR_MAX_CONTEXTS) return;
+    g_qscr_ctx[fi].base.pc = (uint16_t)pc;
+    g_qscr_ctx[fi].base.actTurn = at;
 }

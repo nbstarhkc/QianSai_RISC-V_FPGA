@@ -106,7 +106,23 @@ void blit_sample(void);
 void blit_queue_init(void);
 void blit_batch_begin(void);
 void blit_batch_end(void);
+/* Frame-level protocol. blit_batch_end() remains the blocking compatibility
+   primitive; frame_submit returns a completion ticket for cross-frame overlap. */
+uint32_t blit_frame_submit(void);
+uint32_t blit_frame_ticket(void);
+void blit_frame_wait(uint32_t ticket);
+uint32_t present_after(uint32_t fb,uint32_t ticket);
+uint32_t frame_pipeline_submit(uint32_t rendered_fb);
+void frame_pipeline_begin(void);
+void frame_pipeline_finish(void);
+void frame_pipeline_reset(void);
+void frame_pipeline_stats_reset(void);
+extern uint32_t frame_defer_flip;   /* 1: confirm the flip at frame start, not submit */
+extern uint32_t frame_pipe_bad_target;  /* must stay 0: returned a scanning buffer */
+extern uint32_t frame_pipe_unconfirmed; /* must stay 0: submit without begin() confirm */
 void ring_toggle(void);          /* runtime A/B: DDR command ring vs per-cmd APB */
+extern uint32_t frame_sched_publish_ticks,frame_sched_wait_ticks;
+extern uint32_t frame_sched_frames,frame_sched_stalls;
 
 /* --- render.c --- */
 extern uint32_t gpu_text,lightning_slices,gem_cache;

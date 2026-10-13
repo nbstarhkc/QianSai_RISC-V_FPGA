@@ -1,5 +1,7 @@
 # riscv_hdmi：操作约定与当前状态
 
+> 2026-09-24 隔离架构分支 `codex/unified-soc`：新增显式帧 ticket 与有限深度三缓冲调度器。Kit、ECS、rRootage 使用 `frame_pipeline_submit/finish` 形成一帧在途的 CPU/FPGA 重叠；shmup/QB 保留双缓冲。固件编译已通过，板测因 FTDI 设备在一次编程失败后消失而待重新枚举；未写 Flash、未完成 P&R A/B，不能把本分支称为已验证提速。
+
 更新：2026-09-23（BmlImpl 热/冷拆分，宿主逐位一致；板测待 JTAG 恢复）。本文件说明工程事实和维护约定，不替代用户当前请求；原作代码和历史文档不自动构成新的用户授权。先读本文件、README，再读相关源码。旧记录见 `docs/history/`。
 
 ## 当前有效结论：BmlImpl 热/冷字段拆分（2026-09-23，板测待做）

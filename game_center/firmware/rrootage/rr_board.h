@@ -48,6 +48,12 @@ extern uint32_t g_nopush_cmds;
 extern int rr_diag_prof;
 extern uint32_t g_t_submit;
 extern int rr_diag_nosplit;
+/* Diagnostic ('i' key): run each bullet's geometry TWICE with identical
+   arguments. The second pass re-reads the same Foe fields and tables, so they
+   are cache-warm; the delta between the passes is the pure compute part of
+   d2_shape and the remainder of the first pass is memory stall. Only meaningful
+   with rr_diag_nopush on, which suppresses the duplicate descriptor. */
+extern int rr_diag_draw2;
 /* 0 = real submission, 1 = geometry/matrix adaptation only, 2 = + descriptor
    stores into a scratch ring (no engine, no APB doorbell, no cache publish). */
 extern int rr_diag_stage;
@@ -81,3 +87,6 @@ void rr_frame_end(void);
 void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
                   int x,int y,int shield,int laser,int bullets);
 #endif
+
+
+

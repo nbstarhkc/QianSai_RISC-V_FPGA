@@ -209,5 +209,13 @@ soc u_soc
     .io_ddrMasters_0_aw_valid ( io_ddrMasters_0_aw_valid ),
     .system_gpio_0_io_write ( system_gpio_0_io_write ),
     .system_gpio_0_io_read ( system_gpio_0_io_read ),
+    .cpu0_customInstruction_cmd_valid ( cpu0_customInstruction_cmd_valid ),
+    .cpu0_customInstruction_cmd_ready ( cpu0_customInstruction_cmd_ready ),
+    .cpu0_customInstruction_function_id ( cpu0_customInstruction_function_id ),
+    .cpu0_customInstruction_inputs_0 ( cpu0_customInstruction_inputs_0 ),
+    .cpu0_customInstruction_inputs_1 ( cpu0_customInstruction_inputs_1 ),
+    .cpu0_customInstruction_rsp_valid ( cpu0_customInstruction_rsp_valid ),
+    .cpu0_customInstruction_rsp_ready ( cpu0_customInstruction_rsp_ready ),
+    .cpu0_customInstruction_outputs_0 ( cpu0_customInstruction_outputs_0 ),
     .system_spi_0_io_ss ( system_spi_0_io_ss )
 );

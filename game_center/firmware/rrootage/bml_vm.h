@@ -44,8 +44,13 @@ typedef __int128 bml_grad_t;
 #define BML_NULL        0xFFFFFFFFu
 #define BML_MAX_NODES   512
 #define BML_MAX_FNODES  512
-#define BML_MAX_PARAMS  8
-#define BML_MAX_STACK   16
+/* 2026-09-26 压缩（RRBD 板上直方图 + tools/bml_stack_static.py 静态分析印证）：
+ * 全部 68 个程序静态 ref 链/repeat 嵌套 ≤2、零递归，板上 600 步压测 rd/rp 直方图
+ * 深度 ≥3 出现 0 次；nn 静态与动态最大均为 4（nn[5..] = 0）。定长 16/8 是
+ * BmlCold 1,720 B/弹里 74% 的浪费来源。若未来弹幕程序超界，RRBD 的 rd[3..]/
+ * rp[3..]/nn[5..] 槽会变成非零哨兵，run_ref/run_repeat 仍按溢出截断保行为。 */
+#define BML_MAX_PARAMS  4
+#define BML_MAX_STACK   4
 #define BML_MAX_ACTIONS 8
 
 /* ---------------- 数值 ---------------- */
@@ -64,6 +69,10 @@ typedef struct BmlParser {
     const uint32_t*  fireRef;
     const uint32_t*  topActions;
     const BmlFNode*  fpool;
+    const uint16_t*  flat_entries; /* entry 表：流偏移（0xFFFF=无公式） */
+    const uint8_t*   flat;       /* 本程序扁平段基址 = entry 表 */
+    const uint8_t*   flat_stream;/* 扁平指令流基址 = flat + 2×nodeCount */
+    const uint16_t*  flat_orig;  /* RR_FLAT_VERIFY: 原始 fpool 索引表（正常版 NULL） */
     const uint8_t*   blob;
     int              length;
     /* O(1) sibling walk (filled by bml_parse). 64 nodes is enough for every
@@ -153,6 +162,16 @@ typedef struct BmlImpl {
     struct BmlCold* cold;
 } BmlImpl;
 
+/* 仅用于 RRSZ 打印与历史口径。2026-09-26 (十五) 的 params 热区池实验（独立
+   40B 连续数组 + impl.hot 指针）同轨迹 A/B 实测 fx 只 −2.6%，而 foe_mx +2.8%、
+   s0 扫描 +16%（impl 72→76 伤 idle 步进）——净负，已回退。params 行本来就被
+   ref push/pop 的全量 memcpy 拉热，fx 的 700 周期大头在 fpool 递归与 Q16.48
+   软件乘除，不在 params 读。 */
+typedef struct BmlHot {
+    fix_t params[BML_MAX_PARAMS];
+    int   nparams;
+} BmlHot;
+
 typedef struct BmlCold {
     /* fire / direction state — only during fire/set_speed/set_direction */
     uint8_t spd_valid, dir_valid, prevSpd_valid, prevDir_valid;
@@ -173,8 +192,8 @@ typedef struct BmlCold {
     int         depth;
 } BmlCold;
 
-void bml_impl_init(BmlImpl* im, BmlCold* cold, const BmlParser* p, BmlRunner* r,
-                   const BmlState* st);
+void bml_impl_init(BmlImpl* im, BmlCold* cold, const BmlParser* p,
+                   BmlRunner* r, const BmlState* st);
 void bml_impl_run(BmlImpl* im);
 int  bml_impl_is_end(const BmlImpl* im);
 

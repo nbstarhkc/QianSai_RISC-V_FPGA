@@ -118,6 +118,12 @@ def build(init=False, rr_prof=False):
         rr_prof_opts += ['-DRR_NO_FOLD']
     # A/B the QMTH APB leaf on the same bitstream: RR_NO_QMTH=1 compiles the
     # leaf out so bml_f_mul/bml_f_div take the bit-identical software path.
+    # Verify build for the flattened formula stream: bml_number double-runs
+    # fx_run and fx_eval per call and prints mismatches (RR_FLAT_VERIFY=1).
+    if os.environ.get('RR_FLAT_VERIFY'):
+        rr_prof_opts += ['-DRR_FLAT_VERIFY']
+    if os.environ.get('RR_QSCR_NOEXEC'):
+        rr_prof_opts += ['-DRR_QSCR_NOEXEC']
     if os.environ.get('RR_NO_QMTH'):
         rr_prof_opts += ['-DRR_NO_QMTH']
     # Fixed-length perf replay: records per-frame phase timings into perf_rows[]

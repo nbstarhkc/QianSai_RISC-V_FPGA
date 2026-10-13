@@ -101,12 +101,23 @@ extern Foe* foes;
 #else
 extern Foe foes[FOE_MAX];
 #endif
-extern int nowait;
 /* Shadow of Foe.spc: non-zero exactly when spc != NOT_EXIST. Pool scans probe
    this 1 KiB array instead of touching every 224-byte record in DDR. */
 extern uint8_t foe_live_flag[FOE_MAX];
-extern int processSpeedDownBulletsNum;
-extern int interval;
+
+/* P1a（2026-09-28）紧凑弹绘制列表：foe_move_all 末尾把绘制要用的字段打包成
+ * 20B/弹 的顺序表，render 阶段零 224B DDR 弹记录随机访问（满池 ~28µs/弹 的
+ * 大头）。同时是 RTL 弹渲染前端（docs/phase3_hw_sw_co_design_20260928.md P1）
+ * 的协议格式——fetcher 未来直接消费同格式。 */
+typedef struct {
+    float sx, sy;          /* 屏幕坐标（与 RR_WORLD_POS 同式，y 已取负） */
+    float bsize_f;
+    uint16_t d, cnt;       /* d = 1023 - get_deg(x-px, y-py)，绘制旋转角 */
+    uint8_t  bshape, color;
+    uint16_t pad;
+} RrDrawEnt;
+const RrDrawEnt* foe_draw_list(int* n_out);
+int foe_freelist_bad(void);   /* P0 自证：空闲栈占用/内容一致性，bench 报告调用 */
 
 void foe_init(void);
 void foe_init_tables(void);      /* 填 sctbl/tantbl（启动时调用一次） */

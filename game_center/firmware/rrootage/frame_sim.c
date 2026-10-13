@@ -59,6 +59,18 @@ static inline float qd_of(int64_t v)
 { ++g_n_qd; return (float)v * (1.0f / 281474976710656.0f); }
 #define QD(v) qd_of(v)
 
+/* The board's bullet loop visits this conversion once for x and once for y for
+ * every live foe.  The integer denominator is emitted as a runtime fdiv.s by
+ * the RISC-V compiler; multiplying by the pre-rounded reciprocal is equivalent
+ * at the screen-pixel precision used by draw2 and removes two divides per
+ * bullet.  Keep the host oracle on the original expression so command hashes
+ * remain the compatibility reference. */
+#ifdef RR_BOARD
+#define RR_WORLD_POS(v) ((float)(v) * 0.0001f)
+#else
+#define RR_WORLD_POS(v) ((float)(v) / FIELD_SCREEN_RATIO)
+#endif
+
 /* ---- 关卡参数（attractmanager.c: initStageState）---- */
 #define STAGE_NUM 40
 #define SAME_RANK_STAGE_NUM 4
@@ -304,6 +316,10 @@ uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
  * g_t_vm = foe_move_all 里 bml_impl_run 的 rdcycle 周期（VM 占 foe 段多少）。 */
 uint32_t g_p_fmul, g_p_fdiv, g_t_vm;
 #endif
+/* Operation counts for the foe spike. Always compiled (not gated by
+   RR_WIDE_PROF): pure counting, no timers, so the probe itself does not perturb
+   the hot path. Each is incremented once per event, never per inner iteration. */
+uint32_t g_c_create, g_c_slotscan, g_c_nodes, g_c_changes, g_c_idle;
 uint32_t g_sec[16];
 /* Per-frame maxima (ticks) over the telemetry window. Averages hide explosion
    spikes; RRPX reports these so we tune worst-case frames, not mean FPS. */
@@ -406,8 +422,8 @@ static void render_frame(void)
 #endif
     for (i = 0; i < LASER_MAX; i++) {
         if (lasers[i].cnt == NOT_EXIST) continue;
-        d2_laser((float)ship.x / FIELD_SCREEN_RATIO,
-                 -(float)(ship.y + lasers[i].y) / FIELD_SCREEN_RATIO,
+        d2_laser(RR_WORLD_POS(ship.x),
+                 -RR_WORLD_POS(ship.y + lasers[i].y),
                  (float)laserWidth / FIELD_SCREEN_RATIO, 4096.0f / FIELD_SCREEN_RATIO,
                  lasers[i].color, (lasers[i].color + 12) & 255,
                  (lasers[i].color + 24) & 255, (lasers[i].color + 36) & 255,
@@ -441,23 +457,34 @@ static void render_frame(void)
     {
         int ic = ship.invCnt & 31;
         int inv = (ic > 0 && ic < 16) ? 1 : 0;
-        d2_ship_shape((float)ship.x / FIELD_SCREEN_RATIO, -(float)ship.y / FIELD_SCREEN_RATIO,
+        d2_ship_shape(RR_WORLD_POS(ship.x), -RR_WORLD_POS(ship.y),
                       player_ship_deg(), inv);
     }
     SEC(4);
-    /* drawBullets */
-    for (i = 0; i < FOE_MAX; i++) {
-        Foe* fe = &foes[i];
-        if (!foe_live_flag[i] || fe->spc == BATTERY) continue;
-        d2_shape((float)fe->x / FIELD_SCREEN_RATIO, -(float)fe->y / FIELD_SCREEN_RATIO,
-                 fe->bsize_f,
-                 1023 - get_deg(fe->x - fe->px, fe->y - fe->py), fe->cnt,
-                 fe->bshape, fe->color % BULLET_COLOR_NUM);
+    /* drawBullets — P1a：吃 foe_move_all 打包的紧凑列表（20B/弹顺序读），
+     * 零 224B DDR 弹记录随机访问；顺序与旧逐槽扫一致（升序槽位）→ d2 命令
+     * 流逐位不变。draw 侧尺寸哨已搬到列表构建处（foe_move_all 末尾）。 */
+    {
+        int n;
+        const RrDrawEnt* e = foe_draw_list(&n);
+        for (i = 0; i < n; i++, e++) {
+            d2_shape(e->sx, e->sy, e->bsize_f, e->d, e->cnt,
+                     e->bshape, e->color % BULLET_COLOR_NUM);
+#ifdef RR_BOARD
+            /* 'i' diagnostic: identical second call, cache-warm. The bullet-section
+               delta against the single-call run is d2_shape's compute part. */
+            if (rr_diag_draw2)
+                d2_shape(e->sx, e->sy, e->bsize_f, e->d, e->cnt,
+                         e->bshape, e->color % BULLET_COLOR_NUM);
+#endif
+        }
     }
     SEC(5);
-    /* drawBossState（原版只在 IN_GAME / STAGE_CLEAR 画） */
+    /* drawBossState（原版只在 IN_GAME / STAGE_CLEAR 画）—— 整个块都在守卫内：
+     * 原版 draw() 的 TITLE 分支不调 drawBossState，标题上出现血条/护盾数字是错的
+     * （血条会从 0 长出来，正是"移动摇杆瞬间出现细长条"的现象）。 */
 #ifdef RR_BOARD
-    if (g_shell_status == 1 || g_shell_status == 3)
+    if (g_shell_status == 1 || g_shell_status == 3) {
 #endif
     if (boss.state >= ATTACKING) {
         /* DESTROIED 后闪烁：cnt&31<16 时才画 */
@@ -473,6 +500,9 @@ static void render_frame(void)
         num_draw_center(boss.shield, 176 + wd, 10, 6, 210, 210, 240);
         if (wd > cwd) num_draw_center(boss.patternChangeShield, 176 + cwd, 10, 6, 240, 210, 210);
     }
+#ifdef RR_BOARD
+    }
+#endif
 #ifdef RR_BOARD
     if (g_shell_status == 0) title_draw();          /* TITLE：logo + 关卡格子 */
     else if (g_shell_status == 2) gameover_draw();  /* GAME OVER 文字 */
@@ -619,21 +649,20 @@ static void rr_begin_stage(int stg, int md)
     createBoss(stageSeed, stageRank, stg / SAME_RANK_STAGE_NUM);
 }
 
-/* 原版 attractmanager.c: initTitleStage(stg) —— 演示用的关卡；stg<0（模式格）按 0 处理 */
+/* 原版 attractmanager.c: initTitleStage(stg) —— 演示用的关卡；stg<0（模式格）按 0 处理。
+ * 注意：这里**不能**留调试打印。串口 230400 波特下每字符 ~43us，五条 ~40 字符的
+ * rr_printf 就是每次换格 ~8.6ms 的忙等（putc_ 在 TX 满时会阻塞），把渲染推迟到
+ * 帧翻转错位 —— 扫描输出的行预取被饿死，输出 24'hff00ff 占位色，用户看到的就是
+ * "移动摇杆瞬间出现一条横穿整个显示屏的粉色长条"（2026-09-29 定位，见 HANDOFF 六十）。 */
 static void rr_title_demo(int stg)
 {
     int s_ = (stg < 0 || stg >= STAGE_NUM) ? 0 : stg;
     g_actual_stage = s_; g_actual_mode = g_slcMode;
     mode = g_slcMode;
-    rr_printf("[rr] demo: mode %d stage %d foe_init\n", g_slcMode, s_);
     foe_init(); frag_init(); initShots();
-    rr_printf("[rr] demo: player_init\n");
     player_init(mode);
-    rr_printf("[rr] demo: init_stage_state\n");
     init_stage_state(s_);
-    rr_printf("[rr] demo: createBoss\n");
     createBoss(stageSeed, stageRank, s_ / SAME_RANK_STAGE_NUM);
-    rr_printf("[rr] demo: done\n");
     g_demoStg = s_;
 }
 

@@ -319,3 +319,6 @@ ring 每 16 条命令发布尾指针前必须 `sync_cache()`，而本核只译�
 
 世界实体排序的两趟 9 位基数排序原先每趟都用 `entity_y()` 重取深度（每元素每帧 4 次大跨步读，敌人落在 OCR、死亡落在 DDR，分发阶段 id 已乱序故命中率极差）。改为在剔除阶段把 18 位键算一次、随 id 用乒乓数组搬过两趟，另去掉剔除循环里对全局 `keys[n]` 的「写后回读」。`]` 键同板切换、报告 `skc=`。同板同固件冻结 demo B@384（各 8 稳态块平均，`logs/ab3_skc_{off,on}.log`）：wsort 2.017→**1.515 ms（−24.9%）**、cpf 24.539→**24.102 ms**、fps 40.75→**41.49（+1.8%）**；wshad/wbody/wmake/wsub/wproj 逐项不变，纯 CPU 收益。暂停冻结态抓帧 **WORLD 0 差异**（`logs/audit/skc3_on2.bgra` vs `skc3_off.bgra`；同态连续两帧 total 0 作对照），仅 HUD 帧率数字字形 25 像素（读数 41/40）。**开关 A/B 必须先读报告里的 `skc=` 再分段采样**——曾出现杂散 UART RX 字节命中 `]` 分支，使开机默认态被翻转。同轮还修掉 `render.c`/`affine.c` 两处**负数左移 UB**，并恢复了自 noMidFence 轮起链不上的主机 `test_world_render`（此前它失败会中断整轮 `test_kit.py`）；WSL 下 `scripts/test_kit.py` ASan+UBSan 严格模式已 EXIT=0 全过。另记录两条被否的路：黑色阴影提前提交填排序空隙**不逐位等价**（`pixel_operator.v` 用无舍入的嵌套 `floor(n/255)`，不同 alpha 叠加次序可差 ±1）；`draw_hud` 并不存在可删的「重复 CPU 文字 pass」（`draw_text` 需 `ui_text=1`，pass1 只画 DMA 几何、pass2 只画文字）。详见 `HANDOFF.md`、`docs/ddr-profile.md`。未写 Flash、未提交。
 
+# 隔离架构优化分支（2026-09-24）
+
+`tmp/soc_unified` 是从合并工程建立的实验分支，用于统一软硬件帧调度。当前固件已加入帧完成 ticket、有限深度三缓冲和调度统计；实现位置及边界见 [`docs/unified-soc-architecture.md`](docs/unified-soc-architecture.md)。该分支只完成固件编译验证，未写 Flash，也未完成新的 FPGA 综合布线和板上性能 A/B。

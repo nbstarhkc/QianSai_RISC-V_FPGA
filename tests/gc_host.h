@@ -42,6 +42,9 @@ void barrier(void) {}
 void blit_fence(void) {}
 void blit_batch_begin(void) {}
 void blit_batch_end(void) {}
+void frame_pipeline_finish(void) {}
+void frame_pipeline_reset(void) {}
+void frame_pipeline_stats_reset(void) {}
 void present_wait(void) {}
 uint32_t triple_buffer;
 void fail(uint32_t code) { fprintf(stderr, "firmware fail %x\n", code); abort(); }
@@ -55,6 +58,7 @@ uint32_t present(uint32_t fb) {
   V(0x10) = fb;
   return fb == FB0 ? FB1 : FB0;
 }
+uint32_t frame_pipeline_submit(uint32_t fb) { return present(fb); }
 void blit(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
           uint32_t ss, uint32_t ds, uint32_t color, uint32_t key, uint32_t flags) {
   assert(w && h && w <= 2048 && h <= 2048 && ds >= w * 4);

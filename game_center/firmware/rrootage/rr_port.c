@@ -25,6 +25,9 @@ extern long d2_bbox_pixels(void);       /* draw2_sim.c: summed command bounding 
 /* Cost ladder for the descriptor path (see rr_board.h). */
 int rr_diag_stage;
 int rr_diag_nomap;   /* diag: skip the 640x480->480x360 map (measurement only) */
+int rr_diag_draw2;   /* diag 'i': draw each bullet's geometry twice (cache-warm delta) */
+extern int spc1_state;  /* draw2_sim.c: 1 = SPC1 hardware geometry, 0 = software */
+extern int bml_use_qmth; /* bml_vm.c: 1 = QMTH over APB, 0 = software mul/div */
 static uint32_t ladder_desc[16][20]
     __attribute__((section(".ddr_bss"),aligned(64)));
 /* Paired A/B: alternate the diagnostic mode every rendered frame and keep two
@@ -137,9 +140,50 @@ void rr_diag_key(char c){
     case 'm': rr_diag_prof^=1;   rr_printf("[rr] submitprobe=%d\n",rr_diag_prof); break;
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
     case 'o': rr_diag_nosplit^=1; rr_printf("[rr] nosplit=%d\n",rr_diag_nosplit); break;
+    /* 'i': draw each bullet's geometry twice. Use together with 'n' (nopush) so
+       the second pass does not submit a duplicate descriptor; the bullet-section
+       delta is the pure compute part of d2_shape. */
+    case 'i': rr_diag_draw2^=1; rr_printf("[rr] draw2=%d\n",rr_diag_draw2); break;
     /* 't' A/Bs the RTL dual sampler (flag13) inside one boot. */
     case 't': dual_sample^=1u; rr_printf("[rr] dual_sample=%u\n",dual_sample); break;
+    /* 'z' A/Bs where the vblank latch is confirmed: at frame start (default,
+       hides the wait behind the logic phase) vs at submit (original). */
+    case 'z': frame_defer_flip^=1u; rr_printf("[rr] defer_flip=%u\n",frame_defer_flip); break;
+    /* 'l' cycles Q16.48 mul/div through sw -> APB(82-cyc tax) -> CFU(QMC1,
+       ~7 cycles) inside one boot; RRBH mode= + cycles-per-op are the judge. */
+    /* '9' = QSCR 协处理器开关 + 覆盖率统计。**不能用字母键**：gc_poll 已把
+       a/d/w/s/f/j/k/q/p 占作方向/A/B/返回/抓帧，rr_diag_key 又占了其余 17 个，
+       26 个字母全满（'q' 曾是 back，发了直接退大厅）。 */
+    case '0': { extern int g_use_qsc1; g_use_qsc1^=1;
+                rr_printf("[rr] use_qsc1=%d\n", g_use_qsc1); } break;
+    case 'x': { extern int g_foe_pipe; g_foe_pipe = (g_foe_pipe == 2) ? 0 : 2;
+                rr_printf("[rr] foe_pipe=%d\n", g_foe_pipe); } break;
+    case '9': { extern int g_use_qscr; extern uint32_t g_qscr_n_ok, g_qscr_n_fail;
+                extern uint32_t g_qscr_fr[12]; extern uint32_t g_qscr_used;
+                g_use_qscr^=1;
+                rr_printf("[rr] use_qscr=%d compiled=%u fail=%u pool=%u fr=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                  g_use_qscr,g_qscr_n_ok,g_qscr_n_fail,(unsigned)g_qscr_used,
+                  g_qscr_fr[0],g_qscr_fr[1],g_qscr_fr[2],g_qscr_fr[3],g_qscr_fr[4],
+                  g_qscr_fr[5],g_qscr_fr[6],g_qscr_fr[7],g_qscr_fr[8],g_qscr_fr[9],
+                  g_qscr_fr[10],g_qscr_fr[11]);
+                  { extern uint32_t g_qsc1_n_ok, g_qsc1_n_fail;
+                    { extern uint32_t g_qsc1_fr[8];
+                      rr_printf("[rr] qsc1_hw ok=%u fail=%u fr=%u,%u,%u,%u\n",
+                        g_qsc1_n_ok, g_qsc1_n_fail, g_qsc1_fr[0], g_qsc1_fr[1],
+                        g_qsc1_fr[2], g_qsc1_fr[3]); } } } break;
+    case 'l': bml_use_qmth=(bml_use_qmth+1)%3; rr_printf("[rr] use_qmth=%d (%s)\n",bml_use_qmth,bml_use_qmth==0?"sw":bml_use_qmth==1?"APB":"CFU"); break;
+    /* 'u' A/Bs the SPC1 hardware geometry against the software path inside one
+       boot, so the bullet-section delta is what the CFU actually bought rather
+       than a cross-boot difference. */
+    case 'u': spc1_state=spc1_state?0:1; rr_printf("[rr] spc1_force=%d\n",spc1_state); break;
     case 'y': rr_bench_stop(); break;
+    /* 'h' A/Bs the foe slot allocator inside one boot: 1 = 32-slot bitmap walk
+       (default), 0 = the original byte-array walk. Same-boot A/B is the only
+       fair comparison here because the bench's steps-per-frame feedback makes
+       cross-boot frame numbers drift. */
+    case 'h': { extern int g_foe_alloc_bm;
+                g_foe_alloc_bm ^= 1;
+                rr_printf("[rr] foe_alloc_bm=%d\n", g_foe_alloc_bm); } break;
     case 'b':
         rr_diag_ab++;
         if(rr_diag_ab>=(int)(sizeof(ab_pairs)/sizeof(ab_pairs[0])))rr_diag_ab=-1;
@@ -188,6 +232,10 @@ int rr_assets_load(void){
     for(unsigned i=0;i<RR_BARRAGE_COUNT;i++)
         if(foe_load_barrage_mem(barrage+g_rr_barrage[i].off,(int)g_rr_barrage[i].len)<0)return -1;
     /* All CPU writes to cached textures precede the first DMA command. */
+    {   /* 第二期：把可转程序的 QSC1 流加载进 FPGA（一次性） */
+        extern void qsc1_load_all(void);
+        qsc1_load_all();
+    }
     sync_cache();blit_textures_changed();return 0;
 }
 int foe_load_barrage(const char* path){
@@ -508,6 +556,11 @@ void rr_frame_begin(void){
         for(int i=0;i<16;i++)ab_prev[i]=g_sec[i];
     }
     rr_engine_start=eng_cycles;rr_ring_start=stage_eng[0];
+    /* Confirm the flip issued at the previous submit. The logic phase that just
+       ran (foe_move_all alone is 20-27 ms in heavy scenes) already covers the
+       vblank latency, so this is where the wait belongs instead of inside the
+       submit, which exposed the full 0..16.7 ms as the "drain" bucket. */
+    frame_pipeline_begin();
     /* Grid colors are baked by the branch's d2_bg_tile_make. */
     static int grids_ready;
     if(!grids_ready){
@@ -520,9 +573,13 @@ void rr_frame_begin(void){
 }
 void rr_frame_end(void){
     uint32_t t=tick();
-    blit_batch_end();g_sec[7]+=tick()-t;
-    t=tick();
-    rr_fb=present(rr_fb);g_sec[13]+=tick()-t;
+    /* Publish the frame without draining the engine. The common scheduler
+       waits/presents the previous pending buffer only when it must be reused,
+       so CPU BulletML work can overlap the FPGA's prior frame. The combined
+       scheduler cost is kept in the old submit bucket for compatible UART
+       parsers; g_sec[13] remains the explicit display-latch portion. */
+    rr_fb=frame_pipeline_submit(rr_fb);g_sec[7]+=tick()-t;
+    g_sec[13]+=0;
     g_sec[14]+=eng_cycles-rr_engine_start;g_sec[15]+=stage_eng[0]-rr_ring_start;
     {   /* Snapshot the WORST frame as a whole — independent per-bucket maxes
             come from different frames and hide what the hitch actually was. */
@@ -553,7 +610,7 @@ RrInput rr_poll(void){
     rr_nfrag0=g_n_fragdraw2;
     GcInput in=gc_poll();RrInput r={in.pad,in.rise,in.back,0,in.ch};
     if(in.hold){gc_hold_for_capture(rr_fb);r.rebase=1;}
-    if(in.grab){present_wait();gc_capture(V(0x10));r.rebase=1;}
+    if(in.grab){frame_pipeline_finish();present_wait();gc_capture(V(0x10));r.rebase=1;}
     return r;
 }
 void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
@@ -580,15 +637,63 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
               frame,logic,status,stage,mode,x,y,shield,laser,bullets);
     /* Per-frame averages; cmds is the last completed frame's descriptor count. */
     rr_printf("RRD cmds=%u bbox=%u ec=%u sq=%u line=%u box=%u qd=%u flush=%u stall=%u nopush=%u"
-              " submit_us=%u flush_us=%u\n",
+              " submit_us=%u flush_us=%u badtgt=%u unconf=%u defer=%u\n",
               d2_cmd_count(),
               (unsigned)d2_bbox_pixels(),
               (g_n_ec-prev_ec)/nf,(g_n_sq-prev_sq)/nf,(g_n_line-prev_line)/nf,
               (g_n_box-prev_box)/nf,(g_n_qd-prev_qd)/nf,
               (flush-prev_flush)/nf,(stall-prev_stall)/nf,(nopush-prev_nopush)/nf,
-              (submit-prev_submit)/(100u*nf),(flusht-prev_flusht)/(100u*nf));
+              (submit-prev_submit)/(100u*nf),(flusht-prev_flusht)/(100u*nf),
+              frame_pipe_bad_target,frame_pipe_unconfirmed,frame_defer_flip);
     prev_ec=g_n_ec;prev_sq=g_n_sq;prev_line=g_n_line;prev_box=g_n_box;prev_qd=g_n_qd;
     prev_flush=flush;prev_stall=stall;prev_nopush=nopush;
+    {   /* Operation counts behind the foe spike. Correlate with the RRPX of the
+           same window: whichever of these jumps is what the spike is made of. */
+        extern uint32_t g_c_create,g_c_slotscan,g_c_nodes,g_c_changes,g_c_idle;
+        rr_printf("RRC create=%u slotscan=%u nodes=%u changes=%u idle=%u\n",
+                  g_c_create/nf,g_c_slotscan/nf,g_c_nodes/nf,g_c_changes/nf,g_c_idle/nf);
+        g_c_create=g_c_slotscan=g_c_nodes=g_c_changes=g_c_idle=0u;
+    }
+    {   /* RRFT（2026-09-28）：foe 步进分项，单位 ms / 60 帧窗口。
+           bml=QSC1 事件、mv=移动循环、spawn=建弹、scan=找槽、list=绘制列表。 */
+        extern uint32_t g_foe_t_bml, g_foe_t_mv, g_foe_t_spawn, g_foe_t_scan;
+        extern uint32_t g_foe_t_list, g_foe_t_poll, g_foe_t_rb, g_foe_t_all;
+        rr_printf("RRFT bml=%u mv=%u spawn=%u scan=%u list=%u poll=%u rb=%u all=%u\n",
+                  g_foe_t_bml/100000u, g_foe_t_mv/100000u, g_foe_t_spawn/100000u,
+                  g_foe_t_scan/100000u, g_foe_t_list/100000u,
+                  g_foe_t_poll/100000u, g_foe_t_rb/100000u, g_foe_t_all/100000u);
+        g_foe_t_bml=g_foe_t_mv=g_foe_t_spawn=g_foe_t_scan=g_foe_t_list=0u;
+        g_foe_t_poll=g_foe_t_rb=g_foe_t_all=0u;
+    }
+    {   /* RRG：渲染分相 µs/帧均值。begin=frame_begin、rf=render_frame、
+           end=frame_end（含 submit/发布/pacing 前段）。RRFG=帧提交时等上一帧
+           被引擎消费的均值（µs/帧）——渲染段隐藏等待定责。 */
+        extern uint32_t g_rrg_begin, g_rrg_rf, g_rrg_end;
+        extern uint32_t g_bfw_ticks, g_bfw_n;
+        rr_printf("RRG begin=%u rf=%u end=%u bfw=%u\n",
+                  g_rrg_begin/100u, g_rrg_rf/100u, g_rrg_end/100u,
+                  (g_bfw_n ? g_bfw_ticks/g_bfw_n/100u : 0u));
+        g_rrg_begin=g_rrg_rf=g_rrg_end=0u;
+        g_bfw_ticks=0u; g_bfw_n=0u;
+    }
+    {   /* RRQ：QSC1 事件分项——fire/change 次数 + µs/事件，impl=每窗 VM 步进数、
+           foe=每窗带命令的 foe 数（定位 2.9ms/步 是事件贵还是脚手架贵）。 */
+        extern uint32_t g_q_n_fire, g_q_t_fire, g_q_n_chg, g_q_t_chg, g_q_n_impl, g_q_n_foe;
+        rr_printf("RRQ fire=%u/%u chg=%u/%u impl=%u foe=%u\n",
+                  g_q_n_fire, (g_q_n_fire ? g_q_t_fire/g_q_n_fire/100u : 0u),
+                  g_q_n_chg, (g_q_n_chg ? g_q_t_chg/g_q_n_chg/100u : 0u),
+                  g_q_n_impl, g_q_n_foe);
+        g_q_n_fire=g_q_t_fire=g_q_n_chg=g_q_t_chg=g_q_n_impl=g_q_n_foe=0u;
+    }
+    {   /* RRBP（2026-09-28）：仿射弹路径三分量剖析，单位 0.1µs/弹。
+           total = pre(裁剪/查表/浮点) + geom + submit。 */
+        extern uint32_t g_bp_total,g_bp_geom,g_bp_submit,g_bp_n;
+        uint32_t n = g_bp_n;
+        if (n) rr_printf("RRBP total=%u geom=%u submit=%u pre=%u n=%u\n",
+                  (g_bp_total/n)/100u,(g_bp_geom/n)/100u,(g_bp_submit/n)/100u,
+                  ((g_bp_total-g_bp_geom-g_bp_submit)/n)/100u,n);
+        g_bp_total=g_bp_geom=g_bp_submit=0u;g_bp_n=0u;
+    }
     prev_submit=submit;prev_flusht=flusht;
 #ifdef RR_BOSS_PROF
     {
@@ -602,10 +707,8 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
 #ifdef RR_BULLET_PROF
     {
         extern uint32_t g_t_shape,g_t_angmath,g_t_push;
-        rr_printf("RRP2 bullet_prof shape=%u angmath=%u push=%u\n",
-                  (unsigned)(g_t_shape/(100u*nf)),(unsigned)(g_t_angmath/(100u*nf)),
-                  (unsigned)(g_t_push/(100u*nf)));
         g_t_shape=g_t_angmath=g_t_push=0u;
+
     }
 #endif
 #ifdef RR_WIDE_PROF
@@ -730,6 +833,8 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
 }
 extern uint8_t __rrdata_start[],__rrdata_end[],__rrdata_load[],__rrbss_start[],__rrbss_end[];
 void gc_run_rrootage(uint32_t* fb){
+    frame_pipeline_reset();
+    frame_pipeline_stats_reset();
     blit_fence();present_wait();
     if(B(0xfc)!=0x52524231u){puts_("rRootage requires updated FPGA (RRB1)\r\n");return;}
     uint32_t saved_cap=burst_cap;
@@ -739,7 +844,7 @@ void gc_run_rrootage(uint32_t* fb){
     rr_fb=*fb;gc_reset_input();
     gc_uart_report("play","rrootage");
     int code=rr_game_main();
-    blit_fence();present_wait();*fb=rr_fb;
+    frame_pipeline_finish(); blit_fence();present_wait();*fb=rr_fb;
     burst_cap=saved_cap;B(0x48)=saved_cap;
     if(code)report("rr_failed=",(uint32_t)code);
     gc_reset_input();gc_uart_report("exit","rrootage");

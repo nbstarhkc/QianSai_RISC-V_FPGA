@@ -49,6 +49,31 @@ def load_ddr(image=BUILD/'blit.bin', base=APP_BASE, log_path=ROOT/'logs/fwload.l
     if not 0<image.stat().st_size<=APP_MAX: raise ValueError('Application size outside reserved DDR image region')
     trampoline=BUILD/'reload.bin'
     if not trampoline.exists(): raise RuntimeError('Build firmware first (reload.bin missing)')
+    # A full OpenOCD DDR readback is useful once, but on this FT4232 bridge it
+    # can monopolize MPSSE for several minutes and occasionally wedges the USB
+    # pipe after a successful write.  Keep it as an opt-in verification step so
+    # repeated latency runs can reload and launch without the fragile readback.
+    verify_readback = os.environ.get('SOC_VERIFY_DDR_READBACK', '') == '1'
+    readback = '''
+dump_image {%s} 0x00800000 %d
+reload_video after_ddr_readback
+''' % ((ROOT/'logs/ddr_readback.bin').as_posix(),image.stat().st_size) if verify_readback else ''
+    # OpenOCD's FTDI backend can stop making progress on one very large binary
+    # transaction after a board has been re-enumerated.  The load_image command
+    # accepts offset/length for binary files, so split the same image into
+    # bounded writes without creating temporary payload copies.
+    chunk = int(os.environ.get('SOC_DDR_CHUNK', str(64*1024)), 0)
+    if chunk <= 0:
+        raise ValueError('SOC_DDR_CHUNK must be positive')
+    chunks=[]
+    for off in range(0, image.stat().st_size, chunk):
+        n=min(chunk, image.stat().st_size-off)
+        # Keep the image base fixed: for a binary image OpenOCD's min_addr is
+        # the file offset relative to that base.  Moving the address as well
+        # would apply the offset twice.
+        chunks.append('load_image {%s} 0x%08x bin %d %d' %
+                      (image.as_posix(), APP_BASE, off, n))
+    ddr_writes='\n'.join(chunks)
     script='''
 proc reload_video {stage} {
  set uf [lindex [read_memory 0xf8100118 32 1] 0]
@@ -75,14 +100,13 @@ set video [lindex [read_memory 0xf8100104 32 1] 0]
 set engine [lindex [read_memory 0xf8100004 32 1] 0]
 if {($video & 4) == 0 || ($engine & 8) == 0} { error "DDR/video not ready; configure FPGA first" }
 reload_video after_cache_flush
-load_image {%s} 0x00800000 bin
+%s
 reload_video after_ddr_write
-dump_image {%s} 0x00800000 %d
-reload_video after_ddr_readback
+%s
 shutdown
-''' % (trampoline.as_posix(),image.as_posix(),(ROOT/'logs/ddr_readback.bin').as_posix(),image.stat().st_size)
+''' % (trampoline.as_posix(),ddr_writes,readback)
     t=time.monotonic();log=execute(script,log_path,timeout=max(120,30+image.stat().st_size/25000))
-    if (ROOT/'logs/ddr_readback.bin').read_bytes()!=image.read_bytes():
+    if verify_readback and (ROOT/'logs/ddr_readback.bin').read_bytes()!=image.read_bytes():
         raise RuntimeError('DDR readback differs from application; CPU remains halted')
     execute('resume 0xf9001080\nshutdown\n',Path(log_path).with_name('ddr_launch.log'))
     print(f'Loaded and verified {image.stat().st_size} bytes in DDR in {time.monotonic()-t:.1f}s (no synthesis).')

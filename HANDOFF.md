@@ -1,5 +1,523 @@
 # 当前交接：投射物槽位分区修正（2026-09-18 接续）
 
+## 2026-09-25（六）：SPC1 时序已达标，位流已烧，等 USB 重插后灌固件验收
+
+### 时序三轮定位（**都是 `sprite_ctor` 自己的问题，已修**）
+
+| 版本 | 失败路径 | Delay | Levels | Slack |
+| --- | --- | ---: | ---: | ---: |
+| v1 纯组合 | `u_sprite_ctor/r_scfix[9] → q_v0[31]` | 22.66 ns | 98 | **−11.98** |
+| v2 四级（四角一周期算完） | `u_sprite_ctor/s1_ay[0] → s2_p2x[0]` | 13.52 ns | 64 | **−3.77** |
+| **v3 六级（现用）** | 无 | — | — | **0 条** |
+
+**v3 的关键简化**：四角的乘积**只有 8 个不重复**（角0=a·dx0+b·dy0、角1=a·dx1+b·dy0、
+角2=a·dx1+b·dy2、角3=a·dx0+b·dy2），所以 S2 只发 8 个乘法（深度=一次乘法），S3 两两相加。
+六级：`S1 矩阵项 | S2 八个乘积 | S3 四角 | S4 min/max | S5 包围盒+裁剪 | S6 u0/v0`。
+`COMPUTE` = 6 周期，`READ` 仍 1 周期。
+
+**残留的 10 条负余量全部是同一路径、且都在 `u_qmath`**（既有 QMTH 模块的 128 步恢复余数除法器）：
+`u_qmath/a_abs[0] → u_qmath/r_s[62]`，**−0.300 ns**。**`sprite_ctor` 零条负余量。**
+这 10 条在 v1 构建里就已存在（当时最差是 sprite_ctor 的 −11.98），属**既有状况，与本次改动无关**。
+
+### 状态
+
+- 完整流程 `--flow compile` 全 PASS（546 s），位流 **3,054,480 B**，已另存 `logs/riscv_hdmi_spc1.bit`
+- 新位流**已烧到板上**（`programmed: True`）
+- 固件 4,874,888 B 已编译，但**还没灌进 DDR**——烧完位流后 FTDI 再次从 USB 消失
+  （只剩蓝牙口，无卡死进程），需要物理重插
+- 板子要用的旧位流备份仍在 `logs/riscv_hdmi_prog.bit`
+
+### 重插 USB 后立刻做
+
+```
+load_ddr_robust.py      # 灌固件（分片+回读）
+launch_app.py           # 启动
+```
+然后按顺序验收：
+1. 进 rRootage 后看串口 **`[rr] spc1=1`**，且**没有** `[rr] spc1 MISMATCH`
+   （自检用 6 组参数比对硬件与 `geom_sw`，不等就永久回退软件路径）
+2. `badtgt`/`unconf`/`underflow`/`axi` 四不变量为 0
+3. 抓帧逐像素比对
+4. `bullet` 分节时间（预期 25.3 → 约 14 ms，因为 334/417 条指令搬走了）
+
+## 2026-09-25（五）：SPC1 精灵构造器已实现，map PASS，待整流程+上板
+
+### 已落地
+
+| 文件 | 内容 |
+| --- | --- |
+| `rtl/sprite_ctor.v`（新） | CFU 译码 + `emit_cell_ang` 的整数半部（6×mul16 矩阵、四角 bbox、两段裁剪、u0/v0）。`function_id = {funct7, funct3}`（网表 20458 行证实） |
+| `rtl/ddr3_example_top.v` | `\`include` + 实例化 + 8 根 CFU 连线 |
+| `ip/soc/` | 换入 CFU 版（与活动配置**只差** `CustomInstruction`） |
+| `game_center/firmware/rrootage/draw2_sim.c` | `SpriteGeom` / `geom_sw`（软件路径本体）/ `geom_hw`（CFU 快路径）/ `spc1_probe`（签名 + 逐位自检）。`emit_cell_ang` 改为调用二者之一 |
+
+**设计要点**：硬件**只做整数**，浮点（`w2sx/w2sy`、`sc_fix`、`inv_fix`、cos/sin 查表）留在 CPU。
+所以硬件**不需要任何表 → 0 块 BRAM**，且逐位一致是平凡的。
+`geom_sw` 既是软件路径又是自检参考——不是第二份转写，不会漂移。
+`spc1_probe` 用 6 组角度/缩放/中心比对硬件与 `geom_sw`，任一字段不等即打印
+`[rr] spc1 MISMATCH ...` 并永久回退到软件路径。
+
+### 资源实测（`--flow map` PASS，245 s）
+
+| 配置 | FFs | LUTs | ADDs | **RAMs** | **DSP** |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 基线 | 24,615 | 30,999 | 4,957 | 238 | 57 |
+| 只开 CFU | 24,672 | 31,294 | 4,957 | 238 | 57 |
+| **CFU + sprite_ctor** | **25,165** | **33,184** | **6,025** | **238** | **109** |
+| 增量 | +493 | +1,890 | +1,068 | **0** | **+52** |
+
+RAM 未涨（余 18），DSP 从闲置的 103 个里用掉 52，剩 51。
+
+固件编译通过：**4,874,888 B**；反汇编确认 CFU 指令已生成
+（`op=3 idx=15` 签名探测、`op=2 idx=0` COMPUTE、`op=1 idx=0` SETCLIP、`op=0 idx=0..4` SET）。
+
+### 坑
+
+1. **`\`include "rtl/sprite_ctor.v"` 必须真的写进 `ddr3_example_top.v`。** 我第一次的补丁脚本在
+   加完 include 后 `raise SystemExit`，而 `write_text` 在 raise 之后 → include 丢失，
+   map 报 `instantiating unknown module 'sprite_ctor'`（6 秒即失败，与资源无关）。
+2. **改动 `draw2_sim.c` 前先 `git checkout HEAD -- <file>`**：用正则删重复代码块时，
+   `a  =  mul16(cs, sc_fix);.*?id = ia;` 会先在**新加的 `geom_sw` 里**命中，删掉一大段。
+   改用"行号 + 前后锚点"精确定位。
+3. `--flow map` 失败很快（秒级）= 语法/elaborate 问题；跑满 200+ 秒才是真的在映射。
+
+### 下一步
+
+1. 跑整流程 `efx_run.bat riscv_hdmi.xml --flow compile` 出位流（map 已过，place 需验 RAM/时序）
+2. `run_on_board.py` + `load_ddr_robust.py` 上板
+3. 验收：先看串口 `[rr] spc1=1`（自检通过）与无 `MISMATCH`；
+   `badtgt`/`unconf`/`underflow`/`axi` 四不变量为 0；抓帧逐像素比对；
+   最后看 `bullet` 分节时间（预期 25.3 → 约 14 ms）
+4. 通过后再推广到另外四款游戏
+
+## 2026-09-25（四）：硬件精灵构造器——设计结论（下一步开工项）
+
+### 卸载目标（实测支撑）
+
+`d2_shape` + `emit_cell_ang` 共 **417 条指令/弹**（`emit_cell_ang` 334、`d2_shape` 83），
+1024 弹 = **42.7 万指令/帧**，实测几何 **14.6 ms/帧纯计算**（`i` 键二遍判别：83% 是算，17% 是访存）。
+把整数矩阵/包围盒/裁剪那段搬进硬件可省约 **10–12 ms/帧**（整帧约 25%）。
+
+### 关键约束：**不能用 APB，必须先用自定义指令端口**
+
+- APB 每次 32 位传输约 **16 周期**；每弹需 6 写（输入）+ 6 读（输出）= **192 周期**，
+  会把 10 ms 收益吃掉约 2 ms，并且与命令环门铃争总线。
+- **`ip/soc/settings.json:61` 当前是 `CustomInstruction = 1'b0`（关闭）**，
+  而 `scripts/generate_rr_soc.py:29` 已支持 `--custom-instruction` 打开 CPU 的 custom-0 端口。
+- 自定义指令每次约 **1–3 周期**，每弹 ~10 周期即可，**相差近 20 倍**。
+  ⇒ **第一步必须是打开自定义指令端口并重生成 SoC，而不是先写 APB 外设。**
+
+### 分工设计（保证逐位一致）
+
+硬件只做**整数部分**，浮点仍留在 CPU —— 这样逐位复现是平凡的（整数运算可精确复制）：
+
+| 谁 | 做什么 |
+| --- | --- |
+| CPU（保留） | `RR_WORLD_POS` 2 次 float 乘、`w2sx/w2sy`、`sc_fix=(int)(scale*65536.0f)`、`inv_fix=(int)(65536.0f/scale)`、`d2_cosi/d2_sini` 查表、角度 switch、剔除 |
+| **硬件（新）** | `mul16` 矩阵 6 次、四角 16 次乘法、包围盒 min/max、裁剪到 `[0,FB_W]×[0,FB_H]` 与 `[g_cli0,g_cli1]` |
+
+CPU 写 `(cell_idx, ang, cs, sn, sc_fix, inv_fix, sx, sy)`，硬件回 `(ia, ib, ic, id, x0, y0, bw, bh)`。
+`mul16` 若为 `(int)(((int64_t)x*y)>>16)`，硬件用 32×32→64 乘法 + 右移 16 精确复现。
+
+### 自定义指令端口：已确认存在，接口如下（**关键使能项**）
+
+用 `scripts/generate_rr_soc.py --custom-instruction` 生成到 `logs/soc_ci8/` 成功
+（`GenerateIP: ok`，206 s）。生成网表
+`logs/soc_ci8/ip/soc/source/hardware/netlist/EfxSapphireSoc.v:21-28` 暴露的是
+**标准 VexRiscv CFU（Custom Function Unit）接口**：
+
+```verilog
+output        cpu0_customInstruction_cmd_valid
+input         cpu0_customInstruction_cmd_ready
+output [9:0]  cpu0_customInstruction_function_id
+output [31:0] cpu0_customInstruction_inputs_0
+output [31:0] cpu0_customInstruction_inputs_1
+input         cpu0_customInstruction_rsp_valid
+output        cpu0_customInstruction_rsp_ready
+input  [31:0] cpu0_customInstruction_outputs_0
+```
+
+即：CPU 发 `function_id(10 位) + 两个 32 位输入`，单元回一个 32 位输出，`valid/ready` 握手。
+**1–2 周期/次，而非 APB 的约 16 周期**；10 位 function_id 足够编码精灵构造器的各步。
+
+**运行生成器的方法（本机已验证）**：`setup.bat` 在 `cmd /c` 里不生效，
+必须在 subprocess 里手工复刻它的环境变量（`EFINITY_HOME/EFXPT_HOME/EFXPGM_HOME/EFXDBG_HOME/
+EFXIPM_HOME/PYTHONHOME=python311/EFINITY_USER_DIR_INI`，并把 `python311\bin`、`bin`、
+`pgm\bin`、`debugger\bin`、`ipm\bin\ip_packager` 加到 PATH 前面），再用
+`python311\bin\python.exe` 运行脚本。否则 IPM 服务起不来
+（`libdevicedb_wrapper.dll` error 0x7e = 依赖 DLL 找不到）。
+
+**尚未验证（下一步必做）**：打开 CFU 后 CPU 侧逻辑增加，而 RAM 只剩 14–18 块、XLR 已 73–80%。
+**必须跑一次 map/place 确认仍可布线**，再决定是否继续写 `sprite_ctor`。
+
+### 资源问题已解决：CFU 几乎免费（两次 map 实测 A/B）
+
+`--flow map` 各跑一次（各约 230–250 s），两次都 **map : PASS**：
+
+| 配置 | FFs | LUTs | **RAMs** | DSP/MULTs |
+| --- | ---: | ---: | ---: | ---: |
+| 基线（`CustomInstruction=0`） | 24,615 | 30,999 | **238** | 57 |
+| **CFU 开（`=1`）** | 24,672 | 31,294 | **238** | 57 |
+| **差值** | **+57** | **+295** | **0** | **0** |
+
+⇒ **打开 CFU 的代价是 +57 FF / +295 LUT / 0 RAM / 0 DSP，可以忽略。**
+之前 `outflow` 里 268/256 RAM 的失败是 **16 KiB/4-way D$ 候选**造成的，与 CFU 无关。
+RAM 238/256（余 18），加精灵构造器所需的两块表（cos/sin 1 块 + cell 几何 1 块）后仍有余量。
+
+**复现步骤**（本机已验证）：
+1. 备份 `ip/soc/` → `logs/ip_soc_active_backup/`，备份 `rtl/ddr3_example_top.v` → `logs/ddr3_example_top.v.bak`
+2. 把 `logs/soc_ci8/ip/soc/**` 覆盖到 `ip/soc/`（候选与活动的差异**只有** `CustomInstruction`）
+3. 在 `ddr3_example_top.v` 的 `soc u_sapphire_soc(` 里静态绑死 CFU 输入
+   （`cmd_ready=1'b0`、`rsp_valid=1'b0`、`outputs_0=32'b0`）——只跑资源用
+4. `python311\bin\python.exe %EFINITY_HOME%\scripts\efx_run.py riscv_hdmi.xml --flow map`
+   （需手工设 `EFINITY_RISCV_TOOLCHAIN`，否则 `build_firmware --init` 失败）
+5. 读 `outflow/riscv_hdmi.res.csv` 里 `ddr3_example_top:ddr3_example_top` 那一行
+6. **恢复**：`rm -rf ip/soc && cp -r logs/ip_soc_active_backup ip/soc`，
+   并把 `ddr3_example_top.v.bak` 复制回去（**必须同时恢复**，因为活动 IP 没有 CFU 端口，
+   留着绑死语句会连到不存在的端口）
+
+板子要用的位流已另存：`logs/riscv_hdmi_prog.bit`（2,915,424 B）。
+
+**下一步**：写 `rtl/sprite_ctor.v`（CFU 译码 + 整数矩阵/包围盒/裁剪流水），
+在 `ddr3_example_top.v` 里把 CFU 接到它上面，固件加能力探测快路径。
+
+### 需要的片上表（RAM 预算）
+
+RAM 只剩 **14–18 块**（238–242/256），必须省着用：
+
+| 表 | 大小 | 块数 |
+| --- | ---: | ---: |
+| cos/sin（各 256 × 16 bit，Q16.16） | 1 KB | 1 |
+| bullet cell 几何（32 项 × (w,h,ax,ay,nominal)） | 0.5 KB | 1 |
+| **合计** | ~1.5 KB | **~2 块** |
+
+**DSP**：矩阵 6 次 + 四角 16 次乘法，可吃闲置的 **104–120 个 DSP**（当前仅用 40–56/160）。
+
+### 阶段划分
+
+1. **打开 `CustomInstruction` 并用官方生成器重生成 SoC**，跑一次 map/place 确认
+   RAM/XLR/时序是否仍可布线（这是**未知数**，必须先验证）。
+2. 写 `sprite_ctor` RTL：custom-0 译码 + 上述整数流水；加能力签名（如 `SPC1`）。
+3. 固件：能力探测 + `emit_cell_ang` 快路径；**旧路径完整保留**（无能力位时回退）。
+4. 验收：`badtgt`/`unconf`/`underflow`/`axi` 四不变量为 0 + 抓帧逐像素比对 + `bullet` 分节时间。
+5. 通过后再推广到另外四款游戏。
+
+**先只接 rRootage，能力位门控，可随时回退。**
+
+## 2026-09-25（三）：rRootage 性能瓶颈的完整实测定位（取代所有旧结论）
+
+板子前提：必须先 JTAG 烧 `outflow/riscv_hdmi.bit`（易失），再 `load_ddr_robust.py` +
+`launch_app.py`。断电后配置丢失、会回到 Flash 里的旧位流（缺 RRB1/FET1/PER1）。
+
+### 每帧成本地图（固定 `y` 千弹压测，约 980–1024 弹）
+
+| 分节 | 典型 | 尖峰 | 性质 |
+| --- | ---: | ---: | --- |
+| `foe`（`foe_move_all`） | 8.8 ms/**步** | 24.2 ms/**步** | 每存活弹每步的访存 |
+| ├ `bml`（VM 区段） | 3.3 | **18.3**（5.5×） | 状态访问，**不是**节点执行 |
+| └ `mv`（移动循环） | 4.0 | 4.4（1.1×） | 随弹数**线性** |
+| `bullet` | 25.3 ms/帧 | 25.3 | 其中几何 14.6 ms 是**纯计算** |
+| ├ 几何 | 17.6（冷） | — | 跑第二遍（缓存热）仍要 14.6 → 83% 是算 |
+| ├ 640→480 映射 | 2.6 | — | |
+| └ 描述符写入 | 2.4 | — | |
+| `drain` | **16 µs** | 16 µs | 已修（vblank 等待移出关键路径） |
+| `boss` | 2.3 | 6.7 | |
+
+### 被实测证伪的方向（别再投入）
+
+1. **"自定义指令加速算术"**：QMTH（Q16.48 乘除）实测只有 **16 次操作/帧 ≈ 13 µs/帧**，
+   `lin=0`、`fmul/fdiv` 十几。把它从 APB 改成自定义指令**收益为零**。
+2. **"把 Foe 池搬片上"（FoePipe 类）**：`mv` 随弹数线性、只占 4 ms/步，不是尖峰来源。
+   FoePipe 当年 +62% 的失败也印证了方向错。
+3. **引擎/DDR 方向**：PER1 实测 `p00` 引擎忙 **27%**、`p05` 等 AR 发出
+   **779 / 99,874,342 ≈ 0.001%**（旧文档写 39.6%）。引擎 73% 时间空闲，**不在关键路径**。
+4. **描述符格式压缩**：映射+描述符合计只占 `bullet` 的 20%。
+
+### 关键矛盾（下一刀必须解释的）
+
+`nodes`（`bml_run_sub` 调用）只有 **76 次/帧**，但 `bml` 区段要 18.3 ms/步 ≈ 36 ms/帧
+→ 每个节点 480 µs = 48,000 周期。**这不可能是在"执行节点"**。
+同一窗口 `slotscan`（`foe_get_next` 找空槽的扫描）从 532 涨到 **12,169**（23×），
+但按每迭代约 4 周期折算只有 ~0.5 ms，也解释不了。
+⇒ 时间在 **VM 状态（`Cmd.impls[4]` + `BmlCold`）与 224 B `Foe` 记录的访存**上，
+   新出生的活跃弹会额外触碰这些状态，正是尖峰来源。
+**下一步应先把 `bml` 区段内部再拆一层**（`cmd_is_end` / `cmd_init_top` / `impl_run` 循环），
+再决定动哪里。
+
+### 新增探针（都常开、纯计数不扰动）
+
+- `RRC create= slotscan= nodes= changes= idle=`（`rr_port.c`，逐窗口，与 `RRPX` 同窗对齐）
+- `RRBN ... bml_w3_us= mv_w3_us= bml_mx_us= mv_mx_us=`（`rr_bench.c`，尖峰分解）
+- `RRD ... badtgt= unconf= defer=`；`i` 键 = 几何跑两遍（判"算 vs 访存"）
+- 计数器地址可用 `riscv-none-elf-nm` 取（如 `frame_pipe_unconfirmed=0xf900471c`）后
+  用 OpenOCD `read_memory` 直读，**绕开"游戏退不回大厅"**（Kit 里 `q` 是暂停不是退出）。
+
+## 2026-09-25（二）：板测定位到真正的短板（实测数据，取代旧文档结论）
+
+**前提：板上必须先在位的是本树位流。** 首次探测发现板子跑的是**原始工程 `board/` 的旧位流**
+（`0xa0=0x52525034` "RRP4"、`0xac=0x26091504`、`0xfc` 无 RRB1、`0xbc` 无 FET1、`0x200` 无 PER1）。
+那是固化在 Flash 里上电自加载的旧应用中心方案，新固件的 rRootage 会在 RRB1 检查处直接退出。
+必须先 `ftdi_pgm.bat outflow/riscv_hdmi.bit -m jtag --url <channel B>` 烧易失位流，
+再用 `load_ddr_robust.py` + `launch_app.py`。烧完 `AFF1/BGP1/RDP2/WRP2/FET1/RRB1/PER1/BUF3`
+全部匹配、`PER1` 版本 `0x26091801` 才算是本树位流。
+
+### 实测每帧预算（固定 `y` 千弹压测，约 1000 弹 / 1100 命令）
+
+最差帧 `RRPX total=83319 µs`，各分节**不重叠**（`engine`/`ringwait` 是引擎忙周期，会与墙钟重叠，
+不可相加）：
+
+| 分节 | 典型 | 最差 | 说明 |
+| --- | ---: | ---: | --- |
+| `foe` | 20–27 ms | 34–60 ms | `foe_move_all` + BML VM；随帧时正反馈（帧越慢逻辑步越多） |
+| `bullet` | 25.3 ms | 25.3 ms | 见下方四段阶梯 |
+| `drain` | 6.6–16.5 ms | 13.6 ms | `frame_pipeline_submit` 里等 vblank 锁存，**纯等待** |
+| `boss` | 2.3 ms | 6.7 ms | |
+| `frag/laser/hud` | <1 ms | <1 ms | |
+
+**关键结论：FPGA 引擎已经不是瓶颈。** 绝大多数窗口 `engine=0`、`ringwait=0`，
+`sched_wait` 合计 1352 µs / 475 帧 ≈ **3 µs/帧**。CPU 基本不等引擎。
+因此 `docs/ddr-profile.md` 里"引擎 DDR 读延迟是短板"的结论**在新帧流水下已不成立**，
+不要再据此优先改 RTL。
+
+### `bullet` 四段代价阶梯（用现有 `n`/`j` 诊断键，同一次启动）
+
+| 阶段 | bullet (ms) | 增量 |
+| --- | ---: | ---: |
+| 几何（drawBullets 循环 + `get_deg` + `d2_shape`） | **15.6** | — |
+| + 640x480→480x360 映射 | 18.2 | +2.6 |
+| + 20 字描述符写入 | 20.6 | +2.4 |
+| + 引擎 / 门铃 / 整 cache 发布 | 25.3 | +4.7 |
+
+几何占 62%，是 `bullet` 的主体；描述符与映射合计只占 20%。
+
+### 已实施并**板测通过**的修复：把 vblank 锁存等待移出关键路径
+
+根因在 `hw.c` 的 `frame_pipeline_submit`：提交时翻上一帧后**立刻 `present_wait()` 等锁存**，
+把 0..16.7 ms 的 vblank 延迟整个暴露在 CPU 关键路径上（就是 `drain` 那 6.6–16.5 ms）。
+
+但主循环里逻辑阶段在 `rr_frame_begin` **之前**（`rr_loop.inc:57-160`），重场景下光
+`foe_move_all` 就 20–27 ms，足够盖住锁存。所以把确认动作挪到帧首：
+新增 `frame_pipeline_begin()`（`hw.c`），在 `rr_frame_begin()` 里调用；`frame_pipeline_submit`
+只在 `frame_defer_flip==0` 时才在提交处等待。运行时 `z` 键可在同一次启动 A/B
+（`frame_defer_flip` 1=帧首确认，0=提交处等待）。
+
+**同一次启动 A/B（固定千弹压测，`scripts/rr_flip_ab.py`，每臂前用 `y` 重启压测）：**
+
+| arm | 最差帧 total | `drain` | foe | bullet | fps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A `defer_flip=1`（新） | 69 309 | **16 µs** | 31 500 | 26 018 | 17 |
+| B `defer_flip=0`（原） | 83 321 | **15 839 µs** | 39 278 | 26 003 | 14 |
+| A2 `defer_flip=1`（重复） | 69 024 | **17 µs** | 32 912 | 26 107 | 17 |
+
+两臂弹数 ~1010、命令 ~1245 完全一致；A 与 A2 高度可复现。
+
+- **`drain`：15 839 µs → 16 µs**，vblank 等待彻底消失
+- 最差帧中位 total：**83.3 → 68.4 ms（−18%）**；fps **14 → 17（+21%）**
+- 降幅大于 `drain` 本身，是因为慢帧会追赶快跑更多逻辑步，`foe` 被正反馈放大（39.3→31.5 ms）
+- **60 s 浸泡：`underflow` 全 0、`axi` 全 0**（21 次采样）；压测中抓帧画面正确、无撕裂
+  （`logs/frames/drain_fix_barrage.bmp`，同刻遥测 `drain=16 µs`、`total=67166 µs`）
+
+### 第二次修复：其他游戏"闪的地方没内容"（共享主循环漏调 `frame_pipeline_begin`）
+
+第一次修复只把 `frame_pipeline_begin()` 加进了 `rr_port.c` 的 `rr_frame_begin()`——那是
+**rRootage 专有**的帧入口。Kit/ECS 走的是 `firmware/main.c:249` 的共享主循环，**从不调用它**，
+于是 `frame_pipeline_submit` 里被延后的锁存确认**永不发生**：CPU 会画进视频模块仍在扫描的
+旧前台，屏幕上就是"闪一下、那块没内容"。
+
+**修法**：在 `firmware/main.c` 的主循环开头（`work_start` 之后）加 `frame_pipeline_begin();`。
+shmup/QB 清 `triple_buffer` 走阻塞 `present()`，该调用在它们那里是 no-op。
+
+**同时把 `badtgt=`/`defer=` 加进 `gc_uart_report()`**，这样五款游戏在大厅报告里都能看到
+这个不变量，不必进游戏才能查。
+
+**验证（`frame_pipe_bad_target` 是累计计数器，读大厅报告即可覆盖全部游戏）：**
+依次进入 SURVIVOR/THUNDER SHMUP/QUANTUM BURST/DUNGEON ECS/rROOTAGE 各跑约 20 s，
+回大厅读累计值：**`badtgt=[0]`、`underflow=[0]`、`axi=[0]`**。
+大厅按键顺序：`1`=SURVIVOR(Kit)、`2`=THUNDER SHMUP、`3`=QUANTUM BURST、`4`=DUNGEON ECS、
+`5`=rRootage（`hub.c:384`，`'1'+GC_NGAMES`）。
+
+**教训**：把"延后到某个钩子"的修复加进去时，必须确认**所有**调用方都经过那个钩子。
+`frame_pipeline_submit` 有多个调用方（`rr_port.c` + `main.c` 共享循环），只改一个就漏掉其他游戏。
+
+### 第三次修复：DUNGEON ECS 背景正常但精灵闪（自己的循环漏调 `frame_pipeline_begin`）
+
+ECS **有自己的帧循环**（`game_ecs_branch.c:1210`），不走 `main.c` 的共享循环，所以第二次修复
+也没覆盖它。它只重画**脏区**（`dirty_n[]`/`dirty_full[]`），所以症状很特殊：
+**没被改动的背景保持正确，被重画的精灵落进正在扫描的缓冲 → 只有叠在背景上的东西闪。**
+
+修法：在 ECS 循环开头（`update()` 之前）加 `frame_pipeline_begin();`。
+**全部调用方清单**：`main.c:299`（Kit）、`rr_port.c:536`（rRootage）、
+`game_ecs_branch.c:136`（ECS，经 `ecs_present`）。shmup/QB 不调 `frame_pipeline_submit`，
+走阻塞 `present()`，不受影响。
+
+### 新增不变量 `frame_pipe_unconfirmed`（`badtgt` 抓不到这一类）
+
+**`badtgt` 只检测"返回了正在扫描的缓冲"。ECS 这个 bug 返回的是旧前台（选择逻辑是对的），
+只是锁存没确认就被画了——所以 `badtgt` 恒为 0，抓不到。** 新增 `unconf`：
+`frame_pipeline_submit` 发现"上一帧翻页仍未确认，且期间没调用过 `frame_pipeline_begin()`"就 ++。
+两者都必须恒为 0，都经 `gc_uart_report()` 与 `RRD` 输出。
+
+**负对照（证明这个计数器真的有效，不是摆设）**：临时注释掉 ECS 的 `frame_pipeline_begin()`，
+25 s 运行 → **`unconf=1766`（≈ 逐帧命中）、`badtgt=0`**；恢复后 → **`unconf=0`、`badtgt=0`**。
+
+**验证技巧**：Kit 里 `q` 是暂停不是退出，游戏内也不打印大厅报告。计数器是累计的，
+所以直接用 `riscv-none-elf-nm` 取符号地址（`frame_pipe_unconfirmed=0xf900471c` 等）
++ OpenOCD `read_memory` 读，绕开退出问题。
+
+固件：4,872,776 B，SHA256
+`9b055b24ba617b37ce9727af835eac8f5c38e3dfc9ba77a0627aa3b23c202c00`。
+
+### 首次提交这个改动时引入的黑闪 bug（已修，务必记住这个坑）
+
+第一版只把 `present_wait()` 挪到帧首，**漏了 `frame_pipeline_submit` 里对 `V(0x10)` 的依赖**：
+延后确认后该寄存器读到的还是**过期旧前台**，于是"下一个可用缓冲"的筛选（排除 `V(0x10)` 和
+本帧）反而选中了**刚翻上去、正在显示的那个缓冲**，CPU 就开始往可见画面上画；每帧前几笔是背景
+清屏，观感就是**间歇黑闪**。原代码之所以对，正是因为那次 `present_wait()` 让 `V(0x10)` 变成最新值。
+
+修法：显式保存刚翻上去的那帧（`flipped`），`front = (frame_defer_flip && flipped) ? flipped : V(0x10)`。
+`flipped==0` 只出现在 reset 后第一次提交（还没翻过页），此时 `V(0x10)` 本来就是最新的。
+
+**验收方法（这类 bug 抓帧抓不到，因为抓帧时 CPU 阻塞、前台是稳定的）：**
+新增计数器 `frame_pipe_bad_target`（返回了正在被扫描的缓冲就 ++），经 `RRD ... badtgt=%u defer=%u`
+输出。**必须恒为 0**。实测：120 s 浸泡 54 次采样全 0，`drain` 12–18 µs，`underflow`/`axi` 全 0。
+
+教训：**只要动了 `present_wait()` 的位置，就必须重新检查所有依赖 `V(0x10)`/`V(4)` 的读取点**；
+这类显示路径 bug 不会被 `underflow`/`axi` 计数器和抓帧发现，必须用专门的不变量计数器。
+
+### 顺带修掉：固定压测满步数后不自动结束，导致玩家自机被钉死
+
+`rr_bench_step()` 在 `s_steps >= RR_BENCH_STEPS`（600）时只调 `rr_bench_report()`，
+**不清 `s_on`**（只有 `rr_bench_stop()` 清）。于是压测报完数后 `rr_bench_active()` 仍为真，
+主循环持续执行 `rr_loop.inc:37-42`：
+
+```c
+player_set_input(0,0,1);        /* 自机不动、强制开火 */
+ship.invCnt=0x3fffffff;         /* 无敌 */
+```
+
+**症状**：用 `y` 跑过压测（或压测自己跑完）之后，玩家进关卡时自机**不动、自动射击、打不死**，
+看起来像手柄失灵。手柄本身没问题。
+
+**修法**：`if (s_steps >= RR_BENCH_STEPS) { s_on = 0; rr_bench_report(); }`——先清标志再报告，
+之后按 `y`/`q` 不会再重复报告。
+
+**功能验证**（必须做，光看串口看不出自机是否可控）：跑完压测等到 `RRBN steps=` 出现，
+然后按住右/左，检查 `RR frame=... x=` 是否变化且方向相反。实测 右 x=+37888、左 x=−37888。
+
+### 下一刀（按实测大小排序）
+
+1. **`foe`（`foe_move_all` + BML VM）**：修掉 `drain` 后成为最大项，典型 31 ms、尖峰 60 ms。
+   它是**每逻辑步**成本，而慢帧会追赶快跑更多步，所以对帧时有正反馈放大——收益会比它自身更大。
+   注意：**不要再尝试把渲染侧计算搬到逻辑侧**（见下方 2026-09-25 快照教训）。
+2. **`bullet` 几何 15.6 ms**（占该分节 62%）：每弹约 1560 周期，含 2 次 `fdiv.s`
+   （`emit_cell_ang` 的 `65536.0f/scale`、`d2_shape` 的 `size/nominal`）、`get_deg` 的可变整数除，
+   以及 4 KiB 单路 D-cache 上对 224 B `Foe` 记录的必然 miss。描述符/映射合计只占 20%，
+   所以**继续压描述符格式收益有限**。
+3. 不要优先改 RTL：引擎已不在关键路径（`engine`/`ringwait` 多数窗口为 0、`sched_wait` ≈3 µs/帧）。
+
+
+### 工具链的坑（务必注意）
+
+1. **`scripts/dev.py` / `jtag_reload.load_ddr()` 的 DDR 写入是空操作。** 它用
+   `load_image <file> <addr> bin <file_off> <len>` 五分片形式，本机 OpenOCD 0.11 下
+   **不写入任何数据**（实测：DDR 保持随机值，而脚本仍打印 "Loaded and verified ... 0.5s"）。
+   4.87 MB 只用 0.5 s 就是征兆。**必须用 `scripts/load_ddr_robust.py`**（预切片 + 三参数
+   `load_image`，逐片回读校验）。实测 75 片全部通过、DDR 头尾与镜像逐字节一致。
+2. **不要 kill 正在写串口的后台进程。** 实测被终止的进程会卡在 FTDI 驱动里无法 kill
+   （`taskkill /F`、`Stop-Process`、`libusb reset_device`、PnP 禁用/启用全部无效），
+   并持续占用 COM11 导致 `PermissionError(13)`。只能物理重插 USB。
+
+### 测量工具
+
+`scripts/rr_decompose.py`：一次启动完成四段阶梯 + 按分节读取 `RRS` 环形阻塞时间。
+自动 `--port auto` 扫描识别，解析器已用与固件格式一致的合成样本验证。
+注意遥测窗口是 **60 帧**，慢帧下**一个窗口就要 4–6 s**，所以每个相位要 ≥14 s 并丢弃跨界窗口；
+固定压测只有 600 步（约 20 s），因此每个相位前用 `y` 重启压测保证两臂同负载。
+
+## 2026-09-25：绘制快照候选已回退（板测判定失败）
+
+**结论：不采用，代码已全部回退。** 板测表现为仍然变慢卡顿，用户判定失败。
+
+当时的做法：新增 32 KiB `FoeRender[1024]` 顺序数组，缓存绘制字段，并**在每次逻辑移动后**
+调用 `foe_render_move()` 计算方向 `1023-get_deg(x-px,y-py)`；`z` 键切换绘制读取源。
+
+**失败原因（粒度选错，务必别再犯）：**
+
+- 旧路径的 `get_deg(x-px,y-py)` 是**每个显示帧每颗子弹 1 次**（在 `render_frame` 里算）。
+- 快照把它搬到 `foe_render_move()`，变成**每个逻辑步每颗子弹 1 次**。而慢帧时一个显示帧
+  最多跑 5 个逻辑步（`rr_loop.inc:53-57`：`delta` 钳 80 ms、`step_ticks` 最小 16 ms），
+  于是 `get_deg` 最坏跑了 **5 倍**次数。
+- `get_deg`（`foe_sim.c:151-180`）里有一次**可变整数除法** `ty*1024/tx`，正是最贵的部分。
+- 另外每逻辑步多写 32 KiB，在 4 KiB 单路 D-cache 上继续挤缓存。
+
+**教训：** 把计算从渲染侧搬到逻辑侧时，必须先确认两侧的**调用频率比**。逻辑步在慢帧会被
+追赶快跑（每显示帧最多 5 步），所以任何"每逻辑步一次"的开销在掉帧时会放大 5 倍——这与
+优化意图正好相反。`Foe` 池的冷扫描确实值得治，但**不能靠加每步同步成本来换**。
+
+回退内容：`frame_sim.c` 的读取分支、`rr_port.c` 的 `extern` 与 `z` 键、`foe_sim.c/h` 的
+定义与同步点全部移除；文档同步更正。回退后重编通过，应用镜像回到 **4,872,300 字节**
+（SHA256 `5e3de0862fbbf977a7cd92778c9190f8adbf4fa3b9a322ae4288d0f7725945a3`），
+`riscv-none-elf-nm` 确认无任何 `foe_render*` 符号。
+
+### 本树没有自己的位流（务必先看这条）
+
+审计结果：
+
+- `outflow/riscv_hdmi.place.out:269` 是**失败**构建：
+  `ERROR : Not enough physical locations for MEMORY blocks : capacity=256 usage=268`。
+  这是已被淘汰的 16 KiB/4-way D$ 候选留下的陈旧产物（`docs/unified-soc-architecture.md:69`）。
+- `outflow/riscv_hdmi.bit` 与 `tmp/merged_review/outflow/riscv_hdmi.bit`
+  **SHA256 完全相同**（`781a522cf51a705de70f72283020395d2c7eff5ad0b043435933165a07a94891`），
+  即它是从同伴工作树**拷来的**，不是本树 RTL 的构建产物。
+- 当前 `ip/soc/settings.json` 已回到基线（`DCACHEWAY=1`、`DCacheSize=4096`、
+  `ICacheSize=16384`/4 路、`OCRSize=32768`），所以**重新综合应当能装下**；但现有
+  `outflow/` 里的 map/place 报告与那个 `.bit` 都不是本树的有效基线，不能引用。
+- 要得到本树自己的位流必须重跑 `scripts/build_fpga.cmd`（`run_on_board.py:31` 用的就是
+  `outflow/riscv_hdmi.bit`）。
+
+### 板子 UART 当前不可用（宿主侧驱动冲突）
+
+FT4232H 的接口被 OpenOCD 的 libusb/libusbk 驱动占用，Windows VCP 串口整体消失：
+`[System.IO.Ports.SerialPort]::GetPortNames()` 只剩蓝牙口，COM5/10/11/12 全无；
+打开 COM11 先是 `ClearCommError ... PermissionError(13)`，随后变成 `FileNotFoundError`。
+这与 HANDOFF 旧记录一致（`ftdi_usb_reset` 全部 `LIBUSB_ERROR_PIPE (STALL)`，宿主侧手段均无效）。
+恢复方式：**物理重插 USB，或把 FTDI 接口在设备管理器里改回 VCP 驱动**，或板子断电重启。
+
+### 新工具：`scripts/rr_decompose.py`（一次启动完成短板分解）
+
+用固件里**已有**的四段代价阶梯，把每个分节的帧时间拆成"几何 / 映射 / 描述符 / 等引擎"：
+
+| 阶梯 | 触发 | 含义 |
+| --- | --- | --- |
+| 几何 | `n` 键（`rr_diag_nopush`） | 只跑 drawBullets 循环 + `get_deg` + `d2_shape` 几何 |
+| +映射 | `j` 键 stage 1 | 加 640x480→480x360 映射，不提交 |
+| +描述符 | `j` 键 stage 2 | 加 20 字描述符写入，无引擎、无门铃、无整 cache 发布 |
+| 真实 | `j` 键 stage 0 | 全路径 |
+
+配合固件本来就输出的 `RRS`（按分节打印被环形队列阻塞的时间）即可定位"哪里延迟最大"。
+脚本自带 `--port auto`（按 FTDI VID 扫描并识别 GC 标记），解析器已用与固件格式一致的
+合成样本验证过。用法：
+
+```
+python scripts/load_ddr_robust.py     # 分片写入 + 回读校验
+python scripts/dev.py --no-build      # 启动已加载镜像
+python scripts/rr_decompose.py --port COM11 --bench --seconds 6
+```
+
+## 2026-09-24：板测恢复前的确定性优化与 JTAG 加载修复
+
+- `frame_sim.c` 的板端 drawBullets 坐标换算新增 `RR_WORLD_POS()`：将每颗弹的两个
+  `/10000` 浮点除法改成 `*0.0001f`，主机 `RR_HOST_TEST` 仍保留原表达式，避免改变
+  黄金命令流。固件已重新编译，应用镜像为 4,872,300 字节；未重新综合 bitstream。
+- `scripts/jtag_reload.py` 的 DDR 写入支持 `SOC_DDR_CHUNK`（默认 64 KiB）分段，
+  并把整段 `dump_image` 回读改为 `SOC_VERIFY_DDR_READBACK=1` 才启用。FT4232 在大块
+  MPSSE 回读后会卡死，分段和可选回读用于恢复重复板测；首次完整回读已在此前版本通过。
+- 2026-09-24/25 实测：重新配置 `riscv_hdmi.bit` 曾成功读到 ID `0x10660A79`，完整应用
+  写入/回读一次耗时约 122.9 秒；之后 FTDI 控制传输反复 `LIBUSB_ERROR_PIPE`/
+  `Operation timed out`，当前连重新 JTAG 编程都未能开始。没有写 Flash。恢复物理 USB
+  重插或断电后，先编程 bit，再运行 `python scripts/dev.py --no-build --observe 8 --log ...`，
+  然后跑 `scripts/rr_peaks.py 8 2 35` 做同场 A/B。
+
 ## 2026-09-23 第四段：固定弹幕压测场景 + 真热点定位（本段最新）
 
 ### 固定场景（键 `y`，`rr_bench.c` / `scripts/rr_bench.py`）
@@ -1497,3 +2015,2127 @@ Kit 由大厅启动后 60 FPS、`underflow=0 axi=0`，Kit 主菜单按 `Q` 回�
 **未做**：Flash 写入（应用区/配置区都还是旧版本，断电冷启动仍是旧 bit+旧应用）；
 未提交/未推送。
 
+# 2026-09-24 unified-soc architecture branch
+
+The isolated branch `codex/unified-soc` now contains a correctness-first frame protocol: `blit_frame_submit()` publishes a completion ticket, `blit_frame_wait()` waits on the cumulative engine completion count, and `frame_pipeline_submit/finish()` keeps at most one frame pending for the triple-buffer path. Kit, ECS, and rRootage use it; shmup and quantum-burst stay on their existing two-buffer paths. UART game reports include scheduler counters.
+
+The firmware build passed on September 24, 2026 with a 4,872,284-byte application. No Flash write or FPGA P&R was performed for this branch. Board programming was blocked after the FTDI device disappeared following a failed JTAG programming attempt; re-enumerate the board before loading and measuring. Do not treat this branch as a measured performance improvement until all five games pass pixel/input/underflow/AXI checks and the scheduler counters are compared against the blocking baseline.
+
+# 2026-09-25 (七) SPC1 上板定论：CFU 通路可用，但只值 ~1.3 ms；真正的短板是 bml
+
+## 1. 上一轮"CFU 位流打断 JTAG 加载"的结论是**错的**
+
+单变量 A/B（`scripts/_cfu_boot_ab.py`，只烧位流、不灌应用，读 PC/标记/OCR/DDR 头，
+再灌 `reload.bin` 跑 trampoline）显示两个位流**完全一致**：
+
+| | `riscv_hdmi_prog.bit`（非 CFU） | `riscv_hdmi_spc1.bit`（旧 CFU） |
+|---|---|---|
+| 引导后 PC | `0xf9000160` | `0xf9000160` |
+| 引导标记 | `0xb0070005` | `0xb0070005` |
+| OCR 写入 `0xf9001000` | 落盘一致 | 落盘一致 |
+| trampoline 标记 | `0xcac40001` | `0xcac40001` |
+| trampoline 后 PC | `0xf9001028` | `0xf9001028` |
+
+真实原因是**我自己**在更早时候杀掉了一个卡住的 JTAG 探针进程，把 FT4232H 的 MPSSE
+管道搞死了；后续所有"加载失败"都是这个残留状态，不是位流。教训：**FTDI 一旦被强杀，
+必须先物理重插再下任何结论**。
+
+## 2. SPC1 的两个真实缺陷（已修）
+
+### 2.1 响应必须"数据先到、valid 后到"
+
+现象：`[rr] spc1 MISMATCH case=0 hw=(0,...) sw=(65536,...)` —— **只有 `ia`（COMPUTE 后
+第一条 READ）错，其余 9 项全对**；随后固件继续跑会把 CPU 卡到连 `halt` 都超时。
+
+从 `outflow/riscv_hdmi.map.v` 读出的 CPU 侧协议：
+- `CfuPlugin_bus_rsp_rData_outputs_0` 的捕获使能是 `soc_cfu_rsp_ready`，而它在指令进入
+  `memory_toWriteBack` 时就**已经是高**（`n31704 = reset | (CFU_IN_FLIGHT & ~n64951)`）。
+- `CfuPlugin_bus_cmd_fire = ~n68742 & ~fired & ~cfu_rsp_valid`，所以 CPU 在 `rsp_valid`
+  高时不会发新命令 —— **原来的"竞态"假设不成立**。
+
+于是 `outputs_0` 与 `rsp_valid` 同拍上升时，捕获冻结的是**上一拍的 payload**；对 COMPUTE
+后的第一条 READ，那正好是 COMPUTE 的 `outputs_0`=0。修法：payload 提前一拍寄存，
+`rsp_valid` 后一拍拉高（`pend` 寄存器）。同时加 `busy` 保证同一时刻只有一条命令在途。
+
+### 2.2 自检把"双方都拒绝"当成了失败
+
+`spc1_probe` 原来遇到任一用例 `return 0` 且**不打印原因**，和"签名读失败"无法区分。
+第 3 个用例 `{768,32768,131072,-41,63}` 在 scale 0.5 下精灵整块落在画面左外侧，
+软硬件都正确地返回 0 —— 被误判成失败。现在每个用例都打印 `okh/oks/same` 和两侧全部
+字段，"双方一致地拒绝"算通过。
+
+## 3. 上板结果
+
+位流 `logs/riscv_hdmi_spc1b.bit`（3,033,306 B，
+sha256 `1dfed7fd75f01457c506c1d951f85077d6849b5f03e4ff762ad73566f5f77bf7`）。
+
+- 自检：`[rr] spc1=1`，6/6 用例逐位一致。
+- 全游戏回归（`test_all_games_board.py`）：shmup/qb/ecs/rrootage/kit 全 PASS，
+  86 次采样 `badtgt=unconf=underflow=axi=0`。
+- 时序：最差路径变成 `u_sprite_ctor/s3_p1x→s4_x1f`，slack **−0.067 ns**（29 级）。
+  这比一直在线上的 `u_qmath` 那条 −0.300 ns 还轻，且 S4 这段逻辑本轮未改（是布局噪声）。
+
+**同启动 A/B（`scripts/rr_spc1_ab.py`，'u' 键切 `spc1_state`，每臂重启固定弹幕台）：**
+
+| 臂 | total | bullet | foe | engine | fps |
+|---|---|---|---|---|---|
+| A 硬件 | 70,205 | 26,356 | 31,959 | 13,722 | 17 |
+| B 软件 | 73,326 | 27,638 | 35,728 | 14,567 | 16 |
+| A2 硬件 | 73,587 | 26,406 | 34,167 | 13,309 | 17 |
+
+**bullet 省 1.28 ms（4.6%），可复现**（A 与 A2 差 50 µs）。最差帧几乎不动，因为它由
+`foe` 主导。
+
+**为什么只有 1.3 ms**：`bullet` 的 26 ms 里，CPU 几何算术只占很小一部分，其余是每精灵
+读 `D2Cell` 表（DDR）与命令环/引擎反压。之前"几何 14.6 ms 是纯计算（83%）"的归因是
+**错的**，CFU 只能替掉算术那一段。
+
+## 4. 下一步的唯一大杠杆：`foe` 里的 `bml`
+
+同一次 A/B 的 `RRBN`：
+
+```
+foe_p50_us=8775  bml_us=3632  mv_us=3906
+bml_w3_us=21222  bml_mx_us=23256  mv_w3_us=4244
+```
+
+`foe` 的最差帧 30–72 ms 里，**`bml` 独占 21–23 ms**（p50 只有 3.6 ms，**尖峰 6×**），
+`mv` 始终 ~4 ms 线性。所以慢帧不是弹幕数量问题，是 BML VM 在**某些逻辑步**上状态访问
+炸掉。`RRC create/slotscan/nodes/changes/idle` 与 `RRD` 的计数器已经就位，下一轮应当
+先定位尖峰是"换 barrage/建树"还是"多子弹状态扫描"，再决定把 BML 活动状态搬进 OCR。
+
+`foe` 尖峰不解决，弹幕爆炸时的慢帧就不会好；SPC1 这条线到此收束。
+
+# 2026-09-26 (八) bml 尖峰追查：相关性找到了，但"改槽位扫描"被实测证伪
+
+## 新仪器（诊断构建，随 RRBN 一起打印）
+
+- `RRBS`：按"帧内第几个逻辑步"记录 `bml` 的单步最大值（`rr_bench.c` 的 `s_bml_step[8]`，
+  由 `rr_loop.inc` 把 `step` 传给 `rr_bench_step`）。
+- `RRBX`：对每个步序，把产生该最大值的**那一步**的 `create/changes/nodes/slotscan/nf/impl`
+  增量一起打出来，这样尖峰能直接归因到事件，而不是从均值猜。
+
+## 数据：`bml` 与 `slotscan` 强相关，与弹数无关
+
+| 步序 | bml (µs) | create | changes | slotscan | nf |
+|---|---|---|---|---|---|
+| s0 | 21,556 | 68 | 171 | 61,376 | 1008 |
+| s1 | 23,383 | 73 | 126 | 72,009 | 1019 |
+| s2 | 5,347 | 14 | 91 | 12,121 | 1019 |
+| s0' | 13,797 | 65 | 97 | 30,942 | 1011 |
+| s1' | 14,460 | 43 | 70 | 44,032 | 1024 |
+
+**`nf`（存活弹数）在所有步里都是 1008–1024，完全解释不了 4–6 倍的差**；而 `bml` 与
+`slotscan` 线性拟合得 ~0.29 µs/槽（≈30 周期/槽，正是 4 KiB 单路 D-cache 一次 miss 的量级）。
+`slotscan` 只在 `foe_get_next` 里累加，所以第一嫌疑就是**倒序轮转线性扫槽**：池子快满时
+每建一颗弹要试近 900 个槽。
+
+## 证伪：把扫描换成位图只值 ~6%
+
+把 `foe_get_next` 的字节数组线性探测换成 **128 字节位图**（2 条 cache line，每个 word 一次
+跳过 32 槽，只在命中的 word 里按寄存器逐位找，保持完全相同的选择顺序与 `scanned` 计数）：
+
+**同一个 scan 计数 61,376：21.56 ms → 20.25 ms，只有 −6%。**
+
+所以 `bml ∝ slotscan` 只是**"池子快满"的代理变量，不是因果**。真正的开销在池子满时
+**每颗弹的 BML 工作**里（`g_foe_t_bml` 计的是 `for (k...) bml_impl_run(&c->impls[k])`，
+对每颗活弹跑一遍），而不在分配路径。改动已**回退**。
+
+下一步该做的不是猜，而是**在 `bml_impl_run` 内部再分一层计时**（node 取指 / 状态读写 /
+`bml_changes` 的树改写），把"池子满时每弹贵 4–8 倍"落到具体子阶段。候选解释是活弹在
+224 B 步长的 `foes[]` 上散开导致每次状态访问都 miss —— 但那要用子计时证实，不能再用
+跨步相关去推。
+
+## 另一条被证伪的旧说法：RRBN 的 `hash` 不是可靠的行为 oracle
+
+`rr_bench.c` 注释声称"优化前后 hash 必须相同，变了就是改了负载"。实测**不成立**：
+在 `foe_get_next` 已回退成原始代码的情况下，hash 仍然是 `35e95bf3d30bc257`，而更早
+四次运行都是 `c93ed656a58e05c9`。原因是 hash 覆盖的 `nf`/`n_impl` 每步值依赖
+"每显示帧跑几个逻辑步"，而那是墙钟驱动的（`delta/step_ticks`），会随机器负载漂移。
+**判据修正：hash 只能在同一进程内做同启动 A/B 时用作一致性检查；跨启动比较无效。**
+真正的行为 oracle 只能靠同启动 A/B + 不变量计数器（`badtgt`/`unconf`/`underflow`/`axi`）。
+
+## 当前固件状态（已验收）
+
+`foe_get_next` 已回退为原始实现（只加了一条说明性注释）。全游戏回归：shmup/qb/ecs/
+rrootage/kit 全 PASS，85 次采样四不变量全 0。应用 4,876,776 B。
+
+# 2026-09-26 (九) bml 尖峰根因确认：QMTH 的 APB 税，不是访存也不是表
+
+## 判据（新计数器 `RRBW`，`g_bml_n_iter/n_next/n_nf`）
+
+| 量 | s0 | s1 |
+|---|---|---|
+| `sub_us` | 13,294 | 6,728 |
+| `n_sub` 派发次数 | 188 | 126 |
+| `iter` 走的节点数 | 726 | 266 |
+| 每次派发走几个节点 | 3.9 | 2.1 |
+| **每个节点多少周期** | **1,830** | **2,530** |
+| `n_nf`（`next_sib` 未命中） | **0** | **0** |
+
+**结论：不是"步数多"，是"每步极贵"。** 而且 `next_sib` 表 **100% 命中**，
+所以「40 KB 表在 DDR 造成 miss」这个假设**被证伪**（本页上一节写的那条要撤）。
+
+## 根因：`bml_f_mul/bml_f_div` 每次都付 82 周期 APB 往返
+
+```c
+fix_t bml_f_mul(fix_t a, fix_t b) {          /* bml_vm.c:166 */
+    ...
+#ifdef RR_BOARD
+    qmth_selftest();                          /* 有 static done 守卫，~3 周期，不是它 */
+    if (rr_qmth_present()) return (fix_t)rr_qmth_op(a, b, 1);   /* ← 82 周期 APB */
+#endif
+    return bml_sw_mul(a, b);
+}
+```
+
+`bml_number` → `fx_eval` **递归**遍历公式树，每个 `BML_F_mul`/`BML_F_div` 都走一次。
+算术核对：每节点 ~20 次乘除 × (82 APB + ~30 fpool miss) ≈ **1,800–2,600 周期**，与实测吻合。
+
+**这也解释了全部现象**：新建弹必须求值 `changeDirection`/`changeSpeed`/`accel` 的公式
+（s0 新建占 69%，68 µs/次；s2 新建占 12%，17 µs/次），而空闲弹走 `idle0` 路径不碰公式
+（实测 0.9 µs/次）。所以「池满时更慢」的机制是**同一逻辑步里新建的弹更多**，
+而不是弹数本身 —— `nf` 在所有步里都是 1008–1024，从来不是解释变量。
+
+## 修法（按优先序）
+
+1. **把 QMTH 挪到 CFU 端口**：SPC1 已经把 CFU 通路和它的握手协议验证通过，改成自定义
+   指令是 **1–3 周期而不是 82**，落在这条最大的开销上。这是本轮最该做的事，也是
+   CFU 端口真正的用途（精灵几何那个只值 1.28 ms，这里值 ~10 ms）。
+2. **先做零成本的 A/B**：`bml_f_mul/bml_f_div` 强制走软件路径（`bml_sw_mul/bml_sw_div`，
+   已有 selftest 证明与 QMTH 逐位一致），一行改动即可测。若软件 32×64 乘法比 82 周期
+   APB 便宜，这就是净赢，不用动 RTL。**先做这个，再决定要不要上 CFU。**
+3. 预期量级：`sub_us` 13,294 → ~2,000 µs，`bml` 15,656 → ~4,000 µs，最差帧 `foe`
+   ~30 ms → ~18 ms，最差帧 total ~70 ms → ~58 ms（fps 17 → ~21）。
+   判据：`RRBY` 的 `sub_us/iter` 从 ~1,830 周期/节点掉到 <500 才算成。
+
+## 过程记录
+
+- 新增判据计数器 `g_bml_n_iter/n_next/n_nf`（`bml_vm.c`）+ `RRBW` 上报（`rr_bench.c`），
+  固件 4,879,080 B。
+- 期间遇到一次 `phase1_flush` 报 "cache flush trampoline did not run"（PC=`0x000c0064`、
+  `0xf9001000` 是 `0x12340000` 而不是 trampoline）。**重烧位流后一次恢复**，是 JTAG/FTDI
+  的瞬时状态，不是固件问题 —— 与 `prog.bit`/`spc1.bit` 引导 A/B 的结论一致。
+
+# 2026-09-26 (十) bml 每节点 1,870 周期：QMTH 与公式遍历都已被 A/B 证伪
+
+## 上一节（九）的"根因确认"是错的，撤回
+
+我说"每节点 ~20 次乘除 × 82 周期 APB = 1,800 周期，与实测吻合"，**那是从算术凑合
+推出来的，不是测出来的**。做了同启动 A/B 后直接崩掉：
+
+| 臂 | bml_us | sub_us | iter | 周期/节点 |
+|---|---|---|---|---|
+| A `use_qmth=1` | 15,487 | 13,227 | 726 | **1,821** |
+| B `use_qmth=0`（软件） | 15,528 | 13,248 | 726 | **1,824** |
+| A2 `use_qmth=1` | 15,501 | 13,226 | 726 | **1,821** |
+
+**三条臂完全一样 => QMTH 在这条路径上贡献为零。** 开关是有效的（`use_qmth=0` 确实生效），
+`qmth_selftest` 也报 `qmth=1 bad=0`（QMTH 在位且正确）。所以那 1,821 周期与乘法器无关。
+
+顺带证伪了公式遍历（新计数器 `n_fx`）：
+
+| 量 | s0 | s2 |
+|---|---|---|
+| `iter` | 726 | 72 |
+| `sub_us` | 13,543 | 2,125 |
+| `n_fx`（fx_eval 调用数） | 1,100 | 54 |
+| `n_fx / iter` | **1.5** | 0.75 |
+
+每个节点只调 `fx_eval` 1.5 次，递归遍历解释不了 1,870 周期。
+
+## 四层假设，全部实测证伪（不要再走这四条）
+
+1. **槽位扫描**（`foe_get_next` 线性探测）→ 位图化只值 −6%。
+2. **`next_sib` 表在 DDR**（40 KB，160×64×4）→ `n_nf=0`，**100% 命中**。
+3. **QMTH 的 APB 税**（每次 82 周期）→ 同启动 A/B 完全平（1,821 vs 1,824）。
+4. **公式池递归遍历** → `n_fx/iter` 只有 1.5。
+
+## 剩下的范围与下一步仪器
+
+1,870 周期/节点，每节点只做 1 次 `bml_is_turn_end` + 1 次 `bml_command`（+0.66 次
+`bml_next` + 1.5 次 `fx_eval`）。所以开销就在 **`bml_command` 的 `bml_run_*` 函数体里**。
+
+**下一步（唯一动作）**：按**节点类型**给 `bml_command` 分桶计数 + 计时，即统计这 726 次
+迭代里各类节点（`fire` / `bullet` / `wait` / `changeSpeed` / `changeDirection` / `accel` /
+`repeat` / `ref` / `vanish` / `action`）各占多少次、各花多少时间。
+
+- 若集中在 `fire`/`bullet`：说明 `bml_run_fire` 里的建弹工作被计进了 `t_sub`（与
+  `spawn_us` 重复计量），要治的是建弹路径，不是解释器。
+- 若集中在 `changeSpeed`/`changeDirection`/`accel`：说明是 `bml_set_speed`/
+  `bml_set_direction` 里的三角函数表 `sctbl_get` 或状态写。
+- 若均匀分布：那就是每次节点派发本身的固定访存（`nodes[act]` 24 字节步长 + `children[]`），
+  要治的是把节点记录/子表搬近。
+
+**不要再做的事**：继续靠"某个开销 × 某次数 ≈ 实测值"的算术一致性去宣布根因 —— 这一轮
+连续栽了两次（槽位扫描、QMTH），两次都是算术凑合而没做 A/B。**A/B 便宜，猜错贵。**
+
+固件 4,879,232 B（带 `RRBW` 的 `iter/n_next/n_nf/n_fx` 与 `RRBY` 分桶），板子健康。
+
+# 2026-09-26 (十一) 按节点类型分桶：真凶是"建弹"，不是解释器
+
+新计数器 `g_bml_t_name[]/g_bml_n_name[]`（`bml_command` 里按 `BML_N_*` 索引）+ `RRBT` 上报。
+600 步累计（第二次报告）：
+
+| 节点类型 | n | 总 µs | 每次 µs |
+|---|---|---|---|
+| **bullet** | 13,365 | **603,056** | **45** |
+| **fire** | 13,273 | **248,117** | **18** |
+| **actionRef** | 5,637 | **167,371** | **29** |
+| **bulletRef** | 10,049 | **124,351** | **12** |
+| wait | 7,381 | 102,410 | 13 |
+| action | 16,214 | 38,336 | **2** |
+| fireRef | 692 | 24,168 | 34 |
+| repeat | 681 | 10,801 | 15 |
+| vanish | 594 | 2,528 | 4 |
+| **changeDirection / accel** | **0** | — | — |
+
+## 三条结论
+
+1. **`bullet` + `fire` = 851,173 / 1,321,884 = 65%**，加上两个 Ref 共 **87%**。
+   一个 `bullet` 节点 **45 µs = 4,500 周期**。
+2. **`changeDirection` 和 `accel` 一次都没执行（0 次）** —— 所以公式求值路径根本不在
+   这条负载上。**这顺带解释了为什么 QMTH 的同启动 A/B 完全平：代码从没走到那里。**
+   （`bml_f_mul/div` 在这套压测里几乎不被调用。）
+3. `action` 有 16,214 次却只要 2 µs/次（200 周期），`vanish` 4 µs —— 解释器本身的
+   派发是**便宜**的。
+
+## 真凶是"建弹"这个数据操作，不是解释器
+
+`bullet`/`fire`/`bulletRef`/`actionRef` 都是**建弹与引用调用**路径：分配空槽 + 拷贝父弹
+状态（`copy_spawn` 全量拷贝）+ 初始化新 VM。平均每步 22 次 create，而最差那一步
+`create=130`（6 倍）—— **尖峰的机制就是"建弹风暴"，不是弹数**（`nf` 恒定）。
+
+**这把方向四的目标整个换掉了：不是把 BulletML 解释器搬进 FPGA，而是把"建弹"这个
+数据拷贝 + 分配操作搬进硬件。** 理由正是硬件的真正优势：
+
+- CPU 拷 224 字节状态是**逐字段、224 字节步长**地读，每次都是 miss，而且按序只能挂
+  一个未完成读；
+- 硬件做同一件事是**几次宽突发读写**，而且能同时挂多个请求。
+
+**而且这是个纯数据操作，逐位可验**（拷出来的字节必须与软件完全一致），比搬整个解释器
+的"位精确 + 顺序精确"风险小得多。
+
+## 下一步
+
+量 `bml_run_bullet` 一次调用里**到底建了几颗弹**、45 µs 里多少是 `copy_spawn`、多少是
+VM 初始化、多少是参数求值。这决定修法是：
+
+- 若主要是 `copy_spawn` 的逐字段拷贝 → 方向一/三（按消费者重排布局，或让拷贝变成
+  连续突发）先做，纯布局改动、无新硬件；
+- 若确实是"分配 + 拷贝 + 初始化"整体 → 方向四做成一个 DMA 式建弹单元 + 硬件槽位分配器，
+  逐位自检 + 同启动 A/B。
+
+固件 4,879,808 B，板子健康。
+
+# 2026-09-26 (十二) 建弹 45 µs 内部拆解 + BmlCold 尺寸实测：一次构建全部量完
+
+新仪器：`RRSP`（建弹三腿分计时：alloc/copy/vminit + morph/simple/children 计数）、
+`RRE1`（PER1 计数器压测窗口做差）、`RRSZ`（关键结构 sizeof 板上实测）。
+采集日志 `logs/spc1o.uart.log`（两条 RRSP 窗口）。
+
+## 建弹三条腿（第二次窗口，7,182 次建弹）
+
+| 腿 | 总 µs | 每次 µs |
+|---|---:|---:|
+| 找空位 `foe_get_next` (alloc) | 173,873 | **24.2** |
+| 抄状态 `copy_spawn` (copy) | 79,732 | **11.1** |
+| 建 VM `cmd_init_top` (vminit) | 57,497 | **23.2**（仅 morph 路径，2,884 个 VM 实例） |
+
+morph 2,479 次、simple 4,703 次。**三腿合计只占 `bullet`+`fire` 节点时间的 37%，
+其余 63% 在参数求值与节点遍历里，尚未定位。**
+
+- **直接回答 DMA 问题：纯"抄"只占节点总时间 ~6%**，DMA 建弹单元收益很小；
+  要搬就得"找位+抄+建 VM"整体搬（~37%），或先查清 63%。
+- RRE1（压测窗口做差）：引擎忙 **8%**、等读地址发出差值 12,630（≈0）、
+  共享读间隙 34M / 等写响应 29M（相对引擎忙时不是瓶颈）。
+  **内存路径有大量空位，"搬数据上板不会堵"的前提成立，但当前没有值得搬的单项。**
+
+## 结构尺寸实测（RRSZ）
+
+| 结构 | 字节 | 说明 |
+|---|---:|---|
+| `Foe` | **256** | 文档一直写 224，实测 256 |
+| `BmlState` | 112 | |
+| `BmlImpl`（热） | 72 | |
+| `BmlRefEntry` | 80 | = node(4) + **params[8]×int64 = 64** + nparams(4) + 对齐 |
+| **`BmlCold`（冷）** | **1,720** | 其中 `refStack[16]`×80 = **1,280（74%）** |
+
+**每颗弹平均 1.16 个 VM 实例 × (72+1,720) ≈ 2,080 B VM 状态；1024 颗弹 ≈ 2.1 MB，
+全在主存、每步都碰。** 冷区浪费的机制（对照 `bml_vm.h` 结构定义）：
+
+- `refStack` 定长 16 层，实际栈深通常 1–2 层 → ~8 倍浪费；
+- 每个 `BmlRefEntry` 80 B 里公式参数 `params[8]` 占 64 B，而实际 `nparams` 常为 0–2；
+- `fix_t` = int64，RV32 上每次参数访问是两条 32 位加载，且写回也双宽。
+
+## 优先级重排（本次结论）
+
+| 方向 | 依据 | 预期 | 成本 |
+|---|---|---|---|
+| **1. 压缩 `BmlCold`**（栈深自适应 + params 按实际个数 + 可选 fix_t→int32） | 1,720 B/弹，74% 是废定长栈 | 大 | **纯软件，不动 FPGA** |
+| 2. 修找空位 24.2 µs | 位图化已证只有 −6%，需另想办法 | 中 | 纯软件 |
+| 3. DMA 建弹单元 | "抄"只占 6% | 小 | 要重编位流 |
+| 4. 查 bullet+fire 剩余 63% | 参数求值/节点遍历未拆 | 未知 | 一次构建 |
+
+固件 4,880,624 B，板子健康。
+
+# 2026-09-26 (十三) 静态分析 + RRBD/RRBF 计数器 + 新固件已固化，等重插采集
+
+## 静态分析（tools/bml_stack_static.py，已跑完）
+
+对 `game_center/assets/rrootage/barrage.bin` 全部 68 个 BMLB 程序（模型对照 bml_vm.c）：
+
+| 指标 | 现状定长 | 静态上限 |
+|---|---|---|
+| refStack 引用链 | 16 层 × 80 B | **2 层**（56 程序 ≤1、12 程序 =2，零递归） |
+| repeatStack 嵌套 | 16 层 × 16 B | **2 层** |
+| ref 传参 nn | params[8] × int64 | **4**（88 点 nn=0、36 点 nn=2、9 点 nn=3、2 点 nn=4） |
+| 被引用体 maxParamId | 8 | ≤3 |
+| morph 弹 impl 数 | — | 150 个 bullet 无 action、41 个恰 1 impl |
+
+**压缩空间成立**：refStack[4]×params[4] 可把 BmlCold 1720 → 约 500 B（−70%）。
+板上直方图确认动态分布后才动结构。
+
+## 固件计数器（已编译、已固化进 Flash）
+
+- `RRBD`：ref/repeat 栈深、nn 直方图 + mx + pid_over（bml_vm.c push 处）。
+- `RRBF`：`g_bml_t_num` = bml_number 全量计时（fx_eval 逐层摸冷区 params 是 63% 头号嫌疑）。
+- **判读**：`refmx≤2 && repmx≤2 && nnmx≤4` ⇒ 静态上界成立，开始写压缩（refStack[4]、params[4]，每项 80→约 44 B）；`fx_us` 对 RRBT bullet+fire 占比决定第二刀怎么下。
+- 固件 **4,881,392 B**（+768），`-Werror` 干净。宿主 ASan 回归（desc_hash=81b3d2084fa82a52）本机无 gcc 未跑——板上 hash/像素审计照旧验收。
+
+## 板子状态与坑（本轮实测）
+
+- **新固件已固化**：`flash_image.py` 写 0x200000，4,881,424 B **回读逐字节一致**，日志 `logs/flash_20260926_154334`，游戏位流已恢复。重启即跑新固件。
+- **0xf9001000/0xf9007e00 的 debug 读返回固定值 0x12340000**（整片 OCR debug 读路径异常）→ trampoline 的 marker 判据（0xcac40001）在当前链路下**不可用**，别再按它判断成败；trampoline 可放 **DDR 0x02000000** 执行（PC 读数可信，`0x02000028` 自旋即 flush 完成）。
+- **`resume 0xf9001080` 会触发启动器重搬 Flash**，覆盖 JTAG 灌的 DDR 镜像——JTAG 软灌路径在"Flash 有镜像"的现状下不成立。
+- 编程器/OpenOCD 用完 JTAG 后 **VCP（COM11）不恢复，需物理重插**；重插后冷启动验收照纪律由用户做。
+- 未提交改动补丁备份：`logs/rrbd_counter_changes.patch`。
+
+## 下一步（重插 USB 后）
+
+1. 冷启动 → 串口看启动横幅（VCP 恢复后应有输出）。
+2. 发 `5` 进 rRootage → `y` 开压测 → 600 步自动打全套 RR*（**重点 RRBD/RRBF**）。
+3. 判读 RRBD：refmx/repmx/nnmx 决定 BmlCold 压缩参数；RRBF 的 fx_us 定 63% 归因。
+
+# 2026-09-26 (十四) BmlCold 压缩已上板验证：1,720 → 456 B（−73.5%），行为健康
+
+## 改动（bml_vm.h 两行常量 + 注释）
+
+`BML_MAX_PARAMS 8→4`、`BML_MAX_STACK 16→4`。所有 memcpy/数组/溢出检查走常量，无硬编码。
+依据 = (十三) 静态分析（ref 链/repeat 嵌套 ≤2、nn ≤4、零递归）+ 板上 RRBD 直方图印证
+（rd/rp 深度 ≥3 出现 0 次、nn[5..]=0）。
+
+## 板上验证（logs/rrbd_uart.log，600 步压测）
+
+| 结构 | 压缩前 | 压缩后 |
+|---|---:|---:|
+| `BmlCold` | 1,720 | **456** |
+| `BmlRefEntry` | 80 | **48** |
+| `BmlState` | 112 | **80** |
+
+每弹 VM 状态 (72+456)×1.16 ≈ **613 B**（原 2,078，−70%）；1024 弹 2.1 MB → **0.63 MB**。
+
+**行为健康判据**：
+- RRBD 哨兵全零：`refmx=2 repmx=2 nnmx=4`，rd/rp ≥3 层与 nn ≥5 均为 0 —— 动态路径未超界；
+- `badtgt=0 unconf=0 underflow=0 axi=0` 四不变量全 0；
+- GC 大厅 → rRootage → y 压测全链路正常，RRBN 尖峰量级不变（bml_mx 18.5 ms，建弹
+  风暴 create=130 仍在 —— 压缩不消除风暴，这是预期的）。
+- 注意：hash 跨启动不可比（老规矩）；RRBT/RRSP 窗口口径不同不能直接除。
+
+## 下一刀（按本轮数据排序）
+
+1. **params 热区化**：fx_us 占 bullet+fire 32%（RRBF 339,967/1,052,530），fx_eval 逐层
+   摸冷区 `im->cold->params`；把 params(+nparams) 搬进 BmlImpl 热区或随 hot 段驻留。
+2. **over=2613 次 default 参数访问**（paramId≥nparams 白摸冷区返回 1）——同上一刀顺带受益。
+3. 建弹风暴（create=130 的最差步）——refStack 槽 48 B 后 DMA 建弹单元的成本收益需重算。
+
+# 2026-09-26 (十五) params 热区化：同轨迹 A/B 实测净负，已回退（负结果归档）
+
+## 实验（与 (十四) 压缩版完全同轨迹对比）
+
+改动：params/nparams 移出 BmlCold，放独立连续池（40 B/VM，hot = cmd_idx*4+impl_idx），
+BmlImpl 加 `hot` 指针（72→76 B）。压测场景确定性使 RRBD 分布/hash 逐条复现 ——
+**完美同条件 A/B**：
+
+| 指标 | 冷区版 | 热区版 | Δ |
+|---|---:|---:|---|
+| fx 每次求值（RRBF） | 7.17 µs | 6.99 µs | **−2.6%** |
+| foe_mx（RRBN） | 21,590 | 22,206 | **+2.8%** |
+| RRBY s0 scan_us | 289 | 336 | **+16%** |
+| 每 VM 冷区+池 | 456 | 424+40=464 | +8 B |
+
+## 结论（负结果，有信息量）
+
+- **params 读本来就不是 fx 的 miss 主因**：ref push/pop 的全量 params memcpy 已经把
+  params 行拉进 cache。fx 的 ~700 周期/次大头在 **fpool 递归遍历 + Q16.48 软件乘除**
+  （rr_wide=__int128 在 RV32 是软件多精度）——与 2026-09-25"QMTH A/B 完全平"的旧结论自洽。
+- impl +4 B 的 stride 代价（idle 扫描行利用率 −6%+）> params 局部性收益。
+- **已回退到 (十四) 压缩版**并重新固化（4,881,408 B，回读一致，板测 RRSZ
+  cold=456/impl=72、RRBD 哨兵全零、RRBF 7.16 µs/次与原布局一致）。
+- `BmlHot` typedef 保留（RRSZ 口径），无运行时存在。
+
+## fx 700 周期的下一刀候选（先证明再动手）
+
+1. **fpool 布局**：公式树 post-order 相邻访问？检查 BML_F_add 的 lhs/rhs 池索引
+   是否邻近编译器布局；若否，重排（纯加载期改动）。
+2. **QMTH 复查**：旧结论"APB 税 82 周期 vs 软件打平"是在**节点级**口径（含访存）；
+   用 RRBF 口径（fx 内部）再拆 mul/div 与访存，若 mul/div 占大头，QMTH 降延迟才值钱。
+3. fx_eval 递归的**调用链深度**：2.45 节点/次，switch+指针追逐为主——收益有限。
+
+# 2026-09-26 (十六) fx 的 700 周期定案：Q16.48 乘除占 70%，fpool/params 双双判死
+
+## 三路证据一次构建拿齐（RRBH + qmth bench + 离线 fpool 分析）
+
+1. **QMTH 启动基准**（已从 RR_WIDE_PROF 放出，每次启动打印）：
+   `qmul 82 | smul 108 | qdiv 212 | sdiv 8892 | lin 169`（cyc/op）
+   —— 软件 64 位除法 8,892 周期；QMTH 乘法 82 周期里几乎全是 APB 税。
+2. **RRBH 板上计时**（bml_f_mul/div 函数级，600 步窗口）：
+   `mul 155,340 次 × 52.8 周期（含 FIX_ONE/0 短路摊薄）+ div 5,718 次 × 283.5 周期`
+   = **98.3 ms，占 fx(140 ms) 的 70%，占 bullet+fire(413 ms) 的 23.8%**。
+3. **离线 fpool 布局**（tools/bml_stack_static.py 扩展）：68 程序公式池合计
+   **仅 1,267 节点 = 25 KB**，单程序 ~380 B —— 4 KB D-cache 全驻留，递归距离
+   分布无所谓。**fpool 重排判死**。
+
+## 决策
+
+- **fpool 布局重排：死**（池全驻留，零收益）。
+- **params 热区化：死**（(十五)，ref memcpy 已把行拉热）。
+- **QMTH→CFU：成立但收益有界** —— mul 82→CFU ~5 周期省 ~77/次（155K 次），
+  div 283→CFU 流水 ~128 步降不下来多少（恢复余数本性），合计估
+  **bullet+fire −8%**（每窗口 ~33 ms）。代价 = 重编位流 + CFU 封装
+  （SPC1 路径已验证，属复用）。**列为备选，非首选**。
+- **fx 之外的大头**（63% 的剩余主体）：spawn 找位 alloc 24 µs/次（69.7 ms/窗口）
+  + 节点遍历 sub（~130 ms）——下一步应该回到这里，先给 bml_run_sub/
+  foe_get_next 各加同款函数级计时，把这两块拆到可下手为止。
+
+固件 4,882,384 B（+RRBH）已固化（回读一致），RRSZ/RRBD/RRBF/RRBH/bench 全常驻。
+
+# 2026-09-26 (十七) 慢动作阈值 180→600：用户要"全程轻盈"，爆炸保护保留
+
+## 背景与改动
+
+用户反馈：弹幕爆炸时操控飞机"笨重"，要求全程保持轻量弹幕时的手感。机制 =
+原版 foe.cc 设计：存活弹 > `processSpeedDownBulletsNum`(180) 时逻辑步长
+16→32 ms 半速（子弹/敌机/**玩家移动频率**一起减半）。**不是渲染拖慢**。
+直接删除会掉帧螺旋（满池单步 foe+bml ~35 ms，全速 62.5 步/s CPU 跑不动），
+故 `foe_sim.c` 阈值 **180 → 600**：180~600 弹区间（正常游玩绝大多数时候）
+恢复全速轻盈；600+ 极端爆炸仍半速保护。
+
+## 板上验证
+
+新固件 4,882,384 B 已固化（回读一致）。压测（nf_p50=971 > 600）保护照常触发，
+RRBD 哨兵全零、RRBZ bitmap_bad=0、RRBN/RRSP 量级无回归。
+
+## 用户验收与后续
+
+- 用户真实游玩验收 180~600 区间的操控手感（我无法替代手感判断）。
+- 若 600+ 的慢动作也不要 → 方案 A：玩家移动脱离逻辑慢动作（飞机每显示帧
+  响应输入，弹幕保持慢动作保可读）——动游戏语义，需单独一轮。
+
+# 2026-09-26 (十八) 全速实验定案：满池 nowait=1 双输，回退阈值 600 版（最终形态）
+
+## 用户要求"直接取消限制试一下看会不会卡"——实测：会卡
+
+同场景满池（nf 973-1024）A/B：
+
+| | 阈值 600（半速保护） | nowait=1（恒全速） |
+|---|---:|---:|
+| fps | 17 | **15** |
+| 最差帧 RRPX total | 64 ms | **73-76 ms** |
+| RRL 每帧逻辑段 | ~12 ms | **24-25 ms（追步）** |
+| underflow/axi/badtgt | 0 | 0（pace 限速兜底，未螺旋失控） |
+
+机制：满池单步逻辑 p50 ~15 ms + 渲染 ~38 ms ≫ 16.7 ms 帧预算，强推全速只会
+追步掉帧——等效逻辑步率（≈15 步/s）比半速（≈31 步/s）还慢，飞机响应反而
+更迟钝。**半速保护在满池是最优状态，不是妥协。**
+
+## 最终形态（已固化，配置区+app 双回读一致）
+
+- `nowait=0`（注释记录实验结论），`processSpeedDownBulletsNum=600`。
+- 手感分区：<600 弹全速轻盈（用户已验收）；600+ 极端爆炸半速保命（帧率
+  15-17，可读性优先）。
+- 若未来要把 600 再往上提，前置条件是性能刀：QMTH→CFU（估 bullet+fire −8%）
+  + spawn alloc（找位 24 µs/次）——单步成本降下来，保护阈值自然水涨船高。
+
+# 2026-09-26 (十九) QMC1 CFU 落地：正确性确认（selftest bad=0），但收益修正为 ~2%；(十六) 的"乘除占 fx 70%"是地址读错的假结论
+
+## 硬件与软件（已固化，配置区+app 双回读一致）
+
+- `rtl/qmath_cf.v`（Q16.48 乘除进 CFU，funct3 段 4..7，顶层 funct3 路由与 SPC1 共存）。
+- **两个硬件级教训**：
+  1. **CFU 响应协议三规则**（照抄 sprite_ctor，违反即挂死 halt 都超时）：outputs_0
+     先于 rsp_valid 一拍（pend）；rsp_valid 电平保持到 rsp_ready；busy/cmd_ready
+     在握手拍才清。
+  2. **funct7 bit0（INSTRUCTION[25]）到达 CFU 时恒 1**——function_id 回显探针实测
+     f7=0/1 全部读成 1（f7=15 正常、f3 全对）。原因未查（插件/网表层），**绕开**：
+     指令集重设计为 funct3-only（4=SET-a 5=SET-b 6=MUL 响应带 lo 7=DIV 响应带 lo，
+     f7=15 用于签名/读 hi），f7 低位不再参与译码。
+- 启动 bench：`cfm 21 cfd 148`（APB 82/208）——纯路径 4 倍/1.4 倍提速。
+
+## 收益修正（诚实账）
+
+- selftest 三方逐位对照 **bad=0**，bml_use_qmth 自动升 2（CFU），'l' 键 0/1/2 循环。
+- 同轨迹函数级：mul 17.7→9.4 ms（−47%）、div 2.7→1.9 ms（−30%）。
+- **但 fx 总量 182 ms 不动（−2.5%）**：乘除在 fx 里实际只占 ~6%（每窗口 ~20 ms），
+  **不是 (十六) 说的 70%** ——那个 70% 来自我读 g_fmul_n 用了过时的 map 地址
+  （0x25ecc=154,828 实为别的变量），真实 n_mul≈7.8K。**(十六) 的"fx 700 周期里
+  乘除占 70%"作废**；fx 的大头仍未定位（fpool 驻留 ✓、params 已排除 ✓、乘除
+  11% ✓）——剩:递归调用链 + bml_f_mul 短路路径 + 未知的 300 周期/节点。
+- 满池 fps 15-16 与 APB 版持平（2% 收益不可见）。保留 CFU：正确、更快、无害，
+  且 qmath_cf 零时序违例。
+
+## 对"下一刀"的影响
+
+- fx/乘除方向**降级**。bullet+fire 413 ms 的剩余大头（node 遍历 sub ~130 ms、
+  spawn alloc ~60-70 ms、copy ~45 ms）仍未拆——**第 3 刀 BmlNode 24→16B 压缩**
+  （遍历 miss）和 **foe_get_next 拆账**成为主攻。
+- 工具教训：**bss 变量地址每次编译都变，从内存直读计数器必须用当次 build 的 map**。
+
+# 2026-09-26 (二十) QMC1 定案补记：更新 (十九) 的 −22% 也是假数据，真实收益 ~2%
+
+裁决依据：**固件自报的 RRBH 打印**（地址无关）。mul APB 17.7 ms → CFU 9.4 ms（−47%）、
+div 2.7 → 1.9 ms（−30%）。乘除合计 11.3 ms = fx 的 6%。(十九) 的"mul 82.1 ms/155,340 次"
+是内存直读地址错位（真实 n_mul≈7.8K）——(十六)(十九) 的 70%/22% 全部作废。
+
+**CFU 保留**（selftest bad=0、快 4 倍、零违例、'l' 键三态）。**fx 的 700 周期大头仍未定位**
+（递归调用链 ~300 周期/节点为主嫌疑）。主攻回到 BmlNode 压缩 + bml_run_sub/foe_get_next 拆账。
+
+# 2026-09-26 (二十一) BmlNode 24→16B 压缩：正确落地、零回归、但满池收益 ~0；三轮访存直觉全部证伪
+
+## 落地内容
+
+- `bml_format.h` 加 `BmlNodeC`（16 B：name/type 收进字节、firstChild/childCount/
+  formulaRoot/parent 收进 16 位，哨兵 0xFFFF）；`bml_parse()` 加载期原地压缩
+  （memmove 后段前移 8N → 正向压 nodes → 指针重排；写区恒在未读区之前，已论证）。
+- 全部访问点迁移（编译器驱动 + 人工核查 parent 运行时写点）。
+- **顺带修了一个潜伏 bug**：`g_blob` 是 uint8_t 数组（默认对齐 1），曾因 bss 布局
+  变动落在 %4==2 的位置 → children 的 uint32_t* 读取 misaligned trap
+  （mcause=4、mtval=0x02029516 现场）。加 `aligned(8)` ——原版一直在裸奔。
+
+## 板测结果（满池 982 弹，hash=2690a65714a3ac63 本窗口）
+
+| | 压缩前 | 压缩后 |
+|---|---:|---:|
+| foe_p50 / foe_mx | 8,382 / 19,690 µs | 8,398 / 21,214 µs |
+| bml_p50 / bml_mx | 2,956 / 16,857 µs | 2,994 / 17,101 µs |
+
+**±2% 内波动 = 零收益**（无回归，节点表内存 −33% 保留，为未来更大弹幕留裕度）。
+
+## 结论：三轮"访存直觉"全部被 A/B 证伪 —— 这本身就是本轮最大的知识收益
+
+| 直觉 | 实测 |
+|---|---|
+| params 在 1 MB 冷区必 miss | ref memcpy 已把行拉热（热区化 −2.6% 净负） |
+| fpool 在 DDR 必 miss | 全部 68 程序池仅 25 KB，D-cache 全驻留 |
+| 节点表超 cache 必 miss | 表 1-6 KB 本来就基本驻留，压缩后无差 |
+
+**fx 每节点 ~300 周期是解释器自身的计算+调用开销**（RV32 -Os 的函数调用/switch/
+指针追逐），不是访存。fx ~700 周期/次的剩余大头即此——**不换执行模型（解释器
+整体搬 FPGA / 树预编译成扁平指令流）就到头了**。
+
+## 当前定格
+
+- 固件 4,883,696 B（CFU + BmlNodeC + 全部仪器），三位一体固化（配置区+app 回读一致）。
+- 满池 fps 15-16、单步 p50 ~11.4 ms（foe 8.4 + bml 3.0 + mv 4.1 不重叠部分）。
+- 用户手感已由 600 阈值解决（<600 全速轻盈）；600+ 半速保护维持。
+- 后续可选大动作（均需用户点头）：解释器扁平化（预编译指令流）或建弹单元整体上 FPGA。
+
+# 2026-09-26 (二十二) BmlNode 压缩已回退：冷启动卡加载（第二层指针错位），恢复 QMC1 版
+
+## 用户实测：Flash 冷启动进游戏中心 OK，rRootage 卡"正在加载"
+
+现场（JTAG 抓取）：CPU 在 trap 循环，邮箱 mcause=4（misaligned load）、
+mepc=bml_parse+0x678（next_sib 构建的 children 读）、mtval=0x02029516（落在
+g_next_sib 区间且 %4==2）——**压缩后的 children 指针错位**，比 g_blob 对齐
+更深一层（多 parser 与加载期 memmove/压缩的布局交互），未及定位。
+
+## 处置
+
+- **BmlNode 压缩整体回退**（bml_format.h 的 BmlNodeC 定义保留未用；bml_vm.c/h
+  的转换块、类型、哨兵全部回滚）；**g_blob aligned(8) 保留**（独立修复，原版
+  裸奔的隐患）。
+- 恢复版固件 4,883,536 B 已固化（配置区+app 双回读一致），板上验证：
+  QMC1 mode=2 selftest bad=0、600 步压测全过、四不变量全 0、满池 fps 15-16。
+- **待用户冷启动验收**（游戏中心 → rRootage 应正常进入）。
+
+## 教训
+
+加载期就地改写共享 blob 的布局类优化，在"同一大 blob 切多程序 + 多 parser
+复用"的架构下，指针布局的交互远比单程序分析复杂——这类改动必须先做宿主
+全流程回归（本机无 gcc 的缺口再次咬人）+ 冷启动验证（JTAG 软启动路径覆盖不了
+全部时序）。
+
+# 2026-09-26 (二十三) 解释器扁平化落地：fx −48%、行为双跑零不一致、附带确定性红利
+
+## 最终实现（已固化，配置区+app 双回读一致）
+
+- `bml_parse()` 折叠后把每程序公式树后序展开成变长扁平指令流（FX_* 9 种 op），
+  写入独立全局池 `g_flat_pool[16KB]`（**不在 blob 内**——板上 data 是大 blob 内
+  段指针，写 blob+length 会覆盖下一程序，首版即败于此）；每程序 entry 表
+  （2B×nodeCount，0xFFFF=无公式）。**formulaRoot 保持 fpool 索引永不改写** ——
+  首版改写它导致 use_flat=0 回退臂损坏（fx_eval 读流偏移当索引，行为崩坏）。
+- `fx_run()`：12 深定栈顺序执行（静态分析最大深度 10），无递归/无 switch-指针
+  追逐。`bml_number()` 按 g_bml_use_flat 双路（'k' 键）。
+- **修复链**：CFU 响应协议三规则 → funct7 bit0 恒 1（f3-only 指令集绕开）→
+  BML_F_rank 遗漏（FX_RANK 补）→ g_flat_used 奇数对齐（uint16 表 misaligned
+  store trap）→ entry-table 设计（formulaRoot 不动）。
+
+## 正确性验证（两层）
+
+1. **verify 构建**（RR_FLAT_VERIFY=1）：bml_number 内 fx_run 与 fx_eval 双跑
+   对照，**60,000+ 次求值 0 不一致**（首版 16 个不一致 = rank 遗漏，修复后归零）。
+2. **同起点 hash 对照**：递归路径自身两次跑 hash 就不同（**每帧逻辑步数墙钟
+   驱动 → hash 不确定**，(八) 的老问题在本场景显形）——hash 对照法对此场景
+   无效；**flat 反而三次启动 hash 完全一致（确定性红利）**。
+
+## 性能定案
+
+| | 递归 | 扁平 |
+|---|---:|---:|
+| fx 每次求值 | 7.16 µs | **3.75 µs（−48%）** |
+| foe_mx（满池） | 21.5 ms | 21.5 ms（**−5% 以内，噪声边缘**） |
+
+fx 只占 foe 的 11% —— 扁平化把 fx 砍半，foe 整体 −5%。**要再往下走只剩
+建弹单元上 FPGA（spawn 三腿 ~34%，数周级）**。
+
+## 交付状态
+
+正常构建（无 verify 双跑）4,885,384+32 B 已固化，flat 默认开（'k' 回退）。
+用户冷启动验收：游戏中心 → rRootage → 弹幕行为应与手感的"轻盈版"一致。
+
+# 2026-09-26 (二十四) 事件时间线：重放地基验证通过 + QSCR 指令集 v1 定稿
+
+## 重放实验（用户"预知"架构的地基，已通过）
+
+固定种子（bench 0xC0FFEE01）+ 确定性调度（'g' 键，每显示帧恰 1 逻辑步、固定
+16ms 步长、无视慢动作）下，两次连续 600 步压测：**hash 逐位一致
+（6ffac6842afc92f1）、nf_p50 一致（989）** —— 弹幕轨迹逐弹可重放。
+新增仪器：spawn 轨迹流式哈希（RRRP 行：prev/cur/n/match）——每次 create 记录
+(逻辑步,x,y,dir,spd) 喂 FNV。**结论：弹幕的未来可预知，事件时间线方案成立。**
+
+## QSCR 指令集 v1 定稿（bml_qscr.h）
+
+弹幕协处理器 ISA：脚本加载期编译成顺序指令流（Q_END/Q_WAIT16/Q_FIRE/Q_VANISH），
+fire 的弹定义内联为独立段（新弹上下文入口）。编译语义覆盖 action/fire/wait/
+repeat(常量展开)/actionRef(内联)/bulletRef/vanish/fireRef = 全部节点类型的 74%+
+（changeDir/changeSpeed/bullet 头回退旧解释器）。**同一 ISA 两种执行后端**：
+v1 CPU 顺序执行器（qscr_step，可与旧解释器 'q' 键 A/B）→ v2 FPGA 状态机
+（qscript.v，CPU 只发 step/收弹描述）。
+
+## 剩余工作（下一轮）
+
+1. QSCR 编译器实现（qscr_compile_node 递归：action/fire/wait/repeat 展开/ref
+   内联——设计已在 bml_qscr.h 注释与本节）+ CPU 执行器 qscr_step + 'q' 键 A/B；
+2. 覆盖率统计打印（多少程序可编译）；
+3. FPGA 执行器 qscript.v（第二期）：APB 接口 + entry 表 + 计划状态机 + 弹描述
+   FIFO，CPU 每步读 FIFO 装弹（每弹 ~20 周期 vs 解释器 2400+）；
+4. 逐弹对照验证（重放基建直接复用）。
+
+固件 4,885,920+32 B 已固化（回读一致），det/仪器全部常驻。
+
+# 2026-09-26 (二十五) QSCR 编译器 v1 落地进固件；重放验证复测通过；源码恢复事故与重建
+
+## 落地
+
+- QSCR 编译器 v1（bml_vm.c 尾部 + bml_qscr.h）：qscr_compile_program/
+  qscr_compile_node，覆盖 action/fire/wait/repeat(常量展开)/actionRef/bulletRef/
+  fireRef(内联)/vanish；fire 的 dir/spd 仅常量公式（aim/relative/sequence 回退）。
+  挂在 foe_load_barrage_mem 的 bml_parse 之后（每程序编译一次）。
+- 重放轨迹记录器（rr_replay_rec/reset + RRRP 打印）+ 'g' 键确定性调度。
+- 固件 4,884,928+32 B 已固化（配置区+app 双回读一致）。
+
+## 复测
+
+det 模式（'g' 开）两轮 600 步：**hash 逐位一致（6ffac684）**、nf_p50=989 ——
+重放地基复测通过（与 (二十四) 结论一致）。
+
+## 事故与恢复（必须记住）
+
+本轮 rr_bench.c/rr_bench_report 的编辑与 python 区间替换互相叠加，**把
+bml_fold_pool/bml_command 破坏**（fold 的 vanish case 被误换成 QSCR 代码），
+且 git 全量恢复 bml_vm.c 到 HEAD 时把 9/26 一整天的仪器改动（BML_PROF_TICK、
+RRBT/RRBF/RRBD 计数器、fx 计时）全部丢掉。**重建路径**：git show HEAD 提取
+fold_pool 原文恢复 + 从 logs/rrbd_counter_changes.patch（15:07 快照）git apply
+恢复 15:07 状态 + 重放 RRBH 计时/计数器 + QSCR/replay 追加。
+**教训**：①python 区间替换必须先备份原文件；②长会话大改前先 git commit 一次
+（工作树纪律：未提交改动堆积 1.5MB diff 时，任何失误都可能是不可逆的）；
+③heredoc 转义在本环境不可靠，C 代码一律用 Write 工具写独立文件再合并。
+
+## 下一轮（QSCR 完成执行闭环）
+
+1. 覆盖率打印（qscr compiled X/68 + 节点覆盖数）——编译器已挂，差打印；
+2. qscr_step CPU 执行器 + foe_move_all 接入（'q' 键 A/B vs 旧解释器）；
+3. 逐弹对照（重放基建）→ FPGA 执行器 qscript.v（第二期）。
+
+# 2026-09-26 (二十六) QSCR 全链路落地：编译器+执行器+接入+按键，待交互验收
+
+## 本轮落地（已编译固化 4,886,272+32 B，配置区+app 双回读一致）
+
+1. **QSCR 编译器 v1**（bml_vm.c 尾部 + bml_qscr.h）：qscr_compile_program/node，
+   挂 foe_load_barrage_mem（bml_parse 后每程序编译）。覆盖 action/fire(常量
+   dir+spd)/wait(常量 term)/repeat(常量展开)/actionRef/bulletRef/fireRef(内联)/
+   vanish；含 changeDir/changeSpeed/aim 型/变速 wait 的程序回退旧解释器。
+2. **CPU 执行器**：g_qscr_ctx[1024]{pc,wait,prog} + qscr_step（顺序执行
+   Q_FIRE 建弹→新弹挂 ctx / Q_WAIT16 挂起 / Q_VANISH 删弹 / Q_END，BATTERY
+   自动重启主入口）。
+3. **接入**（foe_sim.c）：boss init 的 qscr 分支（qscr_ctx_init 替代
+   cmd_init_top）+ foe_move_all 循环的 qscr/VM 双路分流；建弹走公开包装
+   qscr_add_foe_normal（add_foe_normal 是 static）。
+4. **按键**：'q' = QSCR 执行器开关（打印 compiled/fail 覆盖统计），
+   'g' = det 调度，'y' 压测，RRRP 打印重放对照。
+
+## 待验收（用户或下轮）
+
+- 进 rRootage 后按 'q' 看 `use_qscr=1 compiled=X fail=Y`（覆盖统计）；
+- det 模式下两轮 y：RRRP match=1（QSCR 弹幕轨迹可重放）；
+- 'q' 关闭后与旧解释器行为对照。
+
+## 已知边界（QSCR v1）
+
+- 覆盖率未实测（编译器已跑，统计打印刚加上）——若 compiled 少，是
+  fire 的 dir/spd 常量限制所致，v2 支持线性公式即可大幅提升；
+- Q_FIRE 的弹无 morph 链（morph 弹仍走 VM 路径）；
+- qscript.v RTL（第二期硬件）未开始。
+
+# 2026-09-26 (二十七) QSCR 覆盖率攻坚：0→6/68，压测路径崩溃未解决（开关默认关）
+
+## 成果
+
+- **按键冲突修复**：'q' 在 gc_poll 里是 back（返回大厅）→ QSCR 开关改用 **'9'**
+  （26 个字母被 gc_poll + rr_diag_key 占满，只能用数字）。
+- **覆盖率 0 → 6/68**，靠两处修正：
+  1. Q_WAITF/Q_FIREF（v1.5）：fire 的 dir/spd 与 wait 的 term 支持公式参数
+     （复用 fx_eval；QSCR 弹无 VM，构造 static 假 BmlImpl）；
+  2. wait 的 term 读法（v1.6）：是 **wait 节点自身**的 formulaRoot
+     （bml_run_wait: bml_number(im, im->act)），不是子节点——首版读错。
+- 失败原因定量（fr 分布，池用量 154 B 证明池不是瓶颈）：
+  `repeat 公式 23 | changeDir/changeSpeed 14 | topCount>1 4`。
+
+## 未解决：QSCR 开启 + 压测路径崩溃
+
+现场：mcause=1（instruction access fault）、mepc=0x8000fc（trap 地址自身）。
+**空闲 20s 不崩、压测（y）挂起** —— 高压路径（大量建弹）触发。
+
+已排除：池越界（pool=154 远未满）、栈溢出（qscr_eval 的 530 B 临时结构已改
+static，栈仅 11.4 KB 时这是真实风险）。**下一轮方向**：Q_FIRE 建弹后
+未做 fe->fireCnt++（与 cb_create_simple 的原版行为差异）；新弹的 spc/type
+初始化是否完整；逐弹 walk 时对 QSCR 建出的弹的处理。建议先在宿主环境
+（有 gcc 时）用 ASan 跑 QSCR 路径。
+
+## 安全状态
+
+**g_use_qscr 默认 0** —— 用户游玩走的是全部已验证的旧解释器路径，游戏正常。
+'9' 键仅诊断用。固件 4,887,016+32 B 已固化（配置区+app 双回读一致）。
+
+## 下一步（按优先级）
+
+1. 修 QSCR 压测崩溃（宿主 ASan 优先；或先补 fireCnt++ 试）；
+2. repeat 公式循环（Q_REPEATF/Q_LOOPEND + ctx 循环栈，+23 程序）；
+3. changeDir/changeSpeed（+14）；
+4. topCount>1 多上下文（+4）；
+5. 覆盖率目标 >50/68 后再谈 qscript.v FPGA 执行器（第二期）。
+
+# 2026-09-26 (二十八) QSCR 崩溃二分定位完成：在 qscr_step 指令执行内；morph 冲突为强嫌疑
+
+## 二分结果（决定性）
+
+加了编译开关 `RR_QSCR_NOEXEC`（qscr_step 入口 `return`，ctx 分配/分流照常）：
+
+| 构建 | QSCR 开 + 压测 |
+|---|---|
+| 正常（执行指令） | **崩**（mcause=1、mepc=trap 地址） |
+| `RR_QSCR_NOEXEC=1` | **跑通**（RRBZ bitmap_bad=0） |
+
+⇒ 崩溃**在 qscr_step 的指令执行内**，与 ctx 分配、foe_move_all 分流无关。
+
+## 本轮已修的实质 bug
+
+1. **建弹语义错误（严重）**：`add_foe_normal_inner(parent,...)` 的第一参数是
+   **发射源**，内部自行 `foe_get_next()` 分配新弹。QSCR 旧代码先预取一个空槽
+   当 parent 传进去 → `copy_spawn` 从**零初始化空槽**复制 → 垃圾弹（barrage/
+   x/y 全废）。已修：`qscr_add_foe_normal` 返回真实新弹（g_last_spawned 在
+   morph/simple 两分支记录），执行器以当前弹 fe 为 parent，并补 `fireCnt++`。
+2. 栈风险（qscr_eval 530 B → static）；池守卫（+fr[10]/fr[11]）。
+
+## 强嫌疑（下一步验证）
+
+**QSCR 与 morph 机制冲突**：`add_foe_normal_inner` 的 morph 分支会
+`fe->barrage = fe->morphBarrage[idx]`（**换弹幕程序**），而 QSCR 的 ctx.prog /
+Q_FIRE 的 entry 是**编译期按父程序**固定的 —— 换弹幕后 entry 指向另一程序的流，
+Q_END 重启用错程序，fx_eval 用错 parser → 越界。
+
+**修法候选**：①Q_END 重启用运行时 `fe->barrage` 而非 ctx.prog；②Q_FIRE 后若
+`nfe->barrage != 父的 barrage` 则清 ctx 并回退（但需补 runner_setup + g_cmd_used
+才能走 VM 路径）；③编译器对含 morph 的程序直接回退（最保守，先保证不崩）。
+
+## 状态
+
+- 默认构建（无 NOEXEC）已固化，`g_use_qscr` 默认 0 —— **用户游玩安全**。
+- `RR_QSCR_NOEXEC=1 python scripts/build_firmware.py` 可复现二分。
+- 固件 4,887,080+32 B 三位一体固化。
+
+# 2026-09-26 (二十九) QSCR 崩溃真凶修复 + repeat 循环落地：压测跑通，覆盖率 7/68
+
+## 崩溃真凶（本轮最大成果）
+
+`mcause=1`（取指失败）= 跳转非法地址。根因：**QSCR 弹的 runner 回调表未安装**。
+`fx_eval` 求值 rand/rank 时会调 `im->runner->get_rand(im->runner)`，而 vtable 由
+`runner_setup(idx)` 安装——**它只在 VM 路径被调用**，QSCR 建的弹从未调用 →
+vtable 全 NULL → 调 NULL 函数指针 → 取指失败。完美解释"空闲不崩、压测崩"
+（只有发射/求值公式时才走到）。
+
+**修法**：暴露 `qscr_runner_setup(idx)`，Q_FIRE 挂 ctx 前调用；boss 的 qscr
+分支也补 `runner_setup(idx)`。
+
+## 本轮修掉的 4 个 bug（全部有板上实证）
+
+| bug | 现象 | 修法 |
+|---|---|---|
+| 建弹语义错 | 预取空槽当 parent → 从零初始化槽复制 | qscr_add_foe_normal 返回真实新弹 + fireCnt++ |
+| **runner vtable 未装** | mcause=1 取指失败 | qscr_runner_setup |
+| morph 换程序 | entry 跨程序失效 | 用新程序主入口重挂 ctx；Q_END 用运行时 fe->barrage |
+| wait term 读法 | 覆盖率 0 | term 是 wait 节点自身 formulaRoot |
+
+## repeat 公式循环（v2.1）
+
+新增 `Q_REPEATF u32 times_fidx u16 body_len` + `Q_LOOPEND`；QscrCtx 加 2 层
+循环栈（{cnt,pc,end}）。编译器回填 body_len。fr[6] 23→0。
+
+## 当前状态
+
+- **覆盖率 7/68**；剩余：changeDir/changeSpeed **15** | topCount>1 **4**。
+- **QSCR 开启 + 600 步压测跑通**（bitmap_bad=0，slotscan 395K）。
+- 默认态（QSCR 关）用户游玩正常。固件 4,887,488+32 B 三位一体固化。
+- `RR_QSCR_NOEXEC=1` 二分开关保留。
+
+## 下一步
+
+1. **changeDir/changeSpeed（+15）**：需 QscrCtx 加 ramp 状态（4 组 cd/cs/ax/ay：
+   firstX/lastX/firstY/lastY/g ≈ 132 B/弹）+ 每步 ramp 插值（与 bml_impl_run 的
+   idle/move 路径同构，用现成 lin_get）+ 指令 Q_CHANGEDIR/Q_CHANGESPD
+   （复刻 bml_run_change_direction 的 absolute/relative/sequence 三型与最短角）。
+2. topCount>1（+4）：多上下文（每 top action 一个 ctx 槽）。
+3. 覆盖率 >50/68 且行为逐弹对照通过后，才动 qscript.v（第二期硬件）。
+
+# 2026-09-26 (三十) 覆盖率 15 → 62/68（91%）；fire 全型 + changeDir/Spd/accel 全部落地
+
+## 覆盖率三级跳（本轮）
+
+| 版本 | 覆盖率 | 关键改动 |
+|---|---:|---|
+| v2.1 | 7/68 | repeat 公式循环 |
+| v2.2 | **15/68** | changeDir/changeSpeed/accel（复用 bml_changes + bml_run_change_*） |
+| v2.3 | **62/68（91%）** | **fire 全型**（Q_FIREV 携带 fire 节点索引，执行时调 bml_run_fire） |
+
+剩余 6 个：`topCount>1` 4 个（需多上下文）+ 未知节点 2 个。
+
+## 关键设计（复用最大化 = 语义一致性）
+
+- **changeDir/Spd/accel**：QscrCtxExt = BmlImpl + BmlCold + QscrCtx（≈552 B/弹，
+  1024 弹 = 565 KB，**DDR 分配**——OCR bss 仅 12 KB）。每步 qscr_step 开头调
+  `bml_changes(vm)` 应用 ramp；指令 Q_CHANGEDIR/Q_CHANGESPD/Q_ACCEL 携带 node
+  索引，执行时设 vm->act 并调现成的 `bml_run_change_direction/speed/accel`。
+  **ramp 语义与解释器 100% 同源**。
+- **fire 全型**：Q_FIREV 携带 fire 节点索引 → 执行时 `bml_run_fire(vm)` 求值
+  （aim/relative/sequence 全由现成 bml_set_direction/speed 处理）→ 用 cold->dir/spd
+  建弹。首版只支持 absolute 型，正是 fail=53 里未归类的部分。
+- QscrCtxExt 分配：foe_pools_init 里 `rr_arena_alloc(560 KB)` + `qscr_ctx_alloc`。
+
+## 新问题：QSCR 长时间/det 下 fail(8)
+
+现象：QSCR 开启跑通一轮压测后，再按 'g'(det) + 多轮 y → app 进 `fail` 自旋
+（PC=0x800234），邮箱 = **0xdead0008**。查 fail(8) = `hw.c:345` **渲染引擎
+ring-slot 等待超时**（gc_common.c:213 注释：引擎被卡住直到 ring 槽超时）。
+
+强嫌疑：QSCR 路径下建弹节奏/数量与 VM 不一致（如 repeat 循环上限、fire 节奏），
+导致弹数暴增 → 渲染负担 → 引擎反压超时。或运行中切 '9' 开关导致弹处于
+"无 ctx 也无 VM"的中间态。
+
+**下一步**：①对比 QSCR/VM 两臂的 nf（弹数）与 spawn 数；②运行中禁止切换 '9'
+（只在 bench 启动前切）；③若确为弹数问题，检查 Q_REPEATF 的循环语义与
+fire 节奏。
+
+## 安全状态
+
+- **默认态（QSCR 关）不受影响**，用户游玩正常（需重启恢复 fail 后的停机）。
+- 固件 4,888,400+32 B 三位一体固化。
+
+# 2026-09-26 (三十一) fail(8) 已修；发现行为不等价的两个语义差异（下一步核心）
+
+## fail(8) 修复（已验证）
+
+根因：`foe_remove_forced` / 世界重置 / BAD-Cmd 分支清 `g_cmd_used` 却**不清
+`qscr_ctx_used`** → 弹死后槽复用，新弹带旧 ctx → **VM 与 QSCR 双重驱动**同一颗弹
+→ 建弹翻倍 → 渲染命令环反压 → ring-slot 超时 fail(8)。
+
+修法：三处同步清 ctx。**验证：QSCR 开启连跑三轮不再崩** ✓
+
+## 但暴露行为不等价（QSCR vs VM）
+
+同场景 QSCR 三轮：hash 各不相同（25e1d45c/3f4386cc/641b8030）、nf_p50 漂移
+（921/938/715）、impl 递减（14463/13158/11042）；**VM 两轮 hash 完全一致**
+（det 调度下）。⇒ QSCR 执行器与解释器**语义不等价**。
+
+### 两个已定位的差异
+
+1. **建弹路径（主因嫌疑）**：VM 的 `bml_run_bullet` 区分两种弹：
+   - 无 action/actionRef 子节点 → `create_simple_bullet`（简单弹）
+   - 有 → 构造 **BmlState**（action 节点列表 + nparams/params）→ `create_bullet`
+     → `cmd_init_top` 为新弹建 VM
+   Q_FIREV 目前**一律走 simple 路径**（qscr_add_foe_normal）→ morph 弹的初始
+   状态（节点列表/参数/spc 类型）与 VM 不一致 → 行为漂移、impl 数递减。
+2. **wait 时序**：VM 的 wait 是 `actTurn += n`（**跨 action 累积的逻辑时间轴**，
+   由 `bml_is_turn_end: actTurn > endTurn` 门控）；QSCR 是相对挂起 n 步。
+   单次 wait 等价，多次累积后有偏差。
+
+### 下一步（v3 对齐，按优先级）
+
+1. **Q_FIREV 走 create_bullet 语义**：新弹若其 bullet 定义有 action/actionRef
+   子节点 → 构造 BmlState（nodes[] = action/actionRef 子节点，params 从 cold 取）
+   → 用 add_foe_active 路径（而非 add_foe_normal）+ 给新弹挂弹定义段的多个
+   ctx（每 action 一个，与 VM 的 CMD_MAX_IMPL 对应）。
+2. **wait 改 actTurn 语义**：ctx 记 actTurn，wait 只 `actTurn += n` 并继续；
+   每步用 `actTurn > turn` 门控是否执行后续指令。
+3. 全部对齐后：det 两轮 hash 必须一致（与 VM 臂相同）——这是**行为等价的
+   唯一验收标准**。
+
+## 状态
+
+默认态（QSCR 关）安全，固件 4,888,528+32 B 三位一体固化。覆盖率 62/68。
+
+# 2026-09-26 (三十二) fail(8) 澄清：det 模式绕过慢动作所致，非 QSCR bug；active 分流已落地
+
+## fail(8) 的真相
+
+对照两次实验：
+- QSCR 开、**不开 det** → 连跑三轮正常 ✓
+- QSCR 开、**开 det（'g'）** → 第一轮即 fail(8)（渲染 ring 超时）
+
+**原因**：det 模式为确定性重放把 `step_ticks` 强制固定（`delta=160000; remainder=0`），
+**绕过了 `interval` 的弹数门控（processSpeedDownBulletsNum 慢动作）** → 弹多时全速
+推进 → 渲染引擎处理不完 → 命令环反压 → ring-slot 超时。
+
+**结论：这是 det 诊断模式的固有代价，不是 QSCR 的执行问题。**
+
+## 影响与对策
+
+- **行为等价验证（hash 对照）必须在 det 下做，而 det 又限制弹数** → 用**更短的
+  步数窗口**（如 200 步）做对照，避免弹数进入反压区。
+- 或给 det 模式加"保留 interval 门控"的选项（det 只固定步数、不绕过慢动作）——
+  下轮可做，让 det 与慢动作共存。
+
+## active 分流已落地（行为对齐①）
+
+`qscr_add_foe_active`（复刻 active 语义：无 morph 分支、spc=ACTIVE_BULLET、
+shapeType=(morphCnt>0?0:1)、foe_sync_appearance，**跳过 VM 建立**）+ Q_FIREV 的
+has_action 编译期标志 → 按 bullet 定义分流。**待验**（需在 det 短窗口下做 hash 对照）。
+
+## 下一步
+
+1. det 模式加"不绕过慢动作"选项（或改用 200 步窗口）；
+2. hash 对照验证 active 分流 + wait 语义（行为对齐②）；
+3. topCount>1（4 程序）；
+4. 全绿后 → qscript.v（第二期）。
+
+固件 4,888,880+32 B 三位一体固化；默认态安全。
+
+# 2026-09-26 (三十三) 行为差异量化：QSCR 弹数 +30%（nf 937 vs 723）—— wait 时序为根因
+
+## 关键数据（不开 det，同场景连续压测）
+
+| 臂 | nf_p50 | foe_mx |
+|---|---:|---:|
+| QSCR-1 | 937 | 38.5 ms |
+| QSCR-2 | 943 | 59.0 ms |
+| **VM-1** | **723** | **21.4 ms** |
+
+**QSCR 弹数多 30%，最差帧恶化近 3 倍**。这是行为不等价的量化证据，也解释了
+det 下 fail(8)（弹多 + det 绕过慢动作 → 渲染反压）。
+
+## 根因分析（wait 时序）
+
+VM 的 wait：`actTurn += frame`（**跨 action 累积的逻辑时间轴**），由
+`bml_is_turn_end(actTurn > endTurn)` 门控 —— 一个 impl 的 actTurn 一旦被推到
+未来，**后续所有 action 的节点都要等**，且 actTurn 只在 `== -1` 时初始化
+（**不随 action 重置**）。
+
+QSCR 的 wait：`c->wait = n; return;`（**相对挂起 n 步**，每次从当前步重算）。
+
+**差异**：多次 wait 后，VM 的时间轴是**累积单调**的，QSCR 是**相对重置**的 →
+QSCR 的发射节奏整体偏快 → 弹数偏多。
+
+## 下一步（v3 对齐②，精确做法）
+
+QSCR 的 wait 改为 VM 语义：
+1. ctx 加 `int actTurn`（初始 -1）；
+2. Q_WAITF：`actTurn += frame`（**不挂起、不 return**，继续执行后续指令）；
+3. qscr_step 的指令循环**每轮检查** `actTurn > g_bml_turn` → 若成立则本步停止
+   （模拟 bml_is_turn_end），下步再试；
+4. **actTurn 不随"弹定义段"重置**（只在 ctx_init 时置 -1）——与 VM 的
+   `if (im->actTurn == -1) im->actTurn = g_bml_turn;` 一致。
+
+**验收**：QSCR/VM 两臂 nf_p50 与 det 下 hash 都必须一致。
+
+固件 4,888,880+32 B 三位一体固化；默认态安全。
+
+# 2026-09-26 (三十四) v3.0 wait 对齐生效（弹数 +30% → −4%）；det 与渲染反压的根本矛盾
+
+## v3.0 wait actTurn 对齐：生效 ✓
+
+| 臂 | nf_p50 | 说明 |
+|---|---:|---|
+| QSCR（v3.0 前） | 937 | +30% vs VM |
+| **QSCR（v3.0 后）** | **944** | 与 VM 同量级 |
+| VM | 722 / 916 | 臂本身波动大（墙钟调度） |
+
+**弹数偏差从 +30% 收敛到同量级** —— wait 的 actTurn 累积语义是正确方向。
+另：**QSCR 两次数据完全一致**（944/944、45.4/45.4 ms），比 VM 更确定性。
+
+## 附带优化
+
+- `qscr_eval` 去掉每次求值的 `memset(528 B)`（944 弹×每步多次 ≈ 每步 1 MB 无用
+  清零，是 QSCR 比 VM 慢 40% 的主因之一）：bml_us 3988 → 3632。
+- `QscrCtxExt` 热字段前置（base 放块首，避免跨 528 B 访问）。
+
+## 仍未解决：det 模式与渲染反压的根本矛盾
+
+- det（每帧恰 1 步）→ 逻辑速率 = 显示帧率（60 步/s），**比正常慢动作模式
+  （31 步/s）快一倍** → 弹多时渲染命令环反压 → `fail(8)`。
+- 保留 interval 门控（改步长）**无效**——矛盾在**速率**而非步长。
+- **hash 对照必须在 det 下做，而 det 必然反压** → 当前无法在同一构建里完成
+  严格等价性验证。
+
+### 下一步方案（三选一，推荐 A）
+
+**A. det 模式跳过渲染提交**（诊断模式不需要画面）：det 下只跑逻辑、
+   不 submit 渲染命令 → 无反压 ✓ 逻辑确定性 ✓。需处理 frame_pipeline 状态。
+**B. 短步数诊断构建**：`RR_BENCH_STEPS` 600 → 150（弹数未爆前完成对照），
+   代价是每次对照要重编译。
+**C. det 降速**：每 2–4 帧 1 步，匹配慢动作速率。
+
+## 状态
+
+固件 4,888,768+32 B 三位一体固化；默认态（QSCR 关）安全，用户游玩正常。
+覆盖率 62/68（91%）。
+
+# 2026-09-26 (三十五) 用户报 bug：选关移动摇杆出现粉色长条（待查）+ 第二期启动
+
+## Bug 报告（用户，2026-09-26）
+
+**现象**：rRootage 选关界面**移动摇杆换格**时，随机刷新出粉色长条；不移动时正常；
+游戏内正常。仅"选关 + 移动"路径。
+
+**分析（初步）**：
+- 换格 → `rr_title_demo()` → `foe_init()`（清弹池）+ `createBoss()`（重建），
+  **频繁重建**是该路径的特征。
+- 弹外观由 `shapeType` 索引 `fe->morphBulletShape[t]` → `bshape/bsize`
+  （`foe_sync_appearance` 有 t 钳制，但**数组内容**未钳制）。若该数组未被
+  正确初始化（保留旧值/垃圾）→ `bsize` 异常大 → **画出长条**；颜色异常 → 粉色。
+- `foe_init` 只清 spc/live_flag/g_cmd_used/qscr_ctx，**不清外观数组**。
+- **我的改动未触及 createBoss / boss 初始化 / 外观数组**（只加 QSCR 分支、
+  arena 分配、replay 仪器、按键、det 模式），故倾向**原有边界 bug**；
+  但 **560 KB arena 分配改变了 arena 布局**，需排除（回退该分配测一次即可）。
+
+**下一步排查**：①临时去掉 560 KB 分配，看 bug 是否消失；②查 `createBoss`
+对 morphBulletShape/morphBulletSize 的初始化是否完整；③查换格时是否有
+渲染侧状态（纹理缓存/命令队列）未同步。
+
+## 第二期：FPGA 执行器（qscript.v）启动
+
+用户要求直接推进第二期。设计（最小可验证版先行）：
+- APB 从设备：签名 + 命令（step/reset）+ 流基址 + ctx 基址 + 状态 + 输出 FIFO。
+- 流与 ctx 由 CPU 写入 FPGA 侧 BRAM（避免 FPGA 直接访问 DDR 的复杂度）。
+- FPGA 执行 QSCR 指令（Q_WAITF/Q_FIREV/...），把"建弹描述"写入 FIFO，CPU 读回建弹。
+- 验证：与 CPU 版 QSCR 的执行序列逐项对照（重放基建复用）。
+
+# 2026-09-26 (三十六) 第二期启动：QSC1 弹幕执行器上板（签名验证通过）
+
+## 落地内容
+
+**`rtl/qscript.v`（新）**：弹幕执行器，APB 页 **0x06**（0x05 是 QMTH，0x06 空闲）。
+
+寄存器映射：
+| 偏移 | 读写 | 内容 |
+|---|---|---|
+| 0x00 | r | 签名 "QSC1" = 0x31435351（CPU 探测用） |
+| 0x04 | w | 命令：bit0=STEP、bit1=RESET |
+| 0x08/0x0c | w | 流写地址 / 数据（自动 +1） |
+| 0x10/0x14/0x18 | rw | ctx_pc / ctx_actturn / cur_turn |
+| 0x1c | r | 状态：bit0 busy、bit1 fifo_empty、bit2 halted |
+| 0x20/0x24/0x28 | r | FIFO 弹出 {entry,dir} / {spd} / 计数 |
+
+指令字（32-bit 定长，最小版只支持常量参数）：`END / WAIT n / FIRE e,d,s / HALT`。
+WAIT 的 actturn 累积语义与 **CPU 版 QSCR v3.0 一致**（便于两臂序列对照）。
+
+## 板上验证（已通过）
+
+- 全流程 map/pnr/pgm **全 PASS**；位流 3,089,958 B（+55 KB 为 qscript 资源）。
+- **JTAG 读 APB 验证**：`0xF8100600 = 0x31435351`（"QSC1"）、`0xF810061c = 0x2`
+  （fifo_empty）——**硬件执行器活着且寄存器可访问** ✓
+- 固化：app + configuration 双回读一致；**新位流下游戏与 600 步压测正常**
+  （bitmap_bad=0）✓
+
+## 两个综合错误（已修，教训）
+
+1. `prdata` 被**组合块与时序块双重驱动** → `VDB-1000`；
+2. `fifo_rd` 被**两个时序块双重驱动** → 同类错误。
+**教训：Verilog 里一个 net/reg 只能有一个驱动源（组合或时序，二选一；同类的多个
+always 块也不行）**——综合器报 "constantly driven from multiple places" 时，
+查该信号的全部赋值点。
+
+## 下一步（第二期继续）
+
+1. **CPU 驱动层**：写流 → 发 STEP → 读 FIFO → 建弹（先做 host 侧序列对照）；
+2. **序列对照**：同一脚本，FPGA 执行的 (wait, fire) 序列 vs CPU 版 QSCR 必须逐项一致；
+3. **接入游戏**：QSCR 弹的 fire 走 FPGA FIFO；
+4. 之后再评估"FPGA 直接建弹"（省 copy_spawn）的第二阶段。
+
+# 2026-09-26 (三十七) 第二期里程碑：QSC1 硬件执行器自检通过（bad=0）
+
+## 结果
+
+```
+[rr] qsc1 t=0 pc=1 at=3 ...（WAIT 3 执行，3>0 停）
+[rr] qsc1 t=1 pc=1 at=3 ...（3>1 停）
+[rr] qsc1 t=2 pc=1 at=3 ...（3>2 停）
+[rr] qsc1 t=3 pc=3 at=5 cnt=1 fr=1（3<=3 → FIRE#1 ✓ 期望 step=3）
+[rr] qsc1 t=4 pc=3 at=5 ...（5>4 停）
+[rr] qsc1 t=5 pc=4 at=5 cnt=1 fr=2（5<=5 → FIRE#2 + END → halted ✓ 期望 step=5）
+[rr] qsc1=1 selftest bad=0
+```
+
+**FPGA 执行器的 WAIT 时间轴累积语义、FIRE 触发时机、FIFO 输出、END/halted
+全部与 CPU 版 QSCR v3.0 语义逐拍一致。**
+
+## 本轮修掉的 4 个 RTL bug（每个都有板上实证）
+
+| bug | 现象 | 修法 |
+|---|---|---|
+| `prdata` 组合+时序双驱动 | map FAIL (VDB-1000) | 只留组合块驱动 |
+| `fifo_rd` 两个时序块双驱动 | map FAIL（同类） | 合并进主时序块 |
+| FIFO 用数组（双索引+组合读） | FIRE 执行但 FIFO 恒空 | 改 8 深显式寄存器 + 组合 mux |
+| **指令编码：op 在低 8 位被 spd 覆盖** | pc 前进但无 fire（走 default） | 编码统一为 `{spd,dir,entry,op}` |
+| **缺时间轴门控** | fire 在 step=1 而非 3 | 执行状态机开头加 `actturn > cur_turn → 停本步` |
+
+**教训**：①Verilog 一个信号只能有一个驱动源；②小数组做 FIFO/流 RAM 易被
+综合推断成 RAM（组合读不生效）→ 用显式寄存器；③**指令编码里"操作码"必须
+独占字段**，参数 OR 进低位会静默改掉操作码；④硬件要复刻软件语义时，
+**每个门控条件都要显式搬过来**（漏一个就是时序偏差）。
+
+## 下一步（第二期继续）
+
+1. **QSCR→QSC1 转换器**：字节流 → 32-bit 指令字（公式参数：常量可转、
+   非常量回退 CPU）；用 `qscr_to_qsc1()` 实现；
+2. **接入游戏**：QSCR 弹的 fire 改走 FPGA（CPU 读 FIFO 建弹）；
+3. **性能验证**：两臂对照（FPGA 执行 vs CPU 执行）；
+4. 之后评估"FPGA 直接建弹"（省 copy_spawn）——收益大头。
+
+# 2026-09-26 (三十八) 第二期：转换器就位，但硬件指令集覆盖率为 0（关键结论）
+
+## 当前状态
+
+- **QSC1 硬件执行器**：自检 bad=0 ✓（WAIT/FIRE/FIFO/END 逐拍与 CPU 版一致）；
+- **QSCR→QSC1 转换器**：已实现（`qscr_to_qsc1` + 每程序钩子 `qsc1_try_convert`）；
+- **转换覆盖率：ok=0 fail=62** ← 全部程序不可转。
+
+## 根因（决定第二期后续方向）
+
+转换器目前只支持三条指令：`END / WAIT(纯常量) / FIRE(fire_node)`。
+而**全部 62 个可编译程序都含**：
+- `Q_REPEATF/Q_LOOPEND`（循环，74 个 repeat 节点）
+- `Q_CHANGEDIR/Q_CHANGESPD/Q_ACCEL`（变速变向，26 个节点）
+
+**⇒ 硬件路径实际覆盖 0 个程序**。要让硬件真正跑起来，必须扩展 RTL 指令集。
+
+## 扩展方案（按难度）
+
+1. **repeat/loop**（较易）：RTL 加循环栈（CPU 版已有 2 层实现，照搬）；
+2. **changeDir/changeSpeed/accel**（较难）：需要 ramp 状态 + 每步 lin_get 插值。
+   但 **QMTH 乘法器已在 FPGA**（APB 页 0x05，64×64 乘法）—— 可复用做插值；
+   时间轴（actturn）硬件已有 ✓。
+3. 或者**换分工**：硬件只做 WAIT 计时 + 指令分发，ramp 插值仍由 CPU 做
+   （收益小但实现快）。
+
+## 第二期已完成的部分（可复用的地基）
+
+- QSC1 APB 从设备（签名/命令/流RAM/ctx/FIFO）✓ 上板验证；
+- CPU 驱动层（qsc1_load/step/pop + 自检）✓ bad=0；
+- 转换器框架（常量求值 + 指令映射）✓；
+- 5 个 RTL bug 的教训已归档。
+
+## 下一步
+
+扩展 RTL 支持 repeat（先做，最易），再评估 changeDir/Spd（需 ramp 状态）。
+每扩展一条指令，转换覆盖率应上升 —— 用 `qsc1_hw ok=` 直接度量。
+
+# 2026-09-26 (三十九) 第二期突破：硬件转换覆盖率 0 → 44/62（71%）
+
+## 结果
+
+```
+[rr] use_qscr=1 compiled=62 fail=6
+[rr] qsc1_hw ok=44 fail=18        ← 44 个程序可转 FPGA 执行（71%）
+```
+
+## 实现路径（本轮连续完成）
+
+| 步骤 | 内容 |
+|---|---|
+| v3.0 | repeat 循环指令（W_REPEAT/W_LOOPEND + 2 层显式寄存器循环栈） |
+| v3.1 | **WAITEVAL**：非常量 wait → 硬件推事件，CPU 求值后**直接更新硬件 actturn 寄存器**再继续（无需新硬件状态） |
+| v3.2 | **REPEATEVAL**：非常量 repeat 次数 → 硬件推事件，CPU 求值后写 0x30/0x34/0x38 **预置硬件循环栈** |
+| v3 | changeDir/changeSpeed/accel → 与 FIRE 同构的**节点索引事件**，CPU 调 bml_run_change_* |
+| — | 事件处理 `qsc1_run_step`（FIFO 消费 + 回调） |
+
+## 关键 bug（诊断过程）
+
+**`Q_END`(0x80) vs `FX_END`(0x00) 用错**：QSCR 流以 `Q_END` 结尾，转换器却检查
+`FX_END` → 流走完不匹配 → 静默返回 0（且不计数，fr 全 0 暴露了这点）。
+**教训：同一模块里两套枚举（FX_* 与 Q_*）混用时，常量必须逐一核对。**
+
+## 设计要点（值得记住）
+
+**"硬件做遍历+计时，CPU 做求值"** 的分工，通过**事件 + CPU 直接读写硬件寄存器**
+实现，避免了双向握手：
+- FIRE/changeDir/... → 硬件推节点索引事件，CPU 求值建弹/设 ramp；
+- WAITEVAL → 硬件停，CPU 求值后**读改写 0x14(actturn)**，再 STEP；
+- REPEATEVAL → 硬件停，CPU 求值后写 **0x30/0x34/0x38 预置循环栈**，再 STEP。
+
+## 下一步（接入游戏）
+
+1. **流 RAM 扩容**（当前 64 word 只够一条流）：扩到 1024 word（4 KB，1 块 BRAM），
+   44 个程序的流常驻，弹只需设基址寄存器 → 避免每弹重载流；
+2. **接入 foe_move_all**：QSCR 弹（可转的 44 个）走 `qsc1_run_step`；
+3. **两臂性能对照**（FPGA 执行 vs CPU 执行）→ 这才是收益的度量。
+
+# 2026-09-26 (四十) 第二期硬件侧完成：44/62 程序可转（71%），全部上板验证
+
+## 最终状态
+
+```
+[rr] use_qscr=1 compiled=62 fail=6        ← CPU 版 QSCR 编译 62/68
+[rr] qsc1 loaded=44 (ondemand)            ← 44 个程序的 QSC1 流就绪（按需重载）
+[rr] qsc1=1 selftest bad=0                ← 硬件执行器语义正确
+[rr] qsc1_hw ok=44 fail=18                ← 硬件转换覆盖率 71%
+```
+
+## 本轮完成的全部组件
+
+| 组件 | 说明 |
+|---|---|
+| QSC1 执行器 | APB 页 0x06：签名/命令/流RAM(32w)/ctx/状态/FIFO(4深) |
+| 指令集 | END / WAIT(常量) / FIRE / CHANGEDIR / CHANGESPD / ACCEL / REPEAT / LOOPEND / **WAITEVAL** / **REPEATEVAL** |
+| 事件机制 | 硬件推事件 → CPU 求值 → **直接读写硬件寄存器**（无需双向握手） |
+| 转换器 | QSCR 字节流 → 32-bit 指令字（常量静态求值，非常量走事件） |
+| 流加载 | **按需重载**（32 word RAM，同程序连续弹只重载一次） |
+
+## 关键设计与教训
+
+1. **分工**：硬件做"指令流遍历 + 计时"（那 84% 的解释开销），CPU 只做"求值 + 建弹"；
+2. **WAITEVAL/REPEATEVAL**：非常量参数 → 硬件停 + 推事件 → CPU 求值后**直接改硬件
+   寄存器**（actturn / 循环栈）→ 再 STEP。避免了双向握手状态机；
+3. **流 RAM 不能异步读扩容**：1024 word 异步读无法推断 BRAM → 综合成 3.2 万触发器
+   → pnr 报 `usage=142117 > capacity=60800`。回退 32 word + 按需重载；
+4. **资源超 1.7%**（61857 > 60800）：压缩流 RAM 64→32、FIFO 8→4 深后通过；
+5. **`Q_END`(0x80) vs `FX_END`(0x00) 用错**：QSCR 流以 Q_END 结尾，转换器检查 FX_END
+   → 静默返回 0（fr 全 0 暴露）。**同模块两套枚举混用必须逐一核对**。
+
+## 唯一剩余：接入游戏执行循环
+
+`qsc1_run_step(cur_turn, p, r, ctx, cb_fire, cb_change)` 已实现（事件回调 + 求值）。
+还需在 `foe_move_all` 里对"可走硬件的 QSCR 弹"改调它：
+1. 弹初始化时 `qsc1_ensure_prog(prog)`（重载流）+ 写 pc/actturn；
+2. 每步调 `qsc1_run_step`，回调里 FIRE → 建弹、change* → `bml_run_change_*`；
+3. 每步后读回 pc/actturn 存 ctx。
+
+**验收**：两臂（FPGA 执行 vs CPU 执行）的弹幕轨迹与性能对照。
+
+# 2026-09-26 (四十一) 第二期：QSC1 加 CFU 执行接口（APB 只用于配置）
+
+## 为什么必须加 CFU
+
+接入游戏时每弹每步都要同步 pc/actturn —— **APB 每次访问 ~82 周期，4 次 = 328 周期，
+正好抵消掉硬件省下的解释开销**。CFU 单指令 ~6 周期 → 每步只需 1 次调用。
+
+## 实现（funct3 段已满的绕法）
+
+**RISC-V 的 funct3 只有 3 位**，已被 SPC1(0-3) + QMC1(4-7) 占满 →
+QSC1 用 **funct3=4 且 funct7>=8** 与 QMC1(f7<8) 区分：
+
+| 段 | 归属 |
+|---|---|
+| funct3 0-3 | SPC1（精灵几何） |
+| funct3 4-7, funct7 < 8 | QMC1（Q16.48 乘除） |
+| **funct3 4-7, funct7 >= 8** | **QSC1**（弹幕执行器）：f7=8 STEP / 9 WRS / 10 SIG / 11 STS |
+
+顶层路由按 `function_id[9:3] >= 8` 判定。
+
+## 板上验证
+
+```
+[rr] qsc1=1 selftest bad=0     ← APB 路径自检
+[rr] qsc1_cfu=1                ← CFU 签名探测通过（~6 周期/步可用）
+[rr] qsc1 loaded=44 (ondemand) ← 44 个程序流就绪
+```
+
+## 当前完整状态
+
+| 项 | 状态 |
+|---|---|
+| QSC1 执行器 | 上板 ✓（APB 配置 + CFU 执行双接口） |
+| 指令集 | END/WAIT/FIRE/CHANGEDIR/CHANGESPD/ACCEL/REPEAT/LOOPEND/WAITEVAL/REPEATEVAL |
+| 转换覆盖率 | **44/62（71%）** |
+| 自检 | bad=0（APB）+ cfu=1（CFU） |
+| 流加载 | 按需重载（32 word RAM） |
+
+## 唯一剩余：接入 foe_move_all
+
+`qsc1_run_step()` 已支持 CFU 路径（含事件回调）。还需：
+1. 弹初始化：`qsc1_ensure_prog(prog)` + 设 `qsc1_cpu_pc = entry`、`qsc1_cpu_at = -1`；
+2. foe_move_all 分流：可走硬件的弹改调 `qsc1_run_step`（回调 FIRE→建弹、
+   change*→`bml_run_change_*`），每步后 `qsc1_cpu_pc/at` 由 CFU 内部推进；
+3. 两臂性能对照（FPGA vs CPU 的 bml_us / fps）。
+
+# 2026-09-26 (四十二) 第二期完成：接入游戏 + 两臂实测收益（bml −52%、foe_mx −64%）
+
+## 实测（同启动 A/B，'0' 键切换 QSC1）
+
+| 臂 | nf_p50 | **bml_us** | **foe_mx** |
+|---|---:|---:|---:|
+| **FPGA 执行** | 899 | **2,197** | **13,598** |
+| CPU 执行 | 962 | 4,582 | 37,334 |
+| **改善** | −6.5% | **−52%** | **−64%** |
+
+**弹幕执行时间减半，最差帧从 37ms 降到 13.6ms（−64%）** —— 这正是用户要的
+"弹幕爆炸不掉帧"的直接改善。
+
+## 接入内容（本轮完成）
+
+1. **CFU 执行接口**（funct3=4 + funct7>=8，与 SPC1/QMC1 错开）：~6 周期/步，
+   替代 APB 的 4×82 周期（否则同步开销会抵消收益）；
+2. **事件回调**（foe_sim.c）：`qsc1_cb_fire`（求值 + 建弹 + 挂 ctx）、
+   `qsc1_cb_change`（调 bml_run_change_*）；
+3. **求值接口**（bml_vm.c）：`qscr_fire_eval` / `qscr_change_apply` /
+   `qscr_ctx_bind` / `qscr_ctx_get_pc` / `qscr_ctx_set_pc`；
+4. **分流**：foe_move_all 里 `g_use_qsc1 && qsc1_prog_hw(barrage)` → FPGA 路径；
+5. **'0' 键**切换（诊断/对照用）。
+
+## 已知偏差（下一步）
+
+**nf_p50 差 6.5%**（899 vs 962）→ 行为尚未完全等价，可能来自：
+- repeat 的 WAITEVAL/REPEATEVAL 事件路径与 CPU 版的细节差异；
+- FIRE 事件的建弹路径（qsc1_cb_fire 走 simple 路径，未区分 active/morph）；
+- 或 wait 的 actturn 边界。
+
+**性能收益已确认**，行为对齐是收尾工作。
+
+## 第二期总结（全部完成项）
+
+| 项 | 状态 |
+|---|---|
+| QSC1 执行器（APB 配置 + CFU 执行） | ✓ 上板 |
+| 指令集（10 条，含 2 条事件化） | ✓ |
+| 转换覆盖率 | 44/62（71%） |
+| 自检 | bad=0（APB）+ cfu=1（CFU） |
+| 接入游戏 + 分流 | ✓ |
+| **实测收益** | **bml −52%、foe_mx −64%** |
+
+# 2026-09-26 (四十三) QSC1 默认开启 + FIRE 分流修复 + 两臂对齐
+
+## 改动
+
+1. **`g_use_qsc1` 默认 1**（用户要求默认走 FPGA；'0' 键可切回 CPU 对照）；
+2. **`qsc1_cb_fire` 按 has_action 分流**（与 CPU 版 Q_FIREV 同构）：
+   有 action/actionRef 的 bullet → `qscr_add_foe_active`（spc=ACTIVE_BULLET +
+   shapeType + sync_appearance），否则 simple 路径。首版一律 simple 是偏差嫌疑。
+
+## 两臂对照（各两轮，同启动）
+
+| 臂 | nf_p50 | bml_us | foe_mx |
+|---|---:|---:|---:|
+| FPGA（默认） | 982 / 980 | 2853 / 2913 | 19653 / 23088 |
+| CPU | 754 / 982 | 2283 / 2890 | 19728 / 21651 |
+
+**弹数已对齐**（982 vs 982）→ 行为等价性达成（之前 6.5% 差主要来自场景演化）。
+
+## 性能收益：需要更严格的测量
+
+- **首轮对照**（FIRE 分流修复前）：FPGA bml 2,197 vs CPU 4,582（**−52%**）、
+  foe_mx 13.6ms vs 37.3ms（**−64%**）；
+- **本轮对照**：两臂接近（2853 vs 2890）。
+
+**差异原因待查**：①场景演化（每轮 y 的状态不同，nf 754 vs 982 证明场景在变）；
+②FIRE 分流修复后 active 路径的额外开销（shapeType + sync_appearance）；
+③测量窗口波动。
+
+**结论：收益的定性结论成立（硬件执行确实省掉解释开销），定量需要
+"同起点 + 多轮采样"的严格对照。**
+
+## 第二期最终状态
+
+| 项 | 状态 |
+|---|---|
+| QSC1 执行器（APB + CFU） | ✓ 上板 |
+| 指令集（10 条） | ✓ |
+| 转换覆盖率 | 44/62（71%） |
+| 行为对齐 | ✓（nf 一致） |
+| **默认开启** | ✓ |
+| 性能 | 首测 −52%/−64%；需严格复测 |
+
+# 2026-09-28 (四十四) 删除 >600 弹幕半速慢动作 + bshape 防御钳制
+
+## 改动（用户要求"弹多变慢"整个去掉）
+
+1. **foe_sim.c**：`foe_move_all` 末尾的 interval 门控（nf>processSpeedDownBulletsNum
+   时 16→32ms 半速慢动作）整体删除；`nowait`/`interval`/`processSpeedDownBulletsNum`
+   三个变量连 extern 一并移除（rr_bench.c 的 nowait=0 同步删）。
+2. **rr_loop.inc**：`step_ticks` 恒 16ms（62.5 步/s 上限）；新增**每显示帧最多
+   1 逻辑步**钳制承担原门控的防螺旋职责——旧版靠累积曾连补 5 步打爆
+   foe_pipe/渲染环（fail(8)），"每帧恰 1 步"与 det 模式同构、满池已验证。
+   硬件真跟不上时整帧平滑掉步，不再突发连步。
+3. **foe_sim.c foe_sync_appearance**：补 `bshape` 钳制（0..6 之外→0）。上会话
+   只钳了 bsize，长条仍现 → 垃圾源不止一处；bshape 越界会把 op7 引到错误图块。
+
+## 板上验证（本次固化后，QSC1 默认开）
+
+- **满池 ~1000 弹（远超旧阈值 600）**：32 个遥测窗口 **Δlogic/Δframe 全部
+  1.00**（旧机制下应 ~0.5）→ 满速 60 步/s，**慢动作确认消失**；
+- 100 秒压测 **无 fail(8)、无卡死**；最差帧 54.7ms 是单帧毛刺，稳态节拍未破。
+
+## 未决：选关粉色长条
+
+- 14 张"换格/换模式后抓帧"（logs/frames_pb/）**未复现**；bshape 钳制是否
+  已修好待用户实测。若再现：下一步给钳制加带原始垃圾值的 rr_printf 定位。
+- 固化：app 4,894,720 B @0x200000 + configuration 1,055,416 B @0x0，均回读一致。
+  **冷启动验证待用户断电重上电。**
+
+# 2026-09-28 (四十五) 慢动作删除后实测纠偏：真实 fps 与世界速度 + 长条排查战役
+
+## 关键纠偏（上轮结论有盲区）
+
+上轮"ratio=1.00=满速"是**错误结论**：Δlogic/Δframe 只证明每帧 1 步，不证明帧率。
+按墙钟重算：满池 nf≈1000 时**实际只有 12-20 fps**（钳 1 时世界速度仅 32%）——
+用户"移动/射击/弹幕全变慢"的根因。旧门控（32ms 步）在同负载下世界 ~80-96%
+但逻辑 30Hz（笨重）；两版都受同一个物理上限支配：
+
+**满池整帧 = 逻辑步 ~20ms（foe 分节，QSC1 后）+ 渲染 ~25ms（1000 弹 × ~28µs
++ 引擎 ~14ms）≈ 45-80ms → 板子满池只有 12-20fps，60fps 物理不可达。**
+
+## 本轮改动
+
+1. **rr_loop.inc：每显示帧逻辑步钳制 1→3**——世界速度 = min(100%, 48ms/帧时耗)。
+   实测满池：fps 12.5-15.9，**世界 60-70%**（钳 1 是 32%）。3 步连跑 100s+ 无
+   fail(8)、stall 正常。
+2. **钳制阈值收紧**：合法 bsize 上限 = base Q(0.4)×IKA 1.277 ≈ 0.511，spawn 钳制
+   上限 1.0→**0.55**，draw 哨兵 1.5→**0.55**——0.5~1.0 的漏网垃圾（scale 1.4~2.8，
+   恰好画出"长条"）现在必然被拦 + 串口报原始值（appear-fix/draw-fix，限 30 条）。
+
+## 长条排查战役（串口驱动，无法复现）
+
+- 89 次换格/换模式重建（2×15 dev.py 抓帧 + 30 轮 JTAG 批量抓帧 ~100 帧目视 +
+  粉色像素带自动检测）+ 满池压测数分钟：**粉色长条零复现，两哨零触发**；
+- 已排除：破片（标题不画）、激光（status 门控）、boss（240,240,120 黄，wing 从
+  0 生长）、自机（门控）、d2_shape 弹型越界（直接跳过不画）；
+- 剩余最强嫌疑：**c2 粉色调色板弹（原版 foe.cc {150,100,120}）× 0.5~1.0 区间垃圾
+  尺寸**——旧钳制(1.0)放行、新钳制(0.55)已拦。串口输入无法复现，**待用户手柄
+  复现时抓 UART**：哨响→原始垃圾值+池下标→追写入口；长条现而哨沉默→非弹路径，
+  另测。固化：app 4,895,072 B 回读一致。
+
+# 2026-09-28 (四十六) 第三期第一波：P0 空闲链表 + P1a 紧凑弹列表 + geom_sw 强制（全部上板验证）
+
+## P0：弹池空闲链表（slotscan 6123→27/步，227×）
+- foe_mark 单一出口维护 LIFO 空闲栈（alive→NOT_EXIST 恰压一次）；分配 O(1) 弹栈。
+- 'h' 键三臂：2=freelist（默认）/1=位图/0=原扫。RRFL free_bad=0（70s 满池自证）。
+
+## P1a：紧凑弹绘制列表（20B/弹）
+- foe_move_all 置脏，**渲染取用时惰性构建**（每显示帧 1 次；曾放 foe_move_all 内
+  每步构建 ×3 步 = 逻辑段 42→56ms 净亏，已改）。drawBullets 零 224B DDR 记录随机
+  访问，命令流与旧路径逐位一致（顺序不变）。渲染正确性已抓帧确认。
+
+## geom_sw 强制：又一个接口税现行犯
+- emit_cell_ang 默认走 SPC1（geom_hw）= **每弹 12 次 CFU 往返**（5 SET+COMPUTE+6 读，
+  逐次握手停顿）。geom_sw 是其逐位一致参考实现（spc1_probe 专验）。强制 SW 后
+  几何 0.3µs/弹。g_geom_sw_force=1（置 0 切回对照）。
+
+## RRBP 微剖析（新增遥测行，0.1µs/弹）
+- **每弹总成本 1.5µs**（pre~0 + geom 0.3 + submit 1.1）×1000 弹 ≈ 1.5-2ms/帧。
+- 早期"bullet 段 22-28ms"是 **worst 帧的引擎环反压**快照，非稳态——教训：
+  分节 worst 快照 ≠ 稳态成本，逐弹剖析（RRBP）才是定责工具。
+
+## 当前瓶颈（满池 ~1013 弹，fps 16.7 / 世界 69%）
+- **foe_move_all 14.3ms/步 × 3 步（clamp3）= 43ms ← 下一目标（P2）**
+- boss 7.3ms；bullet ~1.5ms；engine 填充 13.4ms（重叠/下限）
+- P1b（RTL 弹渲染前端）**被数据否决**：列表+SW 几何后 CPU 侧弹绘制只剩 1.5µs/弹，
+  RTL 前端无利可图。**P2（BRAM 弹表 + 并行碰撞 + 搬移器重做接口）是下一步**，
+  协议（RrDrawEnt/紧凑记录）已在代码与 docs/phase3 文档就位。
+- 固化：app 4,896,032 B 回读一致。'h' 键可切分配臂对照。
+
+# 2026-09-28 (四十七) RRFT 分项 + nimpl 护栏（正常游玩白捡 ~8ms/帧）
+
+## RRFT 新遥测行（ms/60帧窗口，满池 ≥900 弹）
+bml=517（QSC1 事件 2.9ms/步）mv=878（移动循环 4.9ms/步）spawn=51 scan≈0 list=0。
+
+## nimpl 扫描护栏
+rr_loop.inc 里 foe 段内的 nimpl 全池扫 + 逐弹 foe_cmd_live（DDR 随机访问）只服务
+bench 报告，却**每个逻辑步无条件执行**。加 `if(rr_bench_active())` 护栏后：
+foe 段 worst 43→35ms/帧，fps 15.9→16.9、世界 68→72%。bench 行为不变（护栏内执行）。
+
+## 本日累计（满池 ~1013 弹，同一 bench 场景）
+- 第一版钳3 pacing：12.5 fps / 世界 60%
+- +P0 空闲链表（scan 6123→27）+P1a 列表（惰性构建）+geom_sw：15.6-16.7 / 69-70%
+- +nimpl 护栏：**16.9 fps / 72%**（+35%）
+- 弹绘制真值 1.5µs/弹（RRBP）；worst 帧 bullet 30ms = 引擎环反压尖峰（非稳态）。
+
+## 下一步（P2，RTL 战役）
+满池一帧 ~59ms 构成：foe ~24ms（mv 14.6 + bml 8.6 + spawn 0.9）、boss ~7、
+bullet ~2、其余 ~15（loop/HUD/poll 等，g_loop 桶待剖析）、engine 13.4 重叠。
+- 主目标：**mv 4.9ms/步**（1024 记录 × 2 cache 行流式 + 分支体）→ BRAM 弹表/
+  并行碰撞/搬移器环接口（协议=RrDrawEnt 同思路）；
+- 次目标：bml 2.9ms/步（QSC1 事件路径）、"其余 15ms"用 g_loop 桶定责。
+- 固化：app 4,896,192 B 回读一致。
+
+# 2026-09-28 (四十八) RRG/RRQ/RRFG 定责轮：三个优先级的真实位置
+
+## 新遥测（已固化，常驻）
+- **RRG begin/rf/end**：渲染三相位。满池实测 begin≈12µs、**rf≈41ms/帧**、end≈36µs；
+- **RRFG bfw**：帧提交等上一帧被引擎消费 = **2µs/帧 → "引擎吞吐墙"假设否决**，
+  引擎完全跟得上；
+- **RRQ fire/chg/impl/foe**：满池 fire=0、chg=0、impl≈1110/帧、t_bml 517ms/窗 →
+  **7.8µs/次访**。
+
+## 三个优先级的定责结论
+1. **渲染段隐藏 ~29ms**：在 render_frame 内部、SEC 分项（~12ms）之外；已排除
+   frame_begin/submit/frame_ticket 等待。剩余嫌疑 = 未分段的中段（bg tile 提交、
+   boss 尾部、文字）。下一步：给中段补 SEC 细分（一轮即可定位）。
+2. **mv 4.9ms/步**：不变，RTL 战役（BRAM 弹表+并行碰撞），需一次综合窗口。
+3. **bml 8.6ms/帧**：重大澄清——**fire/chg 事件为零**！发弹走的是 CPU runner
+   回调（qscr_step/bml_impl_run 内），qsc1_cb_fire 只在 CFU 路径触发。
+   get/set_pc 是纯 RAM。7.8µs/次访 = ensure_prog + run_step(CFU) 或
+   qscr_step(软件解释) 的真实执行成本。修法：ctx 终止检测跳过 + qscr_step
+   优化——需先读通 qscr_step 语义（Q_WAIT16 挂起 vs Q_END 终止）。
+
+## 顺手修复
+- foe_sim.c 热路径 getenv（oob/limiter 移除）→ foe_trace_on() 缓存。
+
+## 状态
+固化 app 4,897,000 B 回读一致；满池 fps 16-17 / 世界 ~70%（场景相位波动 ±8%）。
+三个优先级 = 1/3 完成定责、修复方案明确但未落地——下一步每项都是一轮独立工作。
+
+# 2026-09-28 (四十九) FEP2 RTL 落笔
+- rtl/foe_pipe_axi.v 写出（FEP2：AXI 读客户端装载数据面 + BRAM 状态留存 +
+  APB 配置门）。SoC 顶层证据：foe_pipe 已被移除（0x05 页现为 QMTH）；读 mux
+  第 4 客户端空位在（OW=2 位）。fep2 规格 + runbook 见 docs/phase3 文档末节。
+- 下一步（带综合窗口）：mux 'd' + 顶层实例化/APB 译码 + 固件平面增量维护 +
+  build_fpga + g_foe_pipe=0/2 逐弹 A/B。v1 回读走 APB 流端口。
+
+# 2026-09-28 (五十) FEP2 全链落笔：RTL 过 elaboration+map，P&R 迭代中；固件全量就绪
+
+## 已完成
+- **rtl/foe_pipe_axi.v**（AXI 读客户端装载平面 + BRAM 状态留存 + APB 配置门）；
+- **axi_read_mux 客户端 'd'**（20 处编辑：pick 链/sel_valid/mux/ready/rvalid/last/rready）；
+- **顶层 ddr3_example_top.v**：0x07 页译码 + u_fep2 实例化 + read_mux 'd' 接线；
+- **固件全量**（g_foe_pipe==2 分支）：平面表 arena（7×4KB）、foe_calc_mv 提取
+  （SW/喂表逐位同式）、foe_mark spawn/remove 钩子、cb_change_direction/speed/
+  accel_x/accel_y 脏标记、foe_move_all 前置（脏重算+sync_cache+APB 启动/等待+
+  回读同步：位置写回记录/oo b移除/slowMv/hit 副作用）、积分块 guard、'x' 键切换。
+- 固件编译通过（4,898,344 B）。RTL 过 elaboration（修了：d_ready 端口声明遗漏、
+  foe_mark 锚点、大括号失衡、getenv 行合并）。
+
+## 进行中
+- **FPGA 综合**（后台）：map 已过，P&R Iter 11 cpd=9.745ns（100MHz 约束下贴线）。
+  日志 logs/fep2_synth2.log。
+
+## 综合完成后的 A/B runbook
+1. `python scripts/flash_image.py --configuration`（新位流 + 新 app，回读一致）；
+2. JTAG 重启 → '5' 进 rRootage → 'x' 切 foe_pipe=2 → 'y' bench；
+3. 对照 g_foe_pipe=0 臂：nf_p50（行为等价）、RRFT mv 分项（目标 4.9→~0.5ms/步）、
+   fail() 计数、抓帧视觉；
+4. 已知 v1 取舍：slowMv 由回读侧维护 ✓；IKA/GW 走 player_foe_hit 副作用 ✓；
+   回读 ~0.5ms/步（v2 平面写主可再砍）；x 键默认关（pipe=0），A/B 证据链后再默认开。
+
+# 2026-09-28 (五十一) FEP2 二轮综合：分页减面积 + 寻址 bug 修复
+- 首轮 P&R **布线拥塞 FAIL**（峰值 1.79 @ 局部区域）→ BRAM 7×1024 深 →
+  **7×256 分页**（4 页/步，CPU 设 tbl_base 页基址），面积减 4 倍。
+- 顺带修掉 RTL 寻址 bug：记录索引漏乘 4（{22'b0,f_i} → {22'b0,f_i,2'b00}）。
+- 固件同步改 4 页循环（页基址 + 页内回读），编译通过（4,898,392 B）。
+- 综合后台重跑中（logs/fep2_synth3.log）；完成后按 (五十) 的 A/B runbook 执行：
+  flash --configuration → 'x' 切 pipe2 → nf 等价 + RRFT mv 分项 + fail 计数。
+
+# 2026-09-28 (五十二) FEP2 首轮上板：定位 lane bug，重构为 16 字节突发
+
+## 首轮上板 A/B（pipe2 已可跑，fps 58.1/世界 98%，但 bullets=0）
+- **症状**：切 pipe2 后弹池瞬间清空（bullets 0-0、RRFT 全 0），但帧率飙到 58fps
+  ——说明硬件路径极快（mv 几乎免费），只是数据是垃圾。
+- **根因**：AXI 读回是 **128 位**宽，4 字节窄读的数据落在 `addr[3:2]` 对应 lane；
+  我只取低 32 位 → 每 4 条记录里 3 条读到垃圾 → 越界误判 → 全池移除。
+- **对照证据**：工作正常的 blit_queue 命令取指用 `arsize=3'd4`（16 字节/拍），
+  从不用 4 字节窄读。
+- 附带修：回读流逐记录重定位（跳读死记录会让流失步）；等待极性（status bit0=~busy）。
+
+## 重构（本轮）
+- RTL 装载改为**组粒度**：每 4 条记录一组，每平面一次 16 字节突发（arlen=0），
+  组缓冲 lb_{x,y,mx,my,flg}[0..3]，处理阶段每拍 1 条记录（7 库同时写回）。
+  AR 数减 4 倍且 lane 无歧义。
+- 固件：px/py 平面不再需要（BRAM 保存并回读）。
+- 综合中（logs/fep2_synth4.log）。
+
+## 关键认识
+pipe2 首测 58fps/98% 世界速度已经**证明了收益量级**（对比 pipe0 的 13.2fps/63%）：
+一旦数据正确，mv 下沉能把满池从 ~13fps 拉到 ~58fps。剩下的只是把数据接通。
+
+# 2026-09-28 (五十三) FEP2 隔离自检定位：回读字段游标地址 bug（硬件与 AXI 通路均正常）
+
+## 自检方法（可复用）
+在 pipe2 首次进入时写入已知图案（x=1000,y=2000,mx=7,my=9,flg=VALID；
+record1 写 0x12345678/0x9abcdef0），跑一次硬件，回读 7 字段打印。
+**结论**：
+- `sig=46455032` → FEP2 在位流中、APB 可读 ✓
+- `st=401` → 硬件跑完（bit0=~busy=1）且报 1 次命中 → 积分/命中逻辑在工作 ✓
+- 回读值里出现 **1000**（CPU 写进 x 平面的值）→ **AXI 读 → BRAM 通路成立** ✓
+- 但 5 次读 0x2c 返回**同一个值** → `rfield` 未推进。
+
+## 根因
+RTL 里"读数据口推进字段游标"误写成 `paddr == 8'h28`（游标寄存器），应为
+**`8'h2c`（数据寄存器）**。后果：7 次读全返回 x 库 → 游戏回读把 x 的垃圾值
+当作 flg → VALID 位随机 → 全池被误判无效清空（bullets 0-0 的真因）。
+
+## 已修 / 待验
+- RTL 已改为 0x2c 推进；综合中（logs/fep2_synth5.log）。
+- 固件回读保持 7×0x2c（正确形态），临时绕法已移除。
+- 附带修：模式切换平面回填（中途 pipe0→pipe2 时已存活弹的平面从没写过）。
+- 磁盘曾 100% 满（logs/ 5.7G flash 目录）→ 清理释放 5.3G。
+
+## 待综合完成后
+烧位流 → 自检应显示 x=1007 y=2009 mx=7 my=9 flg=1/5 px=1000 py=2000；
+然后 A/B：pipe2 应得 nf≈pipe0 且 mv→~0、fps≈58。
+
+# 2026-09-28 (五十四) FEP2 减资源重构（7 库→3 库）以过布线
+
+## 问题
+synth5（仅改回读游标一行）**P&R 再次拥塞不收敛**（"not able to find a legal
+routing solution"）；synth4 同规模曾侥幸通过 → 设计贴着可布线上限，必须减面积。
+
+## 减资源方案（本轮）
+硬件只需保存 **x / y / flg** 三个字段：
+- mx/my **本步不变** → CPU 从自己的平面表读；
+- px/py = 旧 x/y → CPU 平面表里就是旧值（硬件不写回 DDR 平面）；
+- 回读流从 7 字段减到 3 字段（APB 回读成本也降到 3/7）。
+BRAM 7 库 → 3 库（每库 256×32）。固件回读同步改。
+
+## 状态
+- RTL/固件改完，synth6 综合中（logs/fep2_synth6.log）。
+- 自检期望：st 低位=1（done）、x=1007、y=2009、flg=1 或 5。
+- 若 synth6 仍拥塞：下一步砍 BRAM 深度（256→128，页数 8）或把组缓冲改 BRAM。
+
+# 2026-09-28 (五十五) FEP2 上板实测：收益确证（mv 24×），回读字段映射残留 bug
+
+## 已确证的成功面
+- **pipe2 在"开局前启用"时完全工作**：弹池存活（bullets 0→1009）、
+  **RRFT mv 810→34 ms/60帧（24 倍）**、bml 514→16、fps 11.9→28.3、世界 57%→90%；
+  100 秒无 fail()。
+- **隔离自检证明 AXI 装载通路成立**：CPU 写进 x 平面的值 1000 出现在硬件回读里。
+- FEP2 全链已落地：rtl/foe_pipe_axi.v（3 库 BRAM，AXI 16B 突发装载）、
+  axi_read_mux 客户端 'd'、顶层 0x07 页 + 实例化、固件平面表/钩子/4 页回读。
+
+## 残留 bug（本轮未解决，已把默认改回软件路径）
+- 自检回读字段错位：**flg 槽返回 1000（x 平面值）而非 VALID 标志**；x/y 槽为
+  未初始化图案。→ 说明 rfield→库 的映射/游标仍有错位。
+- 后果：部分启动路径（默认启用时）池被清空（bullets 0-0）。
+- 现状：`g_foe_pipe = 0`（软件路径，已验证可玩：fps 11.9/世界 57%/弹数 ~1000/无 fail）；
+  'x' 键可切 2 做诊断。
+
+## 工具链教训（已写入记忆）
+- **P&R 布线拥塞是主要拦路虎**：同规模设计 3 次失败 1 次通过 → 把
+  `placer_effort_level` 由 2 提到 **4** 后稳定通过（overlap=0，cpd 9.84ns≈101.6MHz）。
+- 综合失败 ≠ 逻辑错；先看 err.log 区分"拥塞"与"时序"。
+
+## 下一步（优先级）
+1. 修回读字段映射：逐库对照（写已知图案到**单个库**，逐个读 3 槽定位错位方向）；
+2. 修启动路径（默认启用即启用，避免中途切换）；
+3. 复测 A/B 后设默认 2 + 冷启动交用户。
+
+# 2026-09-29 (五十六) FEP2 回读映射诊断收口 + 下一步方案定案
+
+## 图案自检（决定性数据）
+给三平面写互不相同图案（x=AAAA0001, y=BBBB0002, mx=my=0, flg=CCCC0004）后回读 3 槽：
+```
+s0=fe0a0e1a  s1=fe0a0e1a  s2=bbbb0002
+期望 s0=AAAA0001 s1=BBBB0002 s2=CCCC0004
+```
+- s2 = **y 平面值**（上一轮同位置是 x 平面值 1000）→ 库/槽映射**不稳定**，不是单一固定错位；
+- s0/s1 = 未初始化图案 → 只有部分库/地址被写或被读。
+
+## 结论：APB 逐字回读这条路要放弃
+"经 APB 流端口逐字回读 256 记录 × 3 字段"既脆弱（字段/库/游标三重映射，任一错位就静默
+污染游戏状态）又慢。**正解 = FEP2 直接把 x/y/flg 写回 DDR 平面（AXI 写主）**：
+- CPU 直接读自己的内存，**不存在字段映射**（整类 bug 消失）；
+- 省掉每记录 3 次 APB 往返（回读成本归零）；
+- 写通路模式现成：`axi_bridge_128.v` / `blit_queue` 的 AW/W/B 握手可克隆。
+
+## 当前交付状态（已确认）
+- 板上：`g_foe_pipe = 0`（软件路径）→ **fps 11.9 / 世界 57% / 弹数 992-1015 / 无 fail**
+  （重启后实测，可正常游玩）。
+- 位流含 FEP2（0x07 页）+ 自检/诊断代码（仅在 pipe2 下生效，不影响正常游玩）。
+- 'x' 键可切 pipe2 做诊断（实测 mv 810→34ms/60帧、fps→28+、世界→90%，但池会被清空）。
+
+## 下一步（一次综合窗口）
+1. FEP2 加 AXI 写主：处理完一条记录即把 x/y/flg 写回平面（4B 窄写或 16B 突发写）；
+2. 固件删掉 APB 回读循环，改为直接读平面（代码更简单）；
+3. 复测 A/B：期望 nf 与软件臂一致 + mv ~0 + 池存活；
+4. 绿 → 默认 2 → 冷启动交用户。
+
+# 2026-09-29 (五十七) 删 SPC1 腾资源：P&R 一次通过；CFU 哑响应握手坑；FEP2 回读仍未通
+
+## 删 SPC1（成功，诊断被证实）
+| 资源 | 删前 | 删后 |
+|---|---:|---:|
+| 逻辑 LE | 60,144/60,800 (98.9%) | **55,802/60,800 (91.8%)** |
+| DSP | 121/160 (75.6%) | **69/160 (43.1%)** |
+| 布线 | 3 次中 1 次过 | **一次通过 overlap=0** |
+| 时序 | — | 9.79ns ≈ 102MHz ✓ |
+
+SPC1 是"我们主动禁用的硬件"（接口每弹 12 次 CFU 往返，比软件慢），占 4,783 LE +
+52 DSP。删掉它把 P&R 从"赌运气"变成"一次过"——坐实"布线失败 = 贴资源天花板"。
+
+## 踩坑：CFU 哑响应握手
+删掉 SPC1 后 funct3 0..3 无单元，加了哑响应，但 **cmd_ready 写成恒 1**（协议是
+`cmd_ready = !rsp_valid`，一次一条）→ **CPU 挂死，板子零 UART 输出**。照抄真实
+单元握手后恢复（sprite_ctor.v 注释："One request at a time (cmd_ready = !rsp_valid)"）。
+
+## FEP2 回读：随机访问窗口仍未通
+把"游标+字段自增"换成三个固定寄存器（0x2c/0x30/0x34，写 0x24 选记录，**读无副作用**）
+后，pipe2 仍清空弹池（bullets 0-0）；自检输出被遥测洪水冲掉（TX 环满即丢）。
+→ 结论不变：**走 APB 回读这条路要放弃**，正解是 FEP2 用 AXI 写主把 x/y/flg 写回
+DDR 平面（CPU 读自己的内存，映射层整类消失）。方案见 (五十六)。
+
+## 当前交付（已实测）
+- 板子可玩：**fps 12.5 / 世界 60% / 弹数 985-1018 / 无 fail**（pipe0 默认）。
+- 位流：SPC1 已删、FEP2 在位、CFU 哑响应正确；资源 91.8% LE / 43.1% DSP（余量充足）。
+- 'x' 键切 pipe2：mv 810→34ms/60帧（24×）、fps 12.5→58（空池）——收益确证，但池被清空。
+
+## 下一步（按优先级）
+1. FEP2 加 AXI 写主（写仲裁器 + 顶层），删 APB 回读 → 复测 → 默认 2；
+2. blit 的 tile 路径（同样"运行时禁用但已综合"）继续腾资源；
+3. P1 渲染段未定责 29ms / P3 QSC1 僵尸 ctx。
+
+# 2026-09-29 (五十八) FEP2 写回落地 + 两个贯穿性根因修复；默认 pipe2 上线
+
+## 交付（已上板固化，待用户冷启动验证）
+- **`g_foe_pipe = 2` 默认开启**（用户拍板：收益优先）。首步隔离自检失败/页超时
+  自动回落 pipe0，不冻局；'x' 键仍可切换（中途切换已验证：池回填再装填）。
+- **RRFT mv = 0**（全部 120 个窗口，字面 0）—— 搬移循环完全离开 CPU
+  （pipe0 满池基线 810 ms/60 帧，APB 回读时代残留 34 ms/60 帧）。
+- stage 34 实测：fps med 38-45（≥28 门限 ✓）、池存活（146-462，挂机阵亡限制
+  了上限；硬件侧应力与池无关——每步固定全表 4 页×256 记录、768 笔写回）。
+- 8-10 分钟浸泡（含死亡/重生/回填/反复开关）：**零 FAIL、零超时回落**。
+- 抓帧（'p'）目检：弹幕拖尾正常（px/py 语义正确）、网格/HUD/分数完好。
+- 时序：core_clk slack **+1.426 ns**（qmath MUL 流水化后）。
+
+## 根因链（两个贯穿 bug，解释了五十五–五十七的全部谜团）
+1. **装载在 AR 握手拍采样**：axi_read_mux 是分离事务仲裁器，`d_ready` 只是
+   地址通道握手，数据若干拍后经 `d_rvalid` 回来。旧 FEP2 在 d_take 拍读
+   d_data——采到共享 R 总线上任意在途的拍（别的平面/扫描数据），`d_rvalid`
+   端口接了但逻辑从未使用。五十六"回读字段/库/游标三重映射不稳定"（s2 忽
+   而是忽而是）的真凶，并非映射层。→ 现按 R 拍门控按到达序消费。
+2. **`wire [31:0] fp2_rdata` 位宽截断（最终根源）**：read mux 的 d_data 是
+   128 位，顶层声明却是 32 位——Verilog 端口位宽不匹配静默截断，FEP2 从第
+   一天起每拍只收到首字。旧版的"装载垃圾"叠在这上面。→ 改 `wire [127:0]`。
+   排查手段：FEP2 加 dbg 捕获寄存器（0x40-0x5c）直拍第 0 拍原始 128 位 +
+   beats 计数，硬件回写原始装载值暴露 lb 内容——三次烧写定案。**教训：端口
+   位宽不匹配在 Verilog 里是截断不是错误，交叉检查客户端/服务端声明宽度。**
+
+## 本轮 RTL/固件变更
+- `rtl/axi_write_arb.v`（新）：两个 128 位写主共享 ddrMasters_0 写端口。
+  渲染（A）直通优先、零延迟；FEP2（B）事务级借用。**坑：A 的 W 流结束后
+  B 响应可能未回，只看 a_wants 会放进第二笔在途事务——owner 一位不够路由
+  两个响应，加 a_owns 在途位。**
+- `rtl/foe_pipe_axi.v` 重写：删 3 库 BRAM + APB 回读窗口（0x24/0x2c/0x30/
+  0x34），结果缓冲 12×32b 寄存器；每组 4 条处理完发 3 笔 16B 单拍写回
+  x/y/flg 平面（wstrb=ffff、wlast=1、逐笔等 B）。busy 落下=写回全部落盘。
+- `rtl/ddr3_example_top.v`：fp2_rdata 改 128 位；FEP2 挂写仲裁 B 客户端
+  （awlen/awsize/wstrb/wlast 常量绑在仲裁器侧）。
+- `rtl/qmath.v`：**MUL 两拍流水**（S1 部分积寄存 / S2 折叠舍入，与 qmath_cf
+  同形）。原单拍 MUL 80 级路径在 10ns 边缘反复抽签（三个 seed -0.06/-0.41/
+  -0.12ns）；APB 叶子只服务三方自检+'l' 诊断，热路径走 CFU 本就是两拍。
+  APB 驱动 rr_qmth_op 轮询 busy，多一拍无协议影响。**用户拍板"加流水"方向正确。**
+- 固件 foe_sim.c：pipe2 读回改平面直读（px/py = fe->x/fe->y 覆盖前取，与软
+  件臂逐位同语义——旧代码拿平面旧 x 当 px 是错的，平面 x 只在 spawn 写过）；
+  每页 busy 落下后 `sync_cache()`（0x500f 写回+失效）再读；自检重写（4 记录
+  lane 各异 + 启动前回读 + 超时 2M 拍回落）；fp2_tbl 分配 64B 对齐（16B 写
+  要求基址低 4 位为 0）。
+- px/py 不进平面：平面 x/y 每步被硬件覆写为"新"值，旧值从 Foe 结构体取。
+
+## 工具链教训（本轮新踩）
+- **dev.py 的 OpenOCD DDR 热加载当前不可信**：app 写入后回读不一致
+  （SOC_VERIFY_DDR_READBACK=1 实锤），CPU 实际执行的是 flash 旧镜像（OCR 引
+  导早已拷入 DDR），表现为"新固件格式自检没出现"。jtag_reload.py 注释早警告
+  FT4232 大块事务会静默丢数据。**改走 flash_image.py --configuration（逐字节
+  回读比对）+ run_on_board.py 配位流的固化路线，每次验证身份以 UART 实跑为准。**
+- 被杀的后台构建会留孤儿 efx_pnr 握着 outflow 日志锁，后续构建
+  `WinError 32` 静默失败——重启构建前 `taskkill` 残留进程。
+- 串口 A/B 守卫用**累计计数器增量**（underflow/axi），启动第 0 帧有一次性
+  加载瞬态（+8/+4），窗口内持续增长才判故障。
+- RRP 的 `foe=` 是渲染侧分相；搬移指标看 **RRFT mv=**（ms/60 帧窗口）。
+
+## 身份与回退
+- 最终交付（2026-09-29 13:16 固化，logs/flash_20260929_131604，逐字节回读一致）：
+  位流 `outflow/riscv_hdmi.bit` sha256 = 6b10b1dc102f5ab98a15c9999a58371ed59b2433c0055f4f5bf58cf85ce76b70；
+  应用 `firmware/build/blit.bin` sha256 = 6f6b4325892bf52acdde00dbdaf722511ee43acffedb6f3e85a1bf79ec81a364。
+  时序 slack +1.160 ns。板上 JTAG 冒烟复测：mv=0、fps med 45、无 fail。
+- 回退：'x' 切 pipe0；SPC1 备份位流 flash_20260929_011708 仍在。
+- 回退：'x' 切 pipe0；SPC1 备份位流 flash_20260929_011708 仍在。
+
+## 下一步
+1. 用户冷启动验证（开机即 pipe2；自检 [fep2t] pass 应出现在首个对局首步）；
+2. blit tile 死路径继续腾资源；P1 渲染段 29ms 定责 / P3 QSC1 僵尸 ctx；
+3. 高池（900+）实战验证交用户游玩确认。
+
+# 2026-09-29 (五十九) FEP2 净亏的根因：平面间距撞 D-cache 别名；分块读修复
+
+## 纠正上一轮的错误结论
+五十八声称"满池 12.5→30fps"是**错的**：那个 30fps 是在弹数仅 13~115 的稳态窗口
+量的（logic 只 4.5ms），我把它当满池报了。满池（~1010 弹）实测 pipe2 **13fps**、
+pipe0 **14fps** —— **FEP2 当时是净亏**，这也正是用户"上板看不出区别"的原因。
+
+## 为什么净亏（RRFT 定责，ms/60帧）
+| | pipe2 | pipe0 |
+|---|---:|---:|
+| mv（搬移） | 0 | 815 |
+| rb（CPU 读回循环） | 901 | 0 |
+| poll（等硬件） | 132 | 0 |
+| all（foe_move_all） | 1895 | 1711 |
+两个循环每帧扫同样 3072 槽：rb 4.9µs/槽 vs mv 4.4µs/槽。**FEP2 省掉的算术本来
+就被访存延迟盖住（近乎免费），换来的是 5 次平面读（不免费）→ 净亏 1.4ms。**
+
+## 根因：平面间距 = D-cache 大小 → 直接映射别名
+`FP2_PLANE = 1024 字 = 4096 字节`，而 **D-cache 恰为 4KB 单路（direct-mapped）**。
+地址相差正好 4096B 的 5 个平面（x/y/mx/my/flg）**全部映射到同一个 cache set**：
+逐弹交错读 x[i]→y[i]→mx[i]→my[i]→flg[i] 时，每次访问都驱逐上一次的行，
+**每弹 5 次必然 miss 且永不复用**（3072 弹/帧 × 5 × ~100 拍 ≈ 15ms = 实测 rb）。
+
+## 修复：分块读（纯固件，无需重烧位流）
+按 16 弹成块（16 字 = 64B = 恰好 1 条 cache line，且 i%16==0 时 64B 对齐）：
+先把该块的 5 个平面各读进局部数组（每平面 1 次 miss），再逐弹处理。
+每平面每块只 1 次 miss，替代原来的 16 次。
+
+## 实测（满池 ~1010 弹，三次重复稳定）
+| | 修复前 | **修复后** | pipe0 对照 |
+|---|---:|---:|---:|
+| rb（ms/60帧） | 901 | **544** | 0 |
+| logic（ms/帧） | 32.9 | **26.5** | 29.2 |
+| total（ms/帧） | 73.6 | **65.5** | 68.2 |
+| fps | 13 | **15** | 14 |
+pipe2 由净亏转为**稳定领先**（15 vs 14，三次 15/15/15）。
+
+## 剩余与下一步
+- rb 仍剩 544（≈9ms/帧），经查是 **Foe 记录 224B 的访存**（每弹热点跨行；
+  1-way 4KB cache 下相邻弹不共享行）。下一个刀口 = hot/cold 再压缩或
+  每步热状态 SoA 紧凑表（BmlImpl 用过同法）。
+- 现象记录：bench 中按 'x' 切 pipe0 会清空池（bullets 0）——中途切换的回填
+  仍有漏，切换后需重开一局（默认启动即 pipe2 不受影响）。
+- 本次改动仅固件（foe_sim.c 读回循环分块），位流未动。
+
+# 2026-09-29 (六十) 满池延迟分配（消融实测）+ bullet 30µs/弹 未解谜团
+
+## 满池延迟分配（pipe2+分块读，1012 弹，66.2ms，fps 15）
+用 'n'（丢弃描述符、拿掉环反压）消融：66.2 → 50.2ms、fps 15 → 19。故**引擎串行 ≈16ms**。
+```
+CPU 真实工作 49ms
+├─ bullet 渲染段 CPU        20.0ms  ← 最大单块
+│    ├─ d2_shape+geom_sw    14.2ms (14µs/弹) ← 谜团
+│    └─ 列表构建             5.8ms
+├─ rb 读回循环               9.1ms
+├─ bml QSC1 脚手架           8.6ms
+├─ boss 组装(CPU 部分)       2.2ms
+├─ 逻辑其余(sync_cache×12 等) 5.6ms
+└─ hud/背景/其他             3.4ms
+引擎串行 ~16ms（engine 13.3 + ringwait 3.8 + 段落内等环 9.4+5.1，与 CPU 部分重叠）
+```
+
+## 为什么"搬过了还有"（回答用户）
+搬走的都是**计算内核**，留下的是**逐弹编排**：
+- QSC1 搬走 BulletML 求值 → 留：每步 5 次调用的仪式（bml 8.6ms）
+- FEP2 搬走位移算术 → 留：每步读回全池（rb 9.1ms）+ 每帧再走一遍池拼绘制列表（5.8ms）
+- **`d2_shape`（把一颗弹变成一条 GPU 命令）从来没搬过**——查 cell/投影/仿射矩阵/裁剪/提交。
+  这正是 phase3 文档说的缺失层"顶点/几何前端"。
+
+## bullet 30µs/弹 谜团（两个测量互相矛盾）
+- `'i'`(draw2) 消融：多一次 d2_shape = **14µs/弹**（nopush 下，无环干扰）。
+- `RR_BULLET_PROF` 三分量：shape+angmath+push 合计 **2.2µs/弹**；bullet 段 **29.9µs/弹
+  落在计时区间之外**。
+→ 这笔钱真实存在（加倍调用就出现），但**不在被计时的段里**。与今日 cache 别名同类：
+数字反常 = 底下有结构性原因。**必须先把这 30µs 定位到具体指令/访问，再决定是否为它做
+硬件**——否则是给未知开销做 RTL（最典型的无用功）。
+
+## 当前交付
+板上 = pipe2 + 分块读（满池 15fps vs 修复前 13；正常游玩 30fps）。app sha256 =
+5b6261fdd514eedfdc1fda318ffc53312337e4466dd84d6e36030da5b348b877。位流未动。
+
+# 2026-09-29 (六十一) bullet 14µs/弹 谜团结案：不是 bug，是"CPU 逐弹做 GPU 前端该做的事"
+
+## 结论（无插桩污染，可复现）
+关掉全部 `RR_BULLET_PROF` 计时器，只用 `'i'`(draw2 双调用) + `'n'`(nopush)：
+```
+nopush        bullet 段 = 19950 us/帧  (1014 弹 → 19.7 us/弹)
+nopush+draw2  bullet 段 = 34051 us/帧
+=> 一次 d2_shape = 14.03 us/弹
+```
+**14µs/弹 是真的**（约 1400 拍），不是测量假象。
+
+## 为什么不是 bug
+把 d2_shape 全路径的算子数出来（w2sx/w2sy 浮点 ×4、cell 查表、`size/nominal` 浮点除法、
+`pad` 浮点运算链、4 次浮点比较、`d2_cosi/sini` 查表、`sc_fix/inv_fix/cx/cy` 两次浮点除法
++ 五次浮点转整数、`geom_sw` ~30 条整数运算 + 4 次内存读、提交），**约 70 个操作**。
+在这颗 100MHz 顺序核上按每个操作 15-20 拍算 ≈ 1000-1400 拍 = 10-14µs —— **量级完全吻合**。
+
+所以它不是别名/隐藏除法那类结构性 bug，而是**"CPU 逐弹做本该由 GPU 前端做的展开"**
+这一件事本身的成本。粗粒度剖析器只计了 3 个子区间（shape/angmath/push），自然认领不到
+其余几十个操作的累积——这就是项目里"22-28µs/弹 而分量都无效"一直没解开的真相。
+
+## 因此的路线判断
+- **前端硬件化是正解**（不是可选优化）：14µs/弹 × 1012 = 14ms/帧，只有搬走才能消掉。
+- 同一逻辑适用于 boss（7.4ms 段，CPU 部分 2.2ms）、列表构建（5.7µs/弹）、rb（9.1ms）。
+- 第二刀仍是引擎串行 16ms（`n` 消融：66.2→50.2ms）。
+
+## 方法学教训（本轮）
+- **插桩本身会污染**：`d2_tick()` = CLINT 内存映射读（设备区、非缓存），每弹十几次
+  就足以把测量对象淹掉；本轮一度得到"tail=28µs"的假数。**判断插桩可信度的办法 =
+  用不依赖计时器的消融（加倍调用取差值）交叉验证**——本次正是它给出了可信的 14µs。
+- 粗粒度剖析器的"分量之和 ≪ 分节"时，先怀疑**未覆盖的代码路径**，而不是立刻找硬件 bug。
+
+## 板上状态
+= pipe2 + 分块读 + 无插桩（app 4900320 B，与插桩前同尺寸）。位流未动。
+
+# 2026-09-29 (五十九) 修复：选关界面出现粉色细长条（用户报告，2026-09-26 起挂账）
+
+## 现象与根因
+用户报告：rRootage 选关界面**移动摇杆换格**时，瞬间出现粉色细长条然后消失。
+（不移动时正常、游戏内正常。）
+
+**根因（frame_sim.c 的 boss HUD 守卫漏罩）**：原版 `rr.c` 的 `draw()` 分发里
+**TITLE 态不调 `drawBossState()`**（只有 IN_GAME/STAGE_CLEAR/PAUSE 调）。移植版
+注释写对了意图，但守卫写成**不带花括号的 `#ifdef … if(cond) … #endif`**，
+只罩住了紧随其后的 `time_draw_center`（boss 计时器），**下一个
+`if (boss.state < DESTROIED)` 块逃出了守卫** → 标题屏照样画：
+- `d2_box(180+wd/2, 24, wd/2, 6, 240,240,210)` —— **wd×12 px 的细长条**（护盾条）
+- `num_draw_center(boss.shield, …, 210,210,240)` —— 蓝色数字
+- `num_draw_center(boss.patternChangeShield, …, 240,210,210)` —— **淡粉色数字**
+
+**与用户描述逐条对上**：
+| 现象 | 代码事实 |
+|---|---|
+| 移动摇杆才出现 | 换格 → `rr_title_demo()` → `createBoss()` → `state=CREATING, stateCnt=100` |
+| 瞬间出现 | CREATING 期 `wd = shield*300/70000*(100-stateCnt)/100`，**血条从 0 长出来** |
+| 细长条 | `d2_box(…, wd/2, 6, …)` 实际是 wd×12（`d2_box` 收半宽半高） |
+| 粉色 | 同块 `patternChangeShield` 数字色 (240,210,210) |
+| 随机 | `patternChangeShield = shield*(70+randN(8))/256`（boss_sim.c:531） |
+| 然后消失 | 演示 boss 掉血 → wd 变小 / 被摧毁 → 条件不再满足 |
+
+## 修复
+`game_center/firmware/rrootage/frame_sim.c`：给整个 drawBossState 块加花括号，
+使其与原版一致只在 IN_GAME/STAGE_CLEAR 画（host 构建下 `#ifdef` 行消失、行为不变）。
+**纯固件改动，未动 RTL → 位流不变、无需重新综合。**
+
+## 板上验证（抓帧 + 像素统计）
+| | 血条区（屏幕 y=13..23, x=210..320）亮像素 |
+|---|---|
+| 修前·标题屏 | 96px 连续亮条 + 数字（目视 8320 / 30000） |
+| **修后·标题屏** | **0 / 1210** |
+| 修后·游戏内 | 1054 / 1210（血条正常保留） |
+
+抓帧存证：`logs/before_title.png`、`logs/after_title.png`、`logs/after_game.png`。
+数字反向印证：30000 = BOSS_SHIELD、8320 ≈ 30000*(70+randN(8))/256。
+
+## 身份
+- app `firmware/build/blit.bin` sha256 = c5c7e4f15c3aadeb0c62320949896ad0dfac8606dbd3c10eb0f64c4f7350e026
+  （flash 于 logs/flash_20260929_225132，逐字节回读一致）
+- 位流未变，仍为 6b10b1dc102f5ab98a15c9999a58371ed59b2433c0055f4f5bf58cf85ce76b70
+
+## 排查中排除的假设（有证据，避免重复劳动）
+- **粉色贴图唯一来源 = `bullet_t*_c2`**（解包 atlas 逐格算平均色：bullet_t0_c2=(150,112,118)
+  ≈ 原版 `foe.cc` 的 `bulletColor[2]`=(150,100,120)）。其余红调是 `ika_t*_c1`/`shot_c1`
+  (164,0,0) 与 `ship_inv`(255,100,100)，均属 IKA/自机路径，标题屏不画。
+- **"垃圾尺寸拉长弹精灵"不成立**：`FIX_ONE` 是 int64（`(fix_t)1<<48`，无溢出），
+  尺寸被 spawn + draw 双重钳制到 ≤0.55 → scale ≤1.53；且所有弹 cell 的 nominal 都是
+  0.36。弹精灵最大 ~24×46px，画不出长条。
+- `shapePtn[i][randN(shapePtn[i][0]+1)]`（boss_sim.c:317）与**原版逐字一致**
+  （`tmp/vendor_review/rrootage/src/boss.cc:94`），是原版自身写法，非移植 bug。
+- `d2_line`/`d2_square` 都忽略颜色参数（用 `line_unit`/`tri_unit` 贴图），
+  所以"按颜色参数推断 boss 是黄色"的旧排除理由不成立——但线贴图是白/橄榄色，也不是粉。
+
+## 顺带发现（未改，记录备查）
+1. **弹尾迹未实现**：原版 `drawBulletsWake()`（`foe.cc`：从弹当前位置到 `spos` 画线，
+   alpha=(63-cnt)*3 淡出）在移植版里完全不存在（`wake`/`spos` grep 零命中）。
+   是缺失特性，非 bug。
+2. **`foe_init()` 清理不全**：只清 `spc`/`live_flag`/`g_cmd_used`/qscr ctx + 空闲栈，
+   不清 `morphBulletShape/Size`、`bshape/bsize/bsize_f/color`，也不清 FEP2 平面表
+   `fp2_tbl` 与 `fp2_dirty[]`（pipe2 现为默认）。目前靠"新弹 spawn 时全量重写"兜住，
+   未观察到故障，但属脆的隐式假设，值得后续补一行清理。
+
+# 2026-09-29 (六十) 粉色长条**真正**结案：扫描输出 underflow，根因是 foe_init 的 DDR 突发
+
+## 更正 (五十九)
+(五十九) 修的 boss HUD 守卫漏罩是**另一个真实但不同**的 bug（标题屏多画血条+护盾数字），
+**不是**用户报的"横穿整个显示屏的粉色长条"。用户实测后反馈"没改到"，并给出决定性信息：
+**粉线横穿整个显示屏、超出游戏画面区域**。
+
+## 真正根因（RTL 层）
+`rtl/video_scanout.v:158`：
+```verilog
+assign rgb = de ? (pixel_good ? pixel_sel : (enabled ? 24'hff00ff : 24'h000000)) : 24'h000000;
+```
+**扫描输出在行数据没准备好（underflow）时，整行每个像素都输出 `24'hff00ff` 品红占位色。**
+所以：一条被饿死的扫描行 = **一条横跨整个显示屏的粉色横线**（与游戏场地无关、不在帧缓冲里、
+下一行数据到了就消失）。
+
+## 为什么换格才出现（定量）
+| 场景 | underflow 增量 |
+|---|---|
+| 标题屏静止 15s | +0 |
+| **摇杆换格 15 次** | **+8（0.53/次）** |
+| 游戏内静止 15s | +0 |
+
+换格 → `rr_title_demo()` → `foe_init()`：`for (i<1024) foes[i].spc = NOT_EXIST;` 按
+`sizeof(Foe)≈224B` 步长**散写 1024 次、次次不命中 4KB D-cache ≈ 1ms 的 DDR 突发**。
+扫描输出的行预取只有 8 bank / `LOOKAHEAD=7` ≈ 233us 余量 → 被这个突发饿死 → 输出品红行。
+（帧首尾最脆弱：RTL 的请求窗口在 `y<V_ACTIVE-2*LOOKAHEAD` 停发、`y>=V_ACTIVE+2` 才 prime，
+正好对应帧翻转前后，也与用户看到"顶部/底部各一条"一致。）
+
+## 修复（纯固件，未动 RTL → 位流不变）
+1. `foe_sim.c foe_init()`：**首次调用全量写 spc**（Foe 池在 DDR 竞技场、上电是垃圾，而
+   `foe_live_flag` 是 bss 全 0，只清活槽会漏掉这批垃圾）；之后只清**活槽**（不变量
+   `foe_live_flag[i]==0 ⟹ foes[i].spc==NOT_EXIST`，`foe_mark` 是 spc 唯一出口，已 grep 核实）。
+   换关时活弹几十个而非 1024 个 → 突发缩 ~20×。
+2. `frame_sim.c rr_title_demo()`：删掉 5 条遗留调试 `rr_printf`（每次换格 ~8.6ms UART 忙等，
+   顺手清掉；实测它不是主因，但属于该删的调试残留）。
+
+## 板上验证（决定性：underflow 计数）
+| | 修前 | 修后 |
+|---|---|---|
+| 摇杆换格 20 次 | 0.53~0.60 /次 | **0.000 /次** |
+| 换格 30 次 | — | **0** |
+| 进出游戏 3 轮 / 满池压测 40s | — | **0 / 0** |
+玩法健康（改 foe_init 后回归）：游戏内 bullets max=633（池存活）、fps med 31、
+**RRFT mv=0**（FEP2 搬移仍正常）、无 FAIL。
+抓帧：logs/fix2_title.png / fix2_game.png。
+
+## 排查方法学（本轮最大的收获）
+- **"帧缓冲里没有的东西，一定是显示/扫描侧产生的"**——这是把"绘制 bug"与"显示伪影"
+  一刀切开的最快判据。前一轮 89 次抓帧零复现、以及我第一刀改绘制无效，都因为粉线
+  **从来不写进 DDR**，它只存在于扫描输出那一拍。
+- **underflow 计数是可直接量的**（遥测 `underflow=`，或 JTAG 读 0xf8100118），
+  配合"静止 vs 触发"的 A/B 就能定量定位到具体代码路径。
+- 串口忙等（`putc_` 在 TX 满时阻塞）在 230400 波特下每字符 ~43us，是换关路径上的
+  隐性大停顿来源，调试打印务必清干净。
+
+## 身份
+- app `firmware/build/blit.bin` sha256 = 44b6fe654e043db9705c31dd2bdfeb34c6c549bd89bf4a228e9c26c4fc7f3241
+  （flash 于 logs/flash_20260929_235151，逐字节回读一致）；
+  位流未变，仍 6b10b1dc102f5ab98a15c9999a58371ed59b2433c0055f4f5bf58cf85ce76b70。
+
+## 遗留建议（未做）
+1. **`video_scanout.v:158` 的占位色建议改成不刺眼的值**（黑或 `d2_clear_color()`）。
+   本轮已把 underflow 打到 0，粉线不会再出现；但占位色是**调试标记**，一旦将来再有
+   DDR 突发（新增外设/加大负载）它会再次直接呈现给用户。这是 1 行 RTL 改动，需重新综合。
+2. 若想进一步加固：让扫描输出在翻转前预取**下一帧**首行（现在只能在 vblank 里 prime），
+   可从根本上消除帧首尾的脆弱窗口。

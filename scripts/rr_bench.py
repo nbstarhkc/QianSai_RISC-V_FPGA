@@ -1,8 +1,9 @@
 """Fixed bullet-storm bench: enter rRootage, press 'y', sample RRBN/RRPX.
 
-usage: rr_bench.py <seconds> <name>
+usage: rr_bench.py <seconds> <name>     (RR_PORT overrides the serial port)
 """
 import json
+import os
 import re
 import statistics
 import sys
@@ -16,7 +17,7 @@ secs = float(sys.argv[1]) if len(sys.argv) > 1 else 20.0
 name = sys.argv[2] if len(sys.argv) > 2 else 'rr_bench'
 out = ROOT / 'logs' / name
 
-board = Board('COM22', out.with_suffix('.uart.log'))
+board = Board(os.environ.get('RR_PORT', 'COM22'), out.with_suffix('.uart.log'))
 try:
     board.pad(0)
     board.send(b'q')

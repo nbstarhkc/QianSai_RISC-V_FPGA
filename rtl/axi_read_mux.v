@@ -16,15 +16,15 @@
 // strict one-at-a-time; DEPTH=2 issues the next AR while a prior R stream returns.
 module axi_read_mux #(parameter DEPTH=4)(
  input wire clk, reset,
- input wire [31:0] a_addr, b_addr, c_addr,
- input wire [7:0] a_len, b_len, c_len,
- input wire [2:0] a_size, b_size, c_size,
- input wire a_valid, b_valid, c_valid,
- output wire a_ready, b_ready, c_ready,
- output wire [127:0] a_data, b_data, c_data,
- output wire [1:0] a_resp, b_resp, c_resp,
- output wire a_last, b_last, c_last, a_rvalid, b_rvalid, c_rvalid,
- input wire a_rready, b_rready, c_rready,
+ input wire [31:0] a_addr, b_addr, c_addr, d_addr,
+ input wire [7:0] a_len, b_len, c_len, d_len,
+ input wire [2:0] a_size, b_size, c_size, d_size,
+ input wire a_valid, b_valid, c_valid, d_valid,
+ output wire a_ready, b_ready, c_ready, d_ready,
+ output wire [127:0] a_data, b_data, c_data, d_data,
+ output wire [1:0] a_resp, b_resp, c_resp, d_resp,
+ output wire a_last, b_last, c_last, d_last, a_rvalid, b_rvalid, c_rvalid, d_rvalid,
+ input wire a_rready, b_rready, c_rready, d_rready,
  output wire [31:0] m_addr,
  output wire [7:0] m_len,
  output wire [2:0] m_size,
@@ -41,12 +41,12 @@ reg [OW*DEPTH-1:0] q;
 reg [CW-1:0] cnt;                      // accepted-but-unfinished bursts
 reg ar_v;
 reg [OW-1:0] ar_owner;
-wire [OW-1:0] pick = b_valid ? 2'd1 : (c_valid ? 2'd2 : 2'd0);
-wire any = a_valid || b_valid || c_valid;
+wire [OW-1:0] pick = b_valid ? 2'd1 : (c_valid ? 2'd2 : (d_valid ? 2'd3 : 2'd0));
+wire any = a_valid || b_valid || c_valid || d_valid;
 /* The latched requester must still be holding its AR valid when the handshake
    fires. After a handshake the client drops valid for a beat while it moves to
    its next burst; taking again on that beat would re-issue the OLD address. */
-wire sel_valid = ar_owner==2'd1 ? b_valid : (ar_owner==2'd2 ? c_valid : a_valid);
+wire sel_valid = ar_owner==2'd1 ? b_valid : (ar_owner==2'd2 ? c_valid : (ar_owner==2'd3 ? d_valid : a_valid));
 /* m_valid includes the locked client's valid so the slave's handshake criterion
    (m_valid & m_ready) is byte-for-byte identical to this mux's ar_take. A client
    holds valid stable from request until it sees ready, so once locked, sel_valid
@@ -68,23 +68,26 @@ wire can_load = !ar_v && room_more && any;
 // arrives. Each client must hold its request until its own ready handshake.
 wire [OW-1:0] head = q[OW-1:0];
 
-assign m_addr = ar_owner==2'd1 ? b_addr : (ar_owner==2'd2 ? c_addr : a_addr);
-assign m_len  = ar_owner==2'd1 ? b_len  : (ar_owner==2'd2 ? c_len  : a_len);
-assign m_size = ar_owner==2'd1 ? b_size : (ar_owner==2'd2 ? c_size : a_size);
+assign m_addr = ar_owner==2'd1 ? b_addr : (ar_owner==2'd2 ? c_addr : (ar_owner==2'd3 ? d_addr : a_addr));
+assign m_len  = ar_owner==2'd1 ? b_len  : (ar_owner==2'd2 ? c_len  : (ar_owner==2'd3 ? d_len  : a_len));
+assign m_size = ar_owner==2'd1 ? b_size : (ar_owner==2'd2 ? c_size : (ar_owner==2'd3 ? d_size : a_size));
 assign m_valid = ar_v && sel_valid;
 assign a_ready = ar_take && ar_owner==2'd0;
 assign b_ready = ar_take && ar_owner==2'd1;
 assign c_ready = ar_take && ar_owner==2'd2;
+assign d_ready = ar_take && ar_owner==2'd3;
 
-assign a_data=m_data; assign b_data=m_data; assign c_data=m_data;
-assign a_resp=m_resp; assign b_resp=m_resp; assign c_resp=m_resp;
+assign a_data=m_data; assign b_data=m_data; assign c_data=m_data; assign d_data=m_data;
+assign a_resp=m_resp; assign b_resp=m_resp; assign c_resp=m_resp; assign d_resp=m_resp;
 assign a_rvalid=(cnt!=0) && head==2'd0 && m_rvalid;
 assign b_rvalid=(cnt!=0) && head==2'd1 && m_rvalid;
 assign c_rvalid=(cnt!=0) && head==2'd2 && m_rvalid;
+assign d_rvalid=(cnt!=0) && head==2'd3 && m_rvalid;
 assign a_last=a_rvalid && m_last;
 assign b_last=b_rvalid && m_last;
 assign c_last=c_rvalid && m_last;
-assign m_rready=head==2'd1 ? b_rready : (head==2'd2 ? c_rready : a_rready);
+assign d_last=d_rvalid && m_last;
+assign m_rready=head==2'd1 ? b_rready : (head==2'd2 ? c_rready : (head==2'd3 ? d_rready : a_rready));
 
 integer k;
 reg [OW*DEPTH-1:0] qn;

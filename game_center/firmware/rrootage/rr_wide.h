@@ -226,6 +226,57 @@ static inline int64_t rr_qmth_op(int64_t a, int64_t b, uint32_t op)
 
 #endif /* RR_QMTH_LEAF */
 
+/* ---- QMC1 CFU leaf (rtl/qmath_cf.v) : same kernel, no APB tax ----
+ *
+ * 顶层把 CFU 端口按 funct3 路由：0..3 -> sprite_ctor（SPC1），4..7 -> qmath_cf。
+ * 每次 mul = 2 条 SET + 1 条 MUL(2 拍流水) + 2 条 READ ≈ 7 拍（APB 版 82 拍）；
+ * 每次 div = 2 条 SET + 1 条 DIV(128 拍循环) + 2 条 READ ≈ 133 拍（APB 版 283）。
+ * 内核从 qmath.v 原样移植，逐位一致性由板端 selftest 三方对照（软件/APB/CFU）
+ * 保证。**依赖新位流（含 QMC1 路由）**：SPC1-only 旧位流对 funct3>=4 不应答会
+ * 挂死探测 —— 固化必须位流+固件同时更新（flash_image.py --configuration）。
+ * RR_NO_QCF=1 可整体编掉（回退臂）。 */
+#if defined(RR_BOARD) && !defined(RR_HOST_TEST) && !defined(RR_NO_QCF)
+#define RR_QCF_LEAF 1
+#endif
+
+#ifdef RR_QCF_LEAF
+#define RR_CFU(f3, f7, a, b) ({ uint32_t _rd; \
+    __asm__ volatile(".insn r 0x0b, " #f3 ", " #f7 ", %0, %1, %2" \
+                     : "=r"(_rd) : "r"((uint32_t)(a)), "r"((uint32_t)(b))); _rd; })
+
+/* funct3-only semantics (f7 low bits are untrustworthy on this netlist, see
+ * rtl/qmath_cf.v header): 4=SET-a 5=SET-b 6=MUL(responds lo) 7=DIV(responds
+ * lo); f7=15 turns 6 into the "QMC1" signature probe and 7 into a hi read. */
+static inline int rr_qcf_present(void)
+{
+    static int cached = -1;
+    if (cached < 0) cached = (RR_CFU(6, 15, 0, 0) == 0x31434D51u) ? 1 : 0;
+    return cached;
+}
+static inline int64_t rr_qcf_mul(int64_t a, int64_t b)
+{
+    RR_CFU(4, 0, (uint32_t)a, (uint32_t)((uint64_t)a >> 32));
+    RR_CFU(5, 0, (uint32_t)b, (uint32_t)((uint64_t)b >> 32));
+    uint32_t lo = RR_CFU(6, 0, 0, 0);       /* 2-cycle pipe; blocks CPU */
+    uint32_t hi = RR_CFU(7, 15, 0, 0);      /* read result hi */
+    return (int64_t)(((uint64_t)hi << 32) | lo);
+}
+static inline int64_t rr_qcf_div(int64_t a, int64_t b)
+{
+    RR_CFU(4, 0, (uint32_t)a, (uint32_t)((uint64_t)a >> 32));
+    RR_CFU(5, 0, (uint32_t)b, (uint32_t)((uint64_t)b >> 32));
+    uint32_t lo = RR_CFU(7, 0, 0, 0);       /* 128-cycle loop; blocks CPU */
+    uint32_t hi = RR_CFU(7, 15, 0, 0);      /* read result hi */
+    return (int64_t)(((uint64_t)hi << 32) | lo);
+}
+#else  /* 无 CFU 臂（宿主测试 / RR_NO_QCF 回退） */
+
+static inline int rr_qcf_present(void) { return 0; }
+static inline int64_t rr_qcf_mul(int64_t a, int64_t b) { (void)a; (void)b; return 0; }
+static inline int64_t rr_qcf_div(int64_t a, int64_t b) { (void)a; (void)b; return 0; }
+
+#endif /* RR_QCF_LEAF */
+
 #else  /* PC：原样 __int128 */
 
 typedef __int128 rr_wide;

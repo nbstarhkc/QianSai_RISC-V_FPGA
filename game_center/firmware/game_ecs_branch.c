@@ -133,7 +133,7 @@ static int ecs_exit, ecs_grab, ecs_hold;
    directly left that state stale, so the next present_wait() - going back to the
    launcher, or a JTAG hold - failed with FAIL=5 after every ECS session. */
 static uint32_t ecs_present(uint32_t base) {
-  return present(base);            /* returns the buffer to draw into next */
+  return frame_pipeline_submit(base); /* returns a buffer safe to record next */
 }
 
 static void cmd_ds(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
@@ -190,7 +190,10 @@ static void dl_add(uint32_t op, uint32_t ss, uint32_t ds, uint32_t color,
   dl_src[dl_n] = src; dl_dst[dl_n] = dst; dl_w[dl_n] = w; dl_h[dl_n] = h;
   dl_n++; dl_run_n++;
 }
-static void dl_submit(void) { dl_flush_run(); dl_n = 0; blit_batch_end(); }
+/* Intermediate display-list ordering is preserved by the command queue. The
+   final frame fence belongs to frame_pipeline_submit(), so CPU update/draw for
+   the next frame can overlap the previous frame's FPGA execution. */
+static void dl_submit(void) { dl_flush_run(); dl_n = 0; }
 static const ecs_sprite_t* spr(int id) { return &ECS_SPRITES[id]; }
 static int32_t ecs_cam_x, ecs_cam_y;             // view top-left in world coordinates
 static int title_t, unlocked = 1;        // title countdown; species pool
@@ -1176,6 +1179,8 @@ static void __attribute__((unused)) run_bench(int live) {
 }
 
 void gc_run_ecs(uint32_t *fbin) {
+  frame_pipeline_reset();
+  frame_pipeline_stats_reset();
   blit_fence();
   present_wait();
   ecs_upload_assets();
@@ -1204,8 +1209,15 @@ void gc_run_ecs(uint32_t *fbin) {
   uint32_t p1Sum = 0, p2Sum = 0, p3Sum = 0, p4Sum = 0, vd = 0, vn = 0;
   for (;;) {
     uint32_t ta = tick_();
+    /* Confirm the flip issued by the previous ecs_present() before this frame
+       draws into the buffer it handed back. ECS only redraws dirty regions, so
+       without this call the redrawn (dirty) sprites land in the buffer the
+       scanout is still showing: the untouched background stays clean and only
+       the overlays flicker. Negative-control build measured unconf=1766 over
+       25 s with this line removed, 0 with it present. */
+    frame_pipeline_begin();
     update();
-    if (ecs_exit) { blit_fence(); present_wait(); *fbin = g_back; gc_uart_report("exit", "ecs"); return; }
+    if (ecs_exit) { frame_pipeline_finish(); blit_fence(); present_wait(); *fbin = g_back; gc_uart_report("exit", "ecs"); return; }
     uint32_t tu = tick_();
     draw();
     cmdSum += (uint32_t)g_cmds;
@@ -1227,7 +1239,7 @@ void gc_run_ecs(uint32_t *fbin) {
     } else {
       next_frame = tick_();
     }
-    if (ecs_grab) { present_wait(); sync_cache(); barrier(); gc_capture(V(0x10)); ecs_grab = 0; }
+    if (ecs_grab) { frame_pipeline_finish(); present_wait(); sync_cache(); barrier(); gc_capture(V(0x10)); ecs_grab = 0; }
     if (ecs_hold) { gc_hold_for_capture(g_back); ecs_hold = 0; }
     fbi = g_buf = (g_back == FB0) ? 0 : (g_back == FB1) ? 1 : 2;
     uint32_t tc = tick_();

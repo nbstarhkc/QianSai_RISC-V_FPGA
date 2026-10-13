@@ -203,6 +203,14 @@ port (
     io_ddrMasters_0_aw_valid : in std_logic;
     system_gpio_0_io_write : out std_logic_vector(3 downto 0);
     system_gpio_0_io_read : in std_logic_vector(3 downto 0);
+    cpu0_customInstruction_cmd_valid : out std_logic;
+    cpu0_customInstruction_cmd_ready : in std_logic;
+    cpu0_customInstruction_function_id : out std_logic_vector(9 downto 0);
+    cpu0_customInstruction_inputs_0 : out std_logic_vector(31 downto 0);
+    cpu0_customInstruction_inputs_1 : out std_logic_vector(31 downto 0);
+    cpu0_customInstruction_rsp_valid : in std_logic;
+    cpu0_customInstruction_rsp_ready : out std_logic;
+    cpu0_customInstruction_outputs_0 : in std_logic_vector(31 downto 0);
     system_spi_0_io_ss : out std_logic_vector(0 to 0)
 );
 end component soc;
@@ -375,6 +383,14 @@ port map (
     io_ddrMasters_0_aw_valid => io_ddrMasters_0_aw_valid,
     system_gpio_0_io_write => system_gpio_0_io_write,
     system_gpio_0_io_read => system_gpio_0_io_read,
+    cpu0_customInstruction_cmd_valid => cpu0_customInstruction_cmd_valid,
+    cpu0_customInstruction_cmd_ready => cpu0_customInstruction_cmd_ready,
+    cpu0_customInstruction_function_id => cpu0_customInstruction_function_id,
+    cpu0_customInstruction_inputs_0 => cpu0_customInstruction_inputs_0,
+    cpu0_customInstruction_inputs_1 => cpu0_customInstruction_inputs_1,
+    cpu0_customInstruction_rsp_valid => cpu0_customInstruction_rsp_valid,
+    cpu0_customInstruction_rsp_ready => cpu0_customInstruction_rsp_ready,
+    cpu0_customInstruction_outputs_0 => cpu0_customInstruction_outputs_0,
     system_spi_0_io_ss => system_spi_0_io_ss
 );
 

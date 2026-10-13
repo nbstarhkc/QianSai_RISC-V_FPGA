@@ -58,7 +58,7 @@
         "USER_7_INTR": "1'b0",
         "USER_7_INTR_ID": "27",
         "APBSlave4": "1'b0",
-        "CustomInstruction": "1'b0",
+        "CustomInstruction": "1'b1",
         "ATMEXT": "1'b0",
         "CMREXT": "1'b0",
         "FPEXT": "1'b1",

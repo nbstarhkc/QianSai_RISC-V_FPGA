@@ -43,7 +43,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 
-`define IP_UUID _0fcd0c0c96bc427ea2ace798f1e5af52
+`define IP_UUID _167b86f2be1e4c3893cb341d43fbef53
 `define IP_NAME_CONCAT(a,b) a``b
 `define IP_MODULE_NAME(name) `IP_NAME_CONCAT(name,`IP_UUID)
 module soc
@@ -212,6 +212,14 @@ module soc
     input io_ddrMasters_0_aw_valid,
     output [3:0] system_gpio_0_io_write,
     input [3:0] system_gpio_0_io_read,
+    output cpu0_customInstruction_cmd_valid,
+    input cpu0_customInstruction_cmd_ready,
+    output [9:0] cpu0_customInstruction_function_id,
+    output [31:0] cpu0_customInstruction_inputs_0,
+    output [31:0] cpu0_customInstruction_inputs_1,
+    input cpu0_customInstruction_rsp_valid,
+    output cpu0_customInstruction_rsp_ready,
+    input [31:0] cpu0_customInstruction_outputs_0,
     output [0:0] system_spi_0_io_ss
 );
 `IP_MODULE_NAME(EfxSapphireSoc)u_EfxSapphireSoc
@@ -380,17 +388,24 @@ module soc
     .io_ddrMasters_0_aw_valid ( io_ddrMasters_0_aw_valid ),
     .system_gpio_0_io_write ( system_gpio_0_io_write ),
     .system_gpio_0_io_read ( system_gpio_0_io_read ),
+    .cpu0_customInstruction_cmd_valid ( cpu0_customInstruction_cmd_valid ),
+    .cpu0_customInstruction_cmd_ready ( cpu0_customInstruction_cmd_ready ),
+    .cpu0_customInstruction_function_id ( cpu0_customInstruction_function_id ),
+    .cpu0_customInstruction_inputs_0 ( cpu0_customInstruction_inputs_0 ),
+    .cpu0_customInstruction_inputs_1 ( cpu0_customInstruction_inputs_1 ),
+    .cpu0_customInstruction_rsp_valid ( cpu0_customInstruction_rsp_valid ),
+    .cpu0_customInstruction_rsp_ready ( cpu0_customInstruction_rsp_ready ),
+    .cpu0_customInstruction_outputs_0 ( cpu0_customInstruction_outputs_0 ),
     .system_spi_0_io_ss ( system_spi_0_io_ss )
 );
 endmodule
 
 // Generator : SpinalHDL dev    git head : a69f4b9a329be784802c37cd8038b7dc9aec3094
-// Component : EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52
-// Git hash  : bb2a8751151d4ef9e564e66a62a489379bb37310
+// Component : EfxSapphireSoc_167b86f2be1e4c3893cb341d43fbef53
 
 `timescale 1ns/1ps
 
-module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module EfxSapphireSoc_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_systemClk,
   input  wire          io_asyncReset,
   input  wire          io_memoryClk,
@@ -405,6 +420,14 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
   input  wire          jtagCtrl_update,
   input  wire          jtagCtrl_reset,
   output wire          jtagCtrl_tdo,
+  output wire          cpu0_customInstruction_cmd_valid,
+  input  wire          cpu0_customInstruction_cmd_ready,
+  output wire [9:0]    cpu0_customInstruction_function_id,
+  output wire [31:0]   cpu0_customInstruction_inputs_0,
+  output wire [31:0]   cpu0_customInstruction_inputs_1,
+  input  wire          cpu0_customInstruction_rsp_valid,
+  output wire          cpu0_customInstruction_rsp_ready,
+  input  wire [31:0]   cpu0_customInstruction_outputs_0,
   output wire          io_ddrA_aw_valid,
   input  wire          io_ddrA_aw_ready,
   output wire [31:0]   io_ddrA_aw_payload_addr,
@@ -633,6 +656,11 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire                system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_write;
   wire       [63:0]   system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_value;
   wire                system_cores_0_logic_cpu_FpuPlugin_port_rsp_ready;
+  wire                system_cores_0_logic_cpu_CfuPlugin_bus_cmd_valid;
+  wire       [9:0]    system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_function_id;
+  wire       [31:0]   system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_inputs_0;
+  wire       [31:0]   system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_inputs_1;
+  wire                system_cores_0_logic_cpu_CfuPlugin_bus_rsp_ready;
   wire                system_cores_0_logic_cpu_debug_bus_cmd_ready;
   wire       [31:0]   system_cores_0_logic_cpu_debug_bus_rsp_data;
   wire                system_cores_0_logic_cpu_debug_resetOut;
@@ -3000,7 +3028,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign io_ddrMasters_0_reset = io_ddrMasters_0_reset_read_buffer;
   assign _zz_system_hardJtag_debug_logic_mmMaster_cmd_payload_fragment_address = (system_hardJtag_debug_logic_debugger_io_mem_cmd_payload_address >>> 2'd2);
   assign _zz_system_hardJtag_debug_logic_mmMaster_cmd_payload_fragment_mask_1 = ({3'd0,_zz_system_hardJtag_debug_logic_mmMaster_cmd_payload_fragment_mask} <<< system_hardJtag_debug_logic_debugger_io_mem_cmd_payload_address[1 : 0]);
-  FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 system_fpu_logic (
+  FpuCore_167b86f2be1e4c3893cb341d43fbef53 system_fpu_logic (
     .io_port_0_cmd_valid                   (system_cores_0_logic_cpu_FpuPlugin_port_cmd_valid                 ), //i
     .io_port_0_cmd_ready                   (system_fpu_logic_io_port_0_cmd_ready                              ), //o
     .io_port_0_cmd_payload_opcode          (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_opcode[3:0]   ), //i
@@ -3032,102 +3060,110 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                          (io_systemClk                                                      ), //i
     .systemCd_logic_outputReset            (systemCd_logic_outputReset                                        )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_22_0fcd0c0c96bc427ea2ace798f1e5af52 io_asyncReset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_22_167b86f2be1e4c3893cb341d43fbef53 io_asyncReset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn     (io_asyncReset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut    (io_asyncReset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_systemClk  (io_systemClk                                             ), //i
     .io_asyncReset (io_asyncReset                                            )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_23_0fcd0c0c96bc427ea2ace798f1e5af52 debugCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_23_167b86f2be1e4c3893cb341d43fbef53 debugCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn                 (debugCd_logic_outputReset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut                (debugCd_logic_outputReset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_memoryClk              (io_memoryClk                                                         ), //i
     .debugCd_logic_outputReset (debugCd_logic_outputReset                                            )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_5_167b86f2be1e4c3893cb341d43fbef53 ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn               (ddrCd_logic_outputReset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut              (ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_systemClk            (io_systemClk                                                       ), //i
     .ddrCd_logic_outputReset (ddrCd_logic_outputReset                                            )  //i
   );
-  VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 system_cores_0_logic_cpu (
-    .dBus_cmd_valid                             (system_cores_0_logic_cpu_dBus_cmd_valid                           ), //o
-    .dBus_cmd_ready                             (_zz_dBus_cmd_ready                                                ), //i
-    .dBus_cmd_payload_wr                        (system_cores_0_logic_cpu_dBus_cmd_payload_wr                      ), //o
-    .dBus_cmd_payload_uncached                  (system_cores_0_logic_cpu_dBus_cmd_payload_uncached                ), //o
-    .dBus_cmd_payload_address                   (system_cores_0_logic_cpu_dBus_cmd_payload_address[31:0]           ), //o
-    .dBus_cmd_payload_data                      (system_cores_0_logic_cpu_dBus_cmd_payload_data[63:0]              ), //o
-    .dBus_cmd_payload_mask                      (system_cores_0_logic_cpu_dBus_cmd_payload_mask[7:0]               ), //o
-    .dBus_cmd_payload_size                      (system_cores_0_logic_cpu_dBus_cmd_payload_size[2:0]               ), //o
-    .dBus_cmd_payload_last                      (system_cores_0_logic_cpu_dBus_cmd_payload_last                    ), //o
-    .dBus_rsp_valid                             (system_cores_0_logic_cpu_dBus_rsp_valid                           ), //i
-    .dBus_rsp_payload_aggregated                (dBus_Bridge_withWriteBuffer_rspCtx_rspCount[3:0]                  ), //i
-    .dBus_rsp_payload_last                      (dBus_Bridge_bus_rsp_payload_last                                  ), //i
-    .dBus_rsp_payload_data                      (dBus_Bridge_bus_rsp_payload_fragment_data[63:0]                   ), //i
-    .dBus_rsp_payload_error                     (system_cores_0_logic_cpu_dBus_rsp_payload_error                   ), //i
-    .timerInterrupt                             (_zz_timerInterrupt                                                ), //i
-    .externalInterrupt                          (system_cores_0_externalInterrupt_plic_target_iep_regNext          ), //i
-    .softwareInterrupt                          (_zz_softwareInterrupt                                             ), //i
-    .FpuPlugin_port_cmd_valid                   (system_cores_0_logic_cpu_FpuPlugin_port_cmd_valid                 ), //o
-    .FpuPlugin_port_cmd_ready                   (system_fpu_logic_io_port_0_cmd_ready                              ), //i
-    .FpuPlugin_port_cmd_payload_opcode          (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_opcode[3:0]   ), //o
-    .FpuPlugin_port_cmd_payload_arg             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_arg[1:0]      ), //o
-    .FpuPlugin_port_cmd_payload_rs1             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rs1[4:0]      ), //o
-    .FpuPlugin_port_cmd_payload_rs2             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rs2[4:0]      ), //o
-    .FpuPlugin_port_cmd_payload_rs3             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rs3[4:0]      ), //o
-    .FpuPlugin_port_cmd_payload_rd              (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rd[4:0]       ), //o
-    .FpuPlugin_port_cmd_payload_format          (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_format        ), //o
-    .FpuPlugin_port_cmd_payload_roundMode       (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_roundMode[2:0]), //o
-    .FpuPlugin_port_commit_valid                (system_cores_0_logic_cpu_FpuPlugin_port_commit_valid              ), //o
-    .FpuPlugin_port_commit_ready                (FpuPlugin_port_commit_combStage_ready                             ), //i
-    .FpuPlugin_port_commit_payload_opcode       (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_opcode[3:0]), //o
-    .FpuPlugin_port_commit_payload_rd           (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_rd[4:0]    ), //o
-    .FpuPlugin_port_commit_payload_write        (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_write      ), //o
-    .FpuPlugin_port_commit_payload_value        (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_value[63:0]), //o
-    .FpuPlugin_port_rsp_valid                   (io_port_0_rsp_combStage_valid                                     ), //i
-    .FpuPlugin_port_rsp_ready                   (system_cores_0_logic_cpu_FpuPlugin_port_rsp_ready                 ), //o
-    .FpuPlugin_port_rsp_payload_value           (io_port_0_rsp_combStage_payload_value[63:0]                       ), //i
-    .FpuPlugin_port_rsp_payload_NV              (io_port_0_rsp_combStage_payload_NV                                ), //i
-    .FpuPlugin_port_rsp_payload_NX              (io_port_0_rsp_combStage_payload_NX                                ), //i
-    .FpuPlugin_port_completion_valid            (io_port_0_completion_regNext_valid                                ), //i
-    .FpuPlugin_port_completion_payload_flags_NX (io_port_0_completion_regNext_payload_flags_NX                     ), //i
-    .FpuPlugin_port_completion_payload_flags_UF (io_port_0_completion_regNext_payload_flags_UF                     ), //i
-    .FpuPlugin_port_completion_payload_flags_OF (io_port_0_completion_regNext_payload_flags_OF                     ), //i
-    .FpuPlugin_port_completion_payload_flags_DZ (io_port_0_completion_regNext_payload_flags_DZ                     ), //i
-    .FpuPlugin_port_completion_payload_flags_NV (io_port_0_completion_regNext_payload_flags_NV                     ), //i
-    .FpuPlugin_port_completion_payload_written  (io_port_0_completion_regNext_payload_written                      ), //i
-    .debug_bus_cmd_valid                        (system_cores_0_debugBmb_cmd_valid                                 ), //i
-    .debug_bus_cmd_ready                        (system_cores_0_logic_cpu_debug_bus_cmd_ready                      ), //o
-    .debug_bus_cmd_payload_wr                   (system_cores_0_logic_cpu_debug_bus_cmd_payload_wr                 ), //i
-    .debug_bus_cmd_payload_address              (system_cores_0_debugBmb_cmd_payload_fragment_address[7:0]         ), //i
-    .debug_bus_cmd_payload_data                 (system_cores_0_debugBmb_cmd_payload_fragment_data[31:0]           ), //i
-    .debug_bus_rsp_data                         (system_cores_0_logic_cpu_debug_bus_rsp_data[31:0]                 ), //o
-    .debug_resetOut                             (system_cores_0_logic_cpu_debug_resetOut                           ), //o
-    .iBus_cmd_valid                             (system_cores_0_logic_cpu_iBus_cmd_valid                           ), //o
-    .iBus_cmd_ready                             (system_cores_0_iBus_cmd_ready                                     ), //i
-    .iBus_cmd_payload_address                   (system_cores_0_logic_cpu_iBus_cmd_payload_address[31:0]           ), //o
-    .iBus_cmd_payload_size                      (system_cores_0_logic_cpu_iBus_cmd_payload_size[2:0]               ), //o
-    .iBus_rsp_valid                             (system_cores_0_iBus_rsp_valid                                     ), //i
-    .iBus_rsp_payload_data                      (system_cores_0_iBus_rsp_payload_fragment_data[63:0]               ), //i
-    .iBus_rsp_payload_error                     (system_cores_0_logic_cpu_iBus_rsp_payload_error                   ), //i
-    .stopTime                                   (system_cores_0_logic_cpu_stopTime                                 ), //o
-    .io_systemClk                               (io_systemClk                                                      ), //i
-    .systemCd_logic_outputReset                 (systemCd_logic_outputReset                                        ), //i
-    .debugCd_logic_outputReset                  (debugCd_logic_outputReset                                         )  //i
+  VexRiscv_167b86f2be1e4c3893cb341d43fbef53 system_cores_0_logic_cpu (
+    .dBus_cmd_valid                             (system_cores_0_logic_cpu_dBus_cmd_valid                            ), //o
+    .dBus_cmd_ready                             (_zz_dBus_cmd_ready                                                 ), //i
+    .dBus_cmd_payload_wr                        (system_cores_0_logic_cpu_dBus_cmd_payload_wr                       ), //o
+    .dBus_cmd_payload_uncached                  (system_cores_0_logic_cpu_dBus_cmd_payload_uncached                 ), //o
+    .dBus_cmd_payload_address                   (system_cores_0_logic_cpu_dBus_cmd_payload_address[31:0]            ), //o
+    .dBus_cmd_payload_data                      (system_cores_0_logic_cpu_dBus_cmd_payload_data[63:0]               ), //o
+    .dBus_cmd_payload_mask                      (system_cores_0_logic_cpu_dBus_cmd_payload_mask[7:0]                ), //o
+    .dBus_cmd_payload_size                      (system_cores_0_logic_cpu_dBus_cmd_payload_size[2:0]                ), //o
+    .dBus_cmd_payload_last                      (system_cores_0_logic_cpu_dBus_cmd_payload_last                     ), //o
+    .dBus_rsp_valid                             (system_cores_0_logic_cpu_dBus_rsp_valid                            ), //i
+    .dBus_rsp_payload_aggregated                (dBus_Bridge_withWriteBuffer_rspCtx_rspCount[3:0]                   ), //i
+    .dBus_rsp_payload_last                      (dBus_Bridge_bus_rsp_payload_last                                   ), //i
+    .dBus_rsp_payload_data                      (dBus_Bridge_bus_rsp_payload_fragment_data[63:0]                    ), //i
+    .dBus_rsp_payload_error                     (system_cores_0_logic_cpu_dBus_rsp_payload_error                    ), //i
+    .timerInterrupt                             (_zz_timerInterrupt                                                 ), //i
+    .externalInterrupt                          (system_cores_0_externalInterrupt_plic_target_iep_regNext           ), //i
+    .softwareInterrupt                          (_zz_softwareInterrupt                                              ), //i
+    .FpuPlugin_port_cmd_valid                   (system_cores_0_logic_cpu_FpuPlugin_port_cmd_valid                  ), //o
+    .FpuPlugin_port_cmd_ready                   (system_fpu_logic_io_port_0_cmd_ready                               ), //i
+    .FpuPlugin_port_cmd_payload_opcode          (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_opcode[3:0]    ), //o
+    .FpuPlugin_port_cmd_payload_arg             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_arg[1:0]       ), //o
+    .FpuPlugin_port_cmd_payload_rs1             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rs1[4:0]       ), //o
+    .FpuPlugin_port_cmd_payload_rs2             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rs2[4:0]       ), //o
+    .FpuPlugin_port_cmd_payload_rs3             (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rs3[4:0]       ), //o
+    .FpuPlugin_port_cmd_payload_rd              (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_rd[4:0]        ), //o
+    .FpuPlugin_port_cmd_payload_format          (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_format         ), //o
+    .FpuPlugin_port_cmd_payload_roundMode       (system_cores_0_logic_cpu_FpuPlugin_port_cmd_payload_roundMode[2:0] ), //o
+    .FpuPlugin_port_commit_valid                (system_cores_0_logic_cpu_FpuPlugin_port_commit_valid               ), //o
+    .FpuPlugin_port_commit_ready                (FpuPlugin_port_commit_combStage_ready                              ), //i
+    .FpuPlugin_port_commit_payload_opcode       (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_opcode[3:0] ), //o
+    .FpuPlugin_port_commit_payload_rd           (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_rd[4:0]     ), //o
+    .FpuPlugin_port_commit_payload_write        (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_write       ), //o
+    .FpuPlugin_port_commit_payload_value        (system_cores_0_logic_cpu_FpuPlugin_port_commit_payload_value[63:0] ), //o
+    .FpuPlugin_port_rsp_valid                   (io_port_0_rsp_combStage_valid                                      ), //i
+    .FpuPlugin_port_rsp_ready                   (system_cores_0_logic_cpu_FpuPlugin_port_rsp_ready                  ), //o
+    .FpuPlugin_port_rsp_payload_value           (io_port_0_rsp_combStage_payload_value[63:0]                        ), //i
+    .FpuPlugin_port_rsp_payload_NV              (io_port_0_rsp_combStage_payload_NV                                 ), //i
+    .FpuPlugin_port_rsp_payload_NX              (io_port_0_rsp_combStage_payload_NX                                 ), //i
+    .FpuPlugin_port_completion_valid            (io_port_0_completion_regNext_valid                                 ), //i
+    .FpuPlugin_port_completion_payload_flags_NX (io_port_0_completion_regNext_payload_flags_NX                      ), //i
+    .FpuPlugin_port_completion_payload_flags_UF (io_port_0_completion_regNext_payload_flags_UF                      ), //i
+    .FpuPlugin_port_completion_payload_flags_OF (io_port_0_completion_regNext_payload_flags_OF                      ), //i
+    .FpuPlugin_port_completion_payload_flags_DZ (io_port_0_completion_regNext_payload_flags_DZ                      ), //i
+    .FpuPlugin_port_completion_payload_flags_NV (io_port_0_completion_regNext_payload_flags_NV                      ), //i
+    .FpuPlugin_port_completion_payload_written  (io_port_0_completion_regNext_payload_written                       ), //i
+    .CfuPlugin_bus_cmd_valid                    (system_cores_0_logic_cpu_CfuPlugin_bus_cmd_valid                   ), //o
+    .CfuPlugin_bus_cmd_ready                    (cpu0_customInstruction_cmd_ready                                   ), //i
+    .CfuPlugin_bus_cmd_payload_function_id      (system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_function_id[9:0]), //o
+    .CfuPlugin_bus_cmd_payload_inputs_0         (system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_inputs_0[31:0]  ), //o
+    .CfuPlugin_bus_cmd_payload_inputs_1         (system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_inputs_1[31:0]  ), //o
+    .CfuPlugin_bus_rsp_valid                    (cpu0_customInstruction_rsp_valid                                   ), //i
+    .CfuPlugin_bus_rsp_ready                    (system_cores_0_logic_cpu_CfuPlugin_bus_rsp_ready                   ), //o
+    .CfuPlugin_bus_rsp_payload_outputs_0        (cpu0_customInstruction_outputs_0[31:0]                             ), //i
+    .debug_bus_cmd_valid                        (system_cores_0_debugBmb_cmd_valid                                  ), //i
+    .debug_bus_cmd_ready                        (system_cores_0_logic_cpu_debug_bus_cmd_ready                       ), //o
+    .debug_bus_cmd_payload_wr                   (system_cores_0_logic_cpu_debug_bus_cmd_payload_wr                  ), //i
+    .debug_bus_cmd_payload_address              (system_cores_0_debugBmb_cmd_payload_fragment_address[7:0]          ), //i
+    .debug_bus_cmd_payload_data                 (system_cores_0_debugBmb_cmd_payload_fragment_data[31:0]            ), //i
+    .debug_bus_rsp_data                         (system_cores_0_logic_cpu_debug_bus_rsp_data[31:0]                  ), //o
+    .debug_resetOut                             (system_cores_0_logic_cpu_debug_resetOut                            ), //o
+    .iBus_cmd_valid                             (system_cores_0_logic_cpu_iBus_cmd_valid                            ), //o
+    .iBus_cmd_ready                             (system_cores_0_iBus_cmd_ready                                      ), //i
+    .iBus_cmd_payload_address                   (system_cores_0_logic_cpu_iBus_cmd_payload_address[31:0]            ), //o
+    .iBus_cmd_payload_size                      (system_cores_0_logic_cpu_iBus_cmd_payload_size[2:0]                ), //o
+    .iBus_rsp_valid                             (system_cores_0_iBus_rsp_valid                                      ), //i
+    .iBus_rsp_payload_data                      (system_cores_0_iBus_rsp_payload_fragment_data[63:0]                ), //i
+    .iBus_rsp_payload_error                     (system_cores_0_logic_cpu_iBus_rsp_payload_error                    ), //i
+    .stopTime                                   (system_cores_0_logic_cpu_stopTime                                  ), //o
+    .io_systemClk                               (io_systemClk                                                       ), //i
+    .systemCd_logic_outputReset                 (systemCd_logic_outputReset                                         ), //i
+    .debugCd_logic_outputReset                  (debugCd_logic_outputReset                                          )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_25_0fcd0c0c96bc427ea2ace798f1e5af52 system_coreStopTime_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_25_167b86f2be1e4c3893cb341d43fbef53 system_coreStopTime_buffercc (
     .io_dataIn                  (system_coreStopTime                    ), //i
     .io_dataOut                 (system_coreStopTime_buffercc_io_dataOut), //o
     .io_systemClk               (io_systemClk                           ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset             )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_25_0fcd0c0c96bc427ea2ace798f1e5af52 userInterruptA_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_25_167b86f2be1e4c3893cb341d43fbef53 userInterruptA_buffercc (
     .io_dataIn                  (userInterruptA                    ), //i
     .io_dataOut                 (userInterruptA_buffercc_io_dataOut), //o
     .io_systemClk               (io_systemClk                      ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset        )  //i
   );
-  JtagBridgeNoTap_0fcd0c0c96bc427ea2ace798f1e5af52 system_hardJtag_debug_logic_jtagBridge (
+  JtagBridgeNoTap_167b86f2be1e4c3893cb341d43fbef53 system_hardJtag_debug_logic_jtagBridge (
     .io_ctrl_tdi                    (jtagCtrl_tdi                                                         ), //i
     .io_ctrl_enable                 (jtagCtrl_enable                                                      ), //i
     .io_ctrl_capture                (jtagCtrl_capture                                                     ), //i
@@ -3147,7 +3183,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .debugCd_logic_outputReset      (debugCd_logic_outputReset                                            ), //i
     .jtagCtrl_tck                   (jtagCtrl_tck                                                         )  //i
   );
-  SystemDebugger_0fcd0c0c96bc427ea2ace798f1e5af52 system_hardJtag_debug_logic_debugger (
+  SystemDebugger_167b86f2be1e4c3893cb341d43fbef53 system_hardJtag_debug_logic_debugger (
     .io_remote_cmd_valid            (system_hardJtag_debug_logic_jtagBridge_io_remote_cmd_valid           ), //i
     .io_remote_cmd_ready            (system_hardJtag_debug_logic_debugger_io_remote_cmd_ready             ), //o
     .io_remote_cmd_payload_last     (system_hardJtag_debug_logic_jtagBridge_io_remote_cmd_payload_last    ), //i
@@ -3167,13 +3203,13 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                   (io_systemClk                                                         ), //i
     .debugCd_logic_outputReset      (debugCd_logic_outputReset                                            )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_27_0fcd0c0c96bc427ea2ace798f1e5af52 system_cores_0_debugReset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_27_167b86f2be1e4c3893cb341d43fbef53 system_cores_0_debugReset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn                 (system_cores_0_debugReset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut                (system_cores_0_debugReset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_memoryClk              (io_memoryClk                                                         ), //i
     .system_cores_0_debugReset (system_cores_0_debugReset                                            )  //i
   );
-  BmbDecoder_0fcd0c0c96bc427ea2ace798f1e5af52 bmbDecoder_4 (
+  BmbDecoder_167b86f2be1e4c3893cb341d43fbef53 bmbDecoder_4 (
     .io_input_cmd_valid                        (system_hardJtag_debug_bmb_connector_decoder_cmd_valid                                         ), //i
     .io_input_cmd_ready                        (bmbDecoder_4_io_input_cmd_ready                                                               ), //o
     .io_input_cmd_payload_last                 (system_hardJtag_debug_bmb_connector_decoder_cmd_payload_last                                  ), //i
@@ -3203,7 +3239,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                              (io_systemClk                                                                                  ), //i
     .debugCd_logic_outputReset                 (debugCd_logic_outputReset                                                                     )  //i
   );
-  BmbDecoder_1_0fcd0c0c96bc427ea2ace798f1e5af52 system_fabric_iBus_bmb_decoder (
+  BmbDecoder_1_167b86f2be1e4c3893cb341d43fbef53 system_fabric_iBus_bmb_decoder (
     .io_input_cmd_valid                        (system_fabric_iBus_bmb_cmd_m2sPipe_valid                                      ), //i
     .io_input_cmd_ready                        (system_fabric_iBus_bmb_decoder_io_input_cmd_ready                             ), //o
     .io_input_cmd_payload_last                 (system_fabric_iBus_bmb_cmd_m2sPipe_payload_last                               ), //i
@@ -3227,7 +3263,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_outputs_0_rsp_payload_fragment_opcode  (system_bridge_bmb_arbiter_io_inputs_1_rsp_payload_fragment_opcode             ), //i
     .io_outputs_0_rsp_payload_fragment_data    (system_bridge_bmb_arbiter_io_inputs_1_rsp_payload_fragment_data[63:0]         )  //i
   );
-  BmbArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 system_bridge_bmb_arbiter (
+  BmbArbiter_167b86f2be1e4c3893cb341d43fbef53 system_bridge_bmb_arbiter (
     .io_inputs_0_cmd_valid                    (system_bridge_bmb_slaveModel_arbiterGen_logic_sorted_0_decoder_cmd_valid                         ), //i
     .io_inputs_0_cmd_ready                    (system_bridge_bmb_arbiter_io_inputs_0_cmd_ready                                                  ), //o
     .io_inputs_0_cmd_payload_last             (system_bridge_bmb_slaveModel_arbiterGen_logic_sorted_0_decoder_cmd_payload_last                  ), //i
@@ -3276,7 +3312,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                             (io_systemClk                                                                                     ), //i
     .systemCd_logic_outputReset               (systemCd_logic_outputReset                                                                       )  //i
   );
-  BmbToAxi4SharedBridge_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_bmbToAxiBridge (
+  BmbToAxi4SharedBridge_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_bmbToAxiBridge (
     .io_input_cmd_valid                    (io_output_cmd_m2sPipe_valid                                                  ), //i
     .io_input_cmd_ready                    (system_ddr_ddrLogic_bmbToAxiBridge_io_input_cmd_ready                        ), //o
     .io_input_cmd_payload_last             (io_output_cmd_m2sPipe_payload_last                                           ), //i
@@ -3318,7 +3354,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                          (io_memoryClk                                                                 ), //i
     .ddrCd_logic_outputReset               (ddrCd_logic_outputReset                                                      )  //i
   );
-  BmbCcFifo_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_cc_fifo (
+  BmbCcFifo_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_cc_fifo (
     .io_input_cmd_valid                     (system_ddr_bmb_slaveModel_arbiterGen_oneToOne_arbiter_cmd_s2mPipe_m2sPipe_valid                         ), //i
     .io_input_cmd_ready                     (system_ddr_ddrLogic_cc_fifo_io_input_cmd_ready                                                          ), //o
     .io_input_cmd_payload_last              (system_ddr_bmb_slaveModel_arbiterGen_oneToOne_arbiter_cmd_s2mPipe_m2sPipe_payload_last                  ), //i
@@ -3358,7 +3394,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                           (io_memoryClk                                                                                            ), //i
     .ddrCd_logic_outputReset                (ddrCd_logic_outputReset                                                                                 )  //i
   );
-  Axi4ReadOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_arbiterAxi4Read (
+  Axi4ReadOnlyArbiter_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_arbiterAxi4Read (
     .io_inputs_0_ar_valid          (system_ddr_ddrLogic_arbiterAxi4Read_io_inputs_0_ar_valid              ), //i
     .io_inputs_0_ar_ready          (system_ddr_ddrLogic_arbiterAxi4Read_io_inputs_0_ar_ready              ), //o
     .io_inputs_0_ar_payload_addr   (system_ddr_ddrLogic_cpuAccess_arw_payload_addr[31:0]                  ), //i
@@ -3416,7 +3452,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                  (io_memoryClk                                                          ), //i
     .ddrCd_logic_outputReset       (ddrCd_logic_outputReset                                               )  //i
   );
-  Axi4WriteOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_arbiterAxi4Write (
+  Axi4WriteOnlyArbiter_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_arbiterAxi4Write (
     .io_inputs_0_aw_valid          (system_ddr_ddrLogic_arbiterAxi4Write_io_inputs_0_aw_valid             ), //i
     .io_inputs_0_aw_ready          (system_ddr_ddrLogic_arbiterAxi4Write_io_inputs_0_aw_ready             ), //o
     .io_inputs_0_aw_payload_addr   (system_ddr_ddrLogic_cpuAccess_arw_payload_addr[31:0]                  ), //i
@@ -3483,13 +3519,13 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                  (io_memoryClk                                                          ), //i
     .ddrCd_logic_outputReset       (ddrCd_logic_outputReset                                               )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_28_0fcd0c0c96bc427ea2ace798f1e5af52 ddrCd_logic_outputReset_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_28_167b86f2be1e4c3893cb341d43fbef53 ddrCd_logic_outputReset_buffercc (
     .io_dataIn             (ddrCd_logic_outputReset                    ), //i
     .io_dataOut            (ddrCd_logic_outputReset_buffercc_io_dataOut), //o
     .io_ddrMasters_0_clk   (io_ddrMasters_0_clk                        ), //i
     .io_ddrMasters_0_reset (io_ddrMasters_0_reset_read_buffer          )  //i
   );
-  Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_userAdapters_0_bridge (
+  Axi4CC_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_userAdapters_0_bridge (
     .io_input_aw_valid           (io_ddrMasters_0_aw_s2mPipe_m2sPipe_valid                                  ), //i
     .io_input_aw_ready           (system_ddr_ddrLogic_userAdapters_0_bridge_io_input_aw_ready               ), //o
     .io_input_aw_payload_addr    (io_ddrMasters_0_aw_s2mPipe_m2sPipe_payload_addr[31:0]                     ), //i
@@ -3573,7 +3609,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                (io_memoryClk                                                              ), //i
     .ddrCd_logic_outputReset     (ddrCd_logic_outputReset                                                   )  //i
   );
-  StreamFifoLowLatency_1_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_fifo (
+  StreamFifoLowLatency_1_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_fifo (
     .io_push_valid                       (system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_valid                       ), //i
     .io_push_ready                       (system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_fifo_io_push_ready          ), //o
     .io_push_payload_len                 (system_ddr_ddrLogic_ddrAToAxi4_patchAw_translated_payload_len[7:0]            ), //i
@@ -3586,7 +3622,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                        (io_memoryClk                                                                  ), //i
     .system_ddr_ddrLogic_ddrAReset_reset (system_ddr_ddrLogic_ddrAReset_reset                                           )  //i
   );
-  BmbToAxi4SharedBridge_1_0fcd0c0c96bc427ea2ace798f1e5af52 system_axiA_logic_bmbToAxiBridge (
+  BmbToAxi4SharedBridge_1_167b86f2be1e4c3893cb341d43fbef53 system_axiA_logic_bmbToAxiBridge (
     .io_input_cmd_valid                    (system_axiA_bmb_slaveModel_arbiterGen_oneToOne_arbiter_cmd_s2mPipe_m2sPipe_valid                         ), //i
     .io_input_cmd_ready                    (system_axiA_logic_bmbToAxiBridge_io_input_cmd_ready                                                      ), //o
     .io_input_cmd_payload_last             (system_axiA_bmb_slaveModel_arbiterGen_oneToOne_arbiter_cmd_s2mPipe_m2sPipe_payload_last                  ), //i
@@ -3628,7 +3664,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                          (io_systemClk                                                                                             ), //i
     .systemCd_logic_outputReset            (systemCd_logic_outputReset                                                                               )  //i
   );
-  BmbDecoder_2_0fcd0c0c96bc427ea2ace798f1e5af52 system_bridge_bmb_decoder (
+  BmbDecoder_2_167b86f2be1e4c3893cb341d43fbef53 system_bridge_bmb_decoder (
     .io_input_cmd_valid                        (system_bridge_bmb_cmd_s2mPipe_m2sPipe_valid                              ), //i
     .io_input_cmd_ready                        (system_bridge_bmb_decoder_io_input_cmd_ready                             ), //o
     .io_input_cmd_payload_last                 (system_bridge_bmb_cmd_s2mPipe_m2sPipe_payload_last                       ), //i
@@ -3717,7 +3753,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                              (io_systemClk                                                             ), //i
     .systemCd_logic_outputReset                (systemCd_logic_outputReset                                               )  //i
   );
-  BmbUpSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52 system_bridge_bmb_upSizer (
+  BmbUpSizerBridge_167b86f2be1e4c3893cb341d43fbef53 system_bridge_bmb_upSizer (
     .io_input_cmd_valid                     (system_bridge_bmb_decoder_io_outputs_2_cmd_valid                                       ), //i
     .io_input_cmd_ready                     (system_bridge_bmb_upSizer_io_input_cmd_ready                                           ), //o
     .io_input_cmd_payload_last              (system_bridge_bmb_decoder_io_outputs_2_cmd_payload_last                                ), //i
@@ -3755,7 +3791,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                           (io_systemClk                                                                           ), //i
     .systemCd_logic_outputReset             (systemCd_logic_outputReset                                                             )  //i
   );
-  BmbDownSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52 system_bridge_bmb_downSizer (
+  BmbDownSizerBridge_167b86f2be1e4c3893cb341d43fbef53 system_bridge_bmb_downSizer (
     .io_input_cmd_valid                     (system_bridge_bmb_decoder_io_outputs_3_cmd_valid                                        ), //i
     .io_input_cmd_ready                     (system_bridge_bmb_downSizer_io_input_cmd_ready                                          ), //o
     .io_input_cmd_payload_last              (system_bridge_bmb_decoder_io_outputs_3_cmd_payload_last                                 ), //i
@@ -3793,7 +3829,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                           (io_systemClk                                                                            ), //i
     .systemCd_logic_outputReset             (systemCd_logic_outputReset                                                              )  //i
   );
-  BmbOnChipRam_0fcd0c0c96bc427ea2ace798f1e5af52 system_ramA_logic (
+  BmbOnChipRam_167b86f2be1e4c3893cb341d43fbef53 system_ramA_logic (
     .io_bus_cmd_valid                    (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_valid                         ), //i
     .io_bus_cmd_ready                    (system_ramA_logic_io_bus_cmd_ready                                                                  ), //o
     .io_bus_cmd_payload_last             (system_ramA_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_combStage_payload_last                  ), //i
@@ -3812,7 +3848,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                        (io_systemClk                                                                                        ), //i
     .systemCd_logic_outputReset          (systemCd_logic_outputReset                                                                          )  //i
   );
-  BmbDownSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52 system_bridge_bmb_downSizer_1 (
+  BmbDownSizerBridge_167b86f2be1e4c3893cb341d43fbef53 system_bridge_bmb_downSizer_1 (
     .io_input_cmd_valid                     (system_bridge_bmb_decoder_io_outputs_1_cmd_valid                          ), //i
     .io_input_cmd_ready                     (system_bridge_bmb_downSizer_1_io_input_cmd_ready                          ), //o
     .io_input_cmd_payload_last              (system_bridge_bmb_decoder_io_outputs_1_cmd_payload_last                   ), //i
@@ -3850,7 +3886,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                           (io_systemClk                                                              ), //i
     .systemCd_logic_outputReset             (systemCd_logic_outputReset                                                )  //i
   );
-  BmbUnburstify_0fcd0c0c96bc427ea2ace798f1e5af52 system_bridge_bmb_unburstify (
+  BmbUnburstify_167b86f2be1e4c3893cb341d43fbef53 system_bridge_bmb_unburstify (
     .io_input_cmd_valid                     (system_bridge_bmb_downSizer_1_io_output_cmd_valid                                                ), //i
     .io_input_cmd_ready                     (system_bridge_bmb_unburstify_io_input_cmd_ready                                                  ), //o
     .io_input_cmd_payload_last              (system_bridge_bmb_downSizer_1_io_output_cmd_payload_last                                         ), //i
@@ -3886,7 +3922,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                           (io_systemClk                                                                                     ), //i
     .systemCd_logic_outputReset             (systemCd_logic_outputReset                                                                       )  //i
   );
-  BmbUnburstify_1_0fcd0c0c96bc427ea2ace798f1e5af52 system_bridge_bmb_unburstify_1 (
+  BmbUnburstify_1_167b86f2be1e4c3893cb341d43fbef53 system_bridge_bmb_unburstify_1 (
     .io_input_cmd_valid                     (system_bridge_bmb_decoder_io_outputs_0_cmd_valid                                         ), //i
     .io_input_cmd_ready                     (system_bridge_bmb_unburstify_1_io_input_cmd_ready                                        ), //o
     .io_input_cmd_payload_last              (system_bridge_bmb_decoder_io_outputs_0_cmd_payload_last                                  ), //i
@@ -3922,7 +3958,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                           (io_systemClk                                                                             ), //i
     .systemCd_logic_outputReset             (systemCd_logic_outputReset                                                               )  //i
   );
-  BmbDecoder_3_0fcd0c0c96bc427ea2ace798f1e5af52 system_bmbPeripheral_bmb_decoder (
+  BmbDecoder_3_167b86f2be1e4c3893cb341d43fbef53 system_bmbPeripheral_bmb_decoder (
     .io_input_cmd_valid                        (system_bmbPeripheral_bmb_cmd_combStage_valid                                    ), //i
     .io_input_cmd_ready                        (system_bmbPeripheral_bmb_decoder_io_input_cmd_ready                             ), //o
     .io_input_cmd_payload_last                 (system_bmbPeripheral_bmb_cmd_combStage_payload_last                             ), //i
@@ -4046,7 +4082,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                              (io_systemClk                                                                    ), //i
     .systemCd_logic_outputReset                (systemCd_logic_outputReset                                                      )  //i
   );
-  BmbClint_0fcd0c0c96bc427ea2ace798f1e5af52 system_clint_logic (
+  BmbClint_167b86f2be1e4c3893cb341d43fbef53 system_clint_logic (
     .io_bus_cmd_valid                    (system_clint_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_valid                         ), //i
     .io_bus_cmd_ready                    (system_clint_logic_io_bus_cmd_ready                                                        ), //o
     .io_bus_cmd_payload_last             (system_clint_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_last                  ), //i
@@ -4068,7 +4104,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                        (io_systemClk                                                                               ), //i
     .systemCd_logic_outputReset          (systemCd_logic_outputReset                                                                 )  //i
   );
-  BmbUartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 system_uart_0_io_logic (
+  BmbUartCtrl_167b86f2be1e4c3893cb341d43fbef53 system_uart_0_io_logic (
     .io_bus_cmd_valid                    (system_uart_0_io_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_halfPipe_valid                        ), //i
     .io_bus_cmd_ready                    (system_uart_0_io_logic_io_bus_cmd_ready                                                                ), //o
     .io_bus_cmd_payload_last             (system_uart_0_io_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_halfPipe_payload_last                 ), //i
@@ -4089,7 +4125,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                        (io_systemClk                                                                                           ), //i
     .systemCd_logic_outputReset          (systemCd_logic_outputReset                                                                             )  //i
   );
-  BmbSpiXdrMasterCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 system_spi_0_io_logic (
+  BmbSpiXdrMasterCtrl_167b86f2be1e4c3893cb341d43fbef53 system_spi_0_io_logic (
     .io_ctrl_cmd_valid                    (system_spi_0_io_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_halfPipe_valid                         ), //i
     .io_ctrl_cmd_ready                    (system_spi_0_io_logic_io_ctrl_cmd_ready                                                                ), //o
     .io_ctrl_cmd_payload_last             (system_spi_0_io_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_halfPipe_payload_last                  ), //i
@@ -4122,7 +4158,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                         (io_systemClk                                                                                           ), //i
     .systemCd_logic_outputReset           (systemCd_logic_outputReset                                                                             )  //i
   );
-  BmbI2cCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 system_i2c_0_io_logic (
+  BmbI2cCtrl_167b86f2be1e4c3893cb341d43fbef53 system_i2c_0_io_logic (
     .io_ctrl_cmd_valid                    (system_i2c_0_io_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_halfPipe_valid                        ), //i
     .io_ctrl_cmd_ready                    (system_i2c_0_io_logic_io_ctrl_cmd_ready                                                               ), //o
     .io_ctrl_cmd_payload_last             (system_i2c_0_io_ctrl_slaveModel_arbiterGen_oneToOne_arbiter_cmd_halfPipe_payload_last                 ), //i
@@ -4145,7 +4181,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                         (io_systemClk                                                                                          ), //i
     .systemCd_logic_outputReset           (systemCd_logic_outputReset                                                                            )  //i
   );
-  BmbGpio2_0fcd0c0c96bc427ea2ace798f1e5af52 system_gpio_0_io_logic (
+  BmbGpio2_167b86f2be1e4c3893cb341d43fbef53 system_gpio_0_io_logic (
     .io_gpio_read                        (system_gpio_0_io_read[3:0]                                                                    ), //i
     .io_gpio_write                       (system_gpio_0_io_logic_io_gpio_write[3:0]                                                     ), //o
     .io_gpio_writeEnable                 (system_gpio_0_io_logic_io_gpio_writeEnable[3:0]                                               ), //o
@@ -4167,7 +4203,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                        (io_systemClk                                                                                  ), //i
     .systemCd_logic_outputReset          (systemCd_logic_outputReset                                                                    )  //i
   );
-  BmbToApb3Bridge_0fcd0c0c96bc427ea2ace798f1e5af52 io_apbSlave_0_logic (
+  BmbToApb3Bridge_167b86f2be1e4c3893cb341d43fbef53 io_apbSlave_0_logic (
     .io_input_cmd_valid                    (io_apbSlave_0_input_slaveModel_arbiterGen_oneToOne_arbiter_cmd_valid                         ), //i
     .io_input_cmd_ready                    (io_apbSlave_0_logic_io_input_cmd_ready                                                       ), //o
     .io_input_cmd_payload_last             (io_apbSlave_0_input_slaveModel_arbiterGen_oneToOne_arbiter_cmd_payload_last                  ), //i
@@ -4610,6 +4646,11 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign io_port_0_rsp_combStage_payload_NV = system_fpu_logic_io_port_0_rsp_payload_NV;
   assign io_port_0_rsp_combStage_payload_NX = system_fpu_logic_io_port_0_rsp_payload_NX;
   assign io_port_0_rsp_combStage_ready = system_cores_0_logic_cpu_FpuPlugin_port_rsp_ready;
+  assign cpu0_customInstruction_cmd_valid = system_cores_0_logic_cpu_CfuPlugin_bus_cmd_valid;
+  assign cpu0_customInstruction_function_id = system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_function_id;
+  assign cpu0_customInstruction_inputs_0 = system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_inputs_0;
+  assign cpu0_customInstruction_inputs_1 = system_cores_0_logic_cpu_CfuPlugin_bus_cmd_payload_inputs_1;
+  assign cpu0_customInstruction_rsp_ready = system_cores_0_logic_cpu_CfuPlugin_bus_rsp_ready;
   always @(*) begin
     system_fabric_iBus_bmb_cmd_ready = system_fabric_iBus_bmb_cmd_m2sPipe_ready;
     if(when_Stream_l375_3) begin
@@ -7363,7 +7404,7 @@ module EfxSapphireSoc_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbToApb3Bridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbToApb3Bridge_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -7514,7 +7555,7 @@ module BmbToApb3Bridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbGpio2_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbGpio2_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [3:0]    io_gpio_read,
   output reg  [3:0]    io_gpio_write,
   output reg  [3:0]    io_gpio_writeEnable,
@@ -7808,7 +7849,7 @@ module BmbGpio2_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbI2cCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbI2cCtrl_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_ctrl_cmd_valid,
   output wire          io_ctrl_cmd_ready,
   input  wire          io_ctrl_cmd_payload_last,
@@ -8107,7 +8148,7 @@ module BmbI2cCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign _zz_bridge_interruptCtrl_filterGen_flag = 1'b0;
   assign _zz_bridge_interruptCtrl_clockGenExit_flag = 1'b0;
   assign _zz_bridge_interruptCtrl_clockGenEnter_flag = 1'b0;
-  I2cSlave_0fcd0c0c96bc427ea2ace798f1e5af52 i2cCtrl (
+  I2cSlave_167b86f2be1e4c3893cb341d43fbef53 i2cCtrl (
     .io_i2c_sda_write               (i2cCtrl_io_i2c_sda_write               ), //o
     .io_i2c_sda_read                (bridge_i2cBuffer_sda_read              ), //i
     .io_i2c_scl_write               (i2cCtrl_io_i2c_scl_write               ), //o
@@ -9458,7 +9499,7 @@ module BmbI2cCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbSpiXdrMasterCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbSpiXdrMasterCtrl_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_ctrl_cmd_valid,
   output wire          io_ctrl_cmd_ready,
   input  wire          io_ctrl_cmd_payload_last,
@@ -9598,7 +9639,7 @@ module BmbSpiXdrMasterCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg        [0:0]    _zz_io_config_ss_activeHigh;
   wire       [1:0]    _zz_io_config_kind_cpol_1;
 
-  TopLevel_0fcd0c0c96bc427ea2ace798f1e5af52 ctrl (
+  TopLevel_167b86f2be1e4c3893cb341d43fbef53 ctrl (
     .io_config_kind_cpol        (_zz_io_config_kind_cpol                                                                         ), //i
     .io_config_kind_cpha        (_zz_io_config_kind_cpha                                                                         ), //i
     .io_config_sclkToggle       (_zz_io_config_sclkToggle[11:0]                                                                  ), //i
@@ -9632,7 +9673,7 @@ module BmbSpiXdrMasterCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                                                                                    ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                                                      )  //i
   );
-  StreamFifo_8_0fcd0c0c96bc427ea2ace798f1e5af52 mapping_cmdLogic_streamUnbuffered_queueWithAvailability (
+  StreamFifo_8_167b86f2be1e4c3893cb341d43fbef53 mapping_cmdLogic_streamUnbuffered_queueWithAvailability (
     .io_push_valid              (mapping_cmdLogic_streamUnbuffered_valid                                         ), //i
     .io_push_ready              (mapping_cmdLogic_streamUnbuffered_queueWithAvailability_io_push_ready           ), //o
     .io_push_payload_kind       (mapping_cmdLogic_streamUnbuffered_payload_kind                                  ), //i
@@ -9651,7 +9692,7 @@ module BmbSpiXdrMasterCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                                                                    ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                                      )  //i
   );
-  StreamFifo_9_0fcd0c0c96bc427ea2ace798f1e5af52 ctrl_io_rsp_queueWithOccupancy (
+  StreamFifo_9_167b86f2be1e4c3893cb341d43fbef53 ctrl_io_rsp_queueWithOccupancy (
     .io_push_valid              (ctrl_io_rsp_toStream_valid                             ), //i
     .io_push_ready              (ctrl_io_rsp_queueWithOccupancy_io_push_ready           ), //o
     .io_push_payload_data       (ctrl_io_rsp_toStream_payload_data[7:0]                 ), //i
@@ -9937,7 +9978,7 @@ module BmbSpiXdrMasterCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbUartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbUartCtrl_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_bus_cmd_valid,
   output wire          io_bus_cmd_ready,
   input  wire          io_bus_cmd_payload_last,
@@ -10065,7 +10106,7 @@ module BmbUartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign _zz_bridge_misc_doBreak = 1'b1;
   assign _zz_bridge_misc_doBreak_1 = 1'b0;
   assign _zz_busCtrl_rsp_payload_fragment_data = (8'h80 - bridge_write_streamUnbuffered_queueWithOccupancy_io_occupancy);
-  UartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 uartCtrl_1 (
+  UartCtrl_167b86f2be1e4c3893cb341d43fbef53 uartCtrl_1 (
     .io_config_frame_dataLength (bridge_uartConfigReg_frame_dataLength[2:0]                          ), //i
     .io_config_frame_stop       (bridge_uartConfigReg_frame_stop                                     ), //i
     .io_config_frame_parity     (bridge_uartConfigReg_frame_parity[1:0]                              ), //i
@@ -10084,7 +10125,7 @@ module BmbUartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                                                        ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                          )  //i
   );
-  StreamFifo_6_0fcd0c0c96bc427ea2ace798f1e5af52 bridge_write_streamUnbuffered_queueWithOccupancy (
+  StreamFifo_6_167b86f2be1e4c3893cb341d43fbef53 bridge_write_streamUnbuffered_queueWithOccupancy (
     .io_push_valid              (bridge_write_streamUnbuffered_valid                                  ), //i
     .io_push_ready              (bridge_write_streamUnbuffered_queueWithOccupancy_io_push_ready       ), //o
     .io_push_payload            (bridge_write_streamUnbuffered_payload[7:0]                           ), //i
@@ -10097,7 +10138,7 @@ module BmbUartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                                                         ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                           )  //i
   );
-  StreamFifo_6_0fcd0c0c96bc427ea2ace798f1e5af52 uartCtrl_1_io_read_queueWithOccupancy (
+  StreamFifo_6_167b86f2be1e4c3893cb341d43fbef53 uartCtrl_1_io_read_queueWithOccupancy (
     .io_push_valid              (uartCtrl_1_io_read_valid                                  ), //i
     .io_push_ready              (uartCtrl_1_io_read_queueWithOccupancy_io_push_ready       ), //o
     .io_push_payload            (uartCtrl_1_io_read_payload[7:0]                           ), //i
@@ -10429,7 +10470,7 @@ module BmbUartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbClint_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbClint_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_bus_cmd_valid,
   output wire          io_bus_cmd_ready,
   input  wire          io_bus_cmd_payload_last,
@@ -10613,7 +10654,7 @@ module BmbClint_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbDecoder_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbDecoder_3_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -11110,7 +11151,7 @@ module BmbDecoder_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbUnburstify_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbUnburstify_1_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output reg           io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -11336,7 +11377,7 @@ module BmbUnburstify_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbUnburstify_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbUnburstify_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output reg           io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -11562,9 +11603,9 @@ module BmbUnburstify_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//BmbDownSizerBridge_1 replaced by BmbDownSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52
+//BmbDownSizerBridge_1 replaced by BmbDownSizerBridge_167b86f2be1e4c3893cb341d43fbef53
 
-module BmbOnChipRam_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbOnChipRam_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_bus_cmd_valid,
   output wire          io_bus_cmd_ready,
   input  wire          io_bus_cmd_payload_last,
@@ -11700,7 +11741,7 @@ module BmbOnChipRam_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbDownSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbDownSizerBridge_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -11850,7 +11891,7 @@ module BmbDownSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbUpSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbUpSizerBridge_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -12031,7 +12072,7 @@ module BmbUpSizerBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbDecoder_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbDecoder_2_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -12399,7 +12440,7 @@ module BmbDecoder_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbToAxi4SharedBridge_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbToAxi4SharedBridge_1_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -12589,7 +12630,7 @@ module BmbToAxi4SharedBridge_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire                when_BmbToAxi4Bridge_l108;
 
   assign _zz_io_output_arw_payload_len = io_input_cmd_payload_fragment_length[5 : 2];
-  StreamFifo_4_0fcd0c0c96bc427ea2ace798f1e5af52 writeCmdInfo_fifo (
+  StreamFifo_4_167b86f2be1e4c3893cb341d43fbef53 writeCmdInfo_fifo (
     .io_push_valid              (writeCmdInfo_valid                           ), //i
     .io_push_ready              (writeCmdInfo_fifo_io_push_ready              ), //o
     .io_push_payload_source     (writeCmdInfo_payload_source                  ), //i
@@ -12604,7 +12645,7 @@ module BmbToAxi4SharedBridge_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                                 ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                   )  //i
   );
-  StreamFifo_4_0fcd0c0c96bc427ea2ace798f1e5af52 readCmdInfo_fifo (
+  StreamFifo_4_167b86f2be1e4c3893cb341d43fbef53 readCmdInfo_fifo (
     .io_push_valid              (readCmdInfo_valid                           ), //i
     .io_push_ready              (readCmdInfo_fifo_io_push_ready              ), //o
     .io_push_payload_source     (readCmdInfo_payload_source                  ), //i
@@ -12958,7 +12999,7 @@ module BmbToAxi4SharedBridge_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoLowLatency_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoLowLatency_1_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [7:0]    io_push_payload_len,
@@ -12978,7 +13019,7 @@ module StreamFifoLowLatency_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [2:0]    fifo_io_occupancy;
   wire       [2:0]    fifo_io_availability;
 
-  StreamFifo_3_0fcd0c0c96bc427ea2ace798f1e5af52 fifo (
+  StreamFifo_3_167b86f2be1e4c3893cb341d43fbef53 fifo (
     .io_push_valid                       (io_push_valid                      ), //i
     .io_push_ready                       (fifo_io_push_ready                 ), //o
     .io_push_payload_len                 (io_push_payload_len[7:0]           ), //i
@@ -12999,7 +13040,7 @@ module StreamFifoLowLatency_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module Axi4CC_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_aw_valid,
   output wire          io_input_aw_ready,
   input  wire [31:0]   io_input_aw_payload_addr,
@@ -13136,7 +13177,7 @@ module Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [4:0]    io_output_b_queue_io_pushOccupancy;
   wire       [4:0]    io_output_b_queue_io_popOccupancy;
 
-  StreamFifoCC_2_0fcd0c0c96bc427ea2ace798f1e5af52 io_input_ar_queue (
+  StreamFifoCC_2_167b86f2be1e4c3893cb341d43fbef53 io_input_ar_queue (
     .io_push_valid                                                                           (io_input_ar_valid                                                                                        ), //i
     .io_push_ready                                                                           (io_input_ar_queue_io_push_ready                                                                          ), //o
     .io_push_payload_addr                                                                    (io_input_ar_payload_addr[31:0]                                                                           ), //i
@@ -13168,7 +13209,7 @@ module Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                                                                            (io_memoryClk                                                                                             ), //i
     .system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1 (io_input_ar_queue_system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1)  //o
   );
-  StreamFifoCC_3_0fcd0c0c96bc427ea2ace798f1e5af52 io_output_r_queue (
+  StreamFifoCC_3_167b86f2be1e4c3893cb341d43fbef53 io_output_r_queue (
     .io_push_valid                                                                             (io_output_r_valid                                                                                          ), //i
     .io_push_ready                                                                             (io_output_r_queue_io_push_ready                                                                            ), //o
     .io_push_payload_data                                                                      (io_output_r_payload_data[127:0]                                                                            ), //i
@@ -13188,7 +13229,7 @@ module Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_ddrMasters_0_clk                                                                       (io_ddrMasters_0_clk                                                                                        ), //i
     .system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_synchronized_1 (io_output_r_queue_system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_synchronized_1)  //o
   );
-  StreamFifoCC_4_0fcd0c0c96bc427ea2ace798f1e5af52 io_input_aw_queue (
+  StreamFifoCC_4_167b86f2be1e4c3893cb341d43fbef53 io_input_aw_queue (
     .io_push_valid                                                                           (io_input_aw_valid                                                                                        ), //i
     .io_push_ready                                                                           (io_input_aw_queue_io_push_ready                                                                          ), //o
     .io_push_payload_addr                                                                    (io_input_aw_payload_addr[31:0]                                                                           ), //i
@@ -13220,7 +13261,7 @@ module Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                                                                            (io_memoryClk                                                                                             ), //i
     .system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1 (io_input_ar_queue_system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1)  //i
   );
-  StreamFifoCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 io_input_w_queue (
+  StreamFifoCC_5_167b86f2be1e4c3893cb341d43fbef53 io_input_w_queue (
     .io_push_valid                                                                           (io_input_w_valid                                                                                         ), //i
     .io_push_ready                                                                           (io_input_w_queue_io_push_ready                                                                           ), //o
     .io_push_payload_data                                                                    (io_input_w_payload_data[127:0]                                                                           ), //i
@@ -13238,7 +13279,7 @@ module Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk                                                                            (io_memoryClk                                                                                             ), //i
     .system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1 (io_input_ar_queue_system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_synchronized_1)  //i
   );
-  StreamFifoCC_6_0fcd0c0c96bc427ea2ace798f1e5af52 io_output_b_queue (
+  StreamFifoCC_6_167b86f2be1e4c3893cb341d43fbef53 io_output_b_queue (
     .io_push_valid                                                                             (io_output_b_valid                                                                                          ), //i
     .io_push_ready                                                                             (io_output_b_queue_io_push_ready                                                                            ), //o
     .io_push_payload_id                                                                        (io_output_b_payload_id[3:0]                                                                                ), //i
@@ -13296,7 +13337,7 @@ module Axi4CC_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_28_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_28_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_ddrMasters_0_clk,
@@ -13315,7 +13356,7 @@ module BufferCC_28_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module Axi4WriteOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module Axi4WriteOnlyArbiter_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_inputs_0_aw_valid,
   output wire          io_inputs_0_aw_ready,
   input  wire [31:0]   io_inputs_0_aw_payload_addr,
@@ -13459,7 +13500,7 @@ module Axi4WriteOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire                writeRspSels_0;
   wire                writeRspSels_1;
 
-  StreamArbiter_3_0fcd0c0c96bc427ea2ace798f1e5af52 cmdArbiter (
+  StreamArbiter_3_167b86f2be1e4c3893cb341d43fbef53 cmdArbiter (
     .io_inputs_0_valid          (io_inputs_0_aw_valid                    ), //i
     .io_inputs_0_ready          (cmdArbiter_io_inputs_0_ready            ), //o
     .io_inputs_0_payload_addr   (io_inputs_0_aw_payload_addr[31:0]       ), //i
@@ -13501,7 +13542,7 @@ module Axi4WriteOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk               (io_memoryClk                            ), //i
     .ddrCd_logic_outputReset    (ddrCd_logic_outputReset                 )  //i
   );
-  StreamFifoLowLatency_0fcd0c0c96bc427ea2ace798f1e5af52 cmdRouteFork_translated_fifo (
+  StreamFifoLowLatency_167b86f2be1e4c3893cb341d43fbef53 cmdRouteFork_translated_fifo (
     .io_push_valid           (cmdRouteFork_translated_valid                    ), //i
     .io_push_ready           (cmdRouteFork_translated_fifo_io_push_ready       ), //o
     .io_push_payload         (cmdRouteFork_translated_payload                  ), //i
@@ -13664,7 +13705,7 @@ module Axi4WriteOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module Axi4ReadOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module Axi4ReadOnlyArbiter_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_inputs_0_ar_valid,
   output wire          io_inputs_0_ar_ready,
   input  wire [31:0]   io_inputs_0_ar_payload_addr,
@@ -13743,7 +13784,7 @@ module Axi4ReadOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire                readRspSels_0;
   wire                readRspSels_1;
 
-  StreamArbiter_3_0fcd0c0c96bc427ea2ace798f1e5af52 cmdArbiter (
+  StreamArbiter_3_167b86f2be1e4c3893cb341d43fbef53 cmdArbiter (
     .io_inputs_0_valid          (io_inputs_0_ar_valid                    ), //i
     .io_inputs_0_ready          (cmdArbiter_io_inputs_0_ready            ), //o
     .io_inputs_0_payload_addr   (io_inputs_0_ar_payload_addr[31:0]       ), //i
@@ -13822,7 +13863,7 @@ module Axi4ReadOnlyArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbCcFifo_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbCcFifo_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -13885,7 +13926,7 @@ module BmbCcFifo_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [6:0]    io_output_rsp_queue_io_pushOccupancy;
   wire       [6:0]    io_output_rsp_queue_io_popOccupancy;
 
-  StreamFifoCC_0fcd0c0c96bc427ea2ace798f1e5af52 io_input_cmd_queue (
+  StreamFifoCC_167b86f2be1e4c3893cb341d43fbef53 io_input_cmd_queue (
     .io_push_valid                    (io_input_cmd_valid                                      ), //i
     .io_push_ready                    (io_input_cmd_queue_io_push_ready                        ), //o
     .io_push_payload_last             (io_input_cmd_payload_last                               ), //i
@@ -13912,7 +13953,7 @@ module BmbCcFifo_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .systemCd_logic_outputReset       (systemCd_logic_outputReset                              ), //i
     .io_memoryClk                     (io_memoryClk                                            )  //i
   );
-  StreamFifoCC_1_0fcd0c0c96bc427ea2ace798f1e5af52 io_output_rsp_queue (
+  StreamFifoCC_1_167b86f2be1e4c3893cb341d43fbef53 io_output_rsp_queue (
     .io_push_valid                    (io_output_rsp_valid                                     ), //i
     .io_push_ready                    (io_output_rsp_queue_io_push_ready                       ), //o
     .io_push_payload_last             (io_output_rsp_payload_last                              ), //i
@@ -13953,7 +13994,7 @@ module BmbCcFifo_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbToAxi4SharedBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbToAxi4SharedBridge_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -14149,7 +14190,7 @@ module BmbToAxi4SharedBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire                when_BmbToAxi4Bridge_l108;
 
   assign _zz_io_output_arw_payload_len = io_input_cmd_payload_fragment_length[5 : 4];
-  StreamFifo_0fcd0c0c96bc427ea2ace798f1e5af52 writeCmdInfo_fifo (
+  StreamFifo_167b86f2be1e4c3893cb341d43fbef53 writeCmdInfo_fifo (
     .io_push_valid           (writeCmdInfo_valid                           ), //i
     .io_push_ready           (writeCmdInfo_fifo_io_push_ready              ), //o
     .io_push_payload_source  (writeCmdInfo_payload_source                  ), //i
@@ -14164,7 +14205,7 @@ module BmbToAxi4SharedBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_memoryClk            (io_memoryClk                                 ), //i
     .ddrCd_logic_outputReset (ddrCd_logic_outputReset                      )  //i
   );
-  StreamFifo_0fcd0c0c96bc427ea2ace798f1e5af52 readCmdInfo_fifo (
+  StreamFifo_167b86f2be1e4c3893cb341d43fbef53 readCmdInfo_fifo (
     .io_push_valid           (readCmdInfo_valid                           ), //i
     .io_push_ready           (readCmdInfo_fifo_io_push_ready              ), //o
     .io_push_payload_source  (readCmdInfo_payload_source                  ), //i
@@ -14535,7 +14576,7 @@ module BmbToAxi4SharedBridge_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbArbiter_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_inputs_0_cmd_valid,
   output wire          io_inputs_0_cmd_ready,
   input  wire          io_inputs_0_cmd_payload_last,
@@ -14603,7 +14644,7 @@ module BmbArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [0:0]    memory_rspSel;
 
   assign _zz_io_output_cmd_payload_fragment_source = {memory_arbiter_io_output_payload_fragment_source,memory_arbiter_io_chosen};
-  StreamArbiter_2_0fcd0c0c96bc427ea2ace798f1e5af52 memory_arbiter (
+  StreamArbiter_2_167b86f2be1e4c3893cb341d43fbef53 memory_arbiter (
     .io_inputs_0_valid                    (io_inputs_0_cmd_valid                                  ), //i
     .io_inputs_0_ready                    (memory_arbiter_io_inputs_0_ready                       ), //o
     .io_inputs_0_payload_last             (io_inputs_0_cmd_payload_last                           ), //i
@@ -14671,7 +14712,7 @@ module BmbArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbDecoder_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbDecoder_1_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -14711,7 +14752,7 @@ module BmbDecoder_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BmbDecoder_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BmbDecoder_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_cmd_valid,
   output wire          io_input_cmd_ready,
   input  wire          io_input_cmd_payload_last,
@@ -14865,7 +14906,7 @@ module BmbDecoder_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_27_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_27_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_memoryClk,
@@ -14889,7 +14930,7 @@ module BufferCC_27_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module SystemDebugger_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module SystemDebugger_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_remote_cmd_valid,
   output wire          io_remote_cmd_ready,
   input  wire          io_remote_cmd_payload_last,
@@ -14976,7 +15017,7 @@ module SystemDebugger_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module JtagBridgeNoTap_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module JtagBridgeNoTap_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_ctrl_tdi,
   input  wire          io_ctrl_enable,
   input  wire          io_ctrl_capture,
@@ -15050,7 +15091,7 @@ module JtagBridgeNoTap_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg        [33:0]   jtag_readArea_full_shifter;
   wire                when_JtagTapInstructions_l209_1;
 
-  FlowCCUnsafeByToggle_0fcd0c0c96bc427ea2ace798f1e5af52 flowCCUnsafeByToggle_1 (
+  FlowCCUnsafeByToggle_167b86f2be1e4c3893cb341d43fbef53 flowCCUnsafeByToggle_1 (
     .io_input_valid             (jtag_writeArea_source_valid                      ), //i
     .io_input_payload_last      (jtag_writeArea_source_payload_last               ), //i
     .io_input_payload_fragment  (jtag_writeArea_source_payload_fragment           ), //i
@@ -15187,9 +15228,9 @@ module JtagBridgeNoTap_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//BufferCC_26 replaced by BufferCC_25_0fcd0c0c96bc427ea2ace798f1e5af52
+//BufferCC_26 replaced by BufferCC_25_167b86f2be1e4c3893cb341d43fbef53
 
-module BufferCC_25_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_25_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_systemClk,
@@ -15208,7 +15249,7 @@ module BufferCC_25_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module VexRiscv_167b86f2be1e4c3893cb341d43fbef53 (
   output wire          dBus_cmd_valid,
   input  wire          dBus_cmd_ready,
   output wire          dBus_cmd_payload_wr,
@@ -15254,6 +15295,14 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   input  wire          FpuPlugin_port_completion_payload_flags_DZ /* verilator public */ ,
   input  wire          FpuPlugin_port_completion_payload_flags_NV /* verilator public */ ,
   input  wire          FpuPlugin_port_completion_payload_written /* verilator public */ ,
+  output wire          CfuPlugin_bus_cmd_valid,
+  input  wire          CfuPlugin_bus_cmd_ready,
+  output wire [9:0]    CfuPlugin_bus_cmd_payload_function_id,
+  output wire [31:0]   CfuPlugin_bus_cmd_payload_inputs_0,
+  output wire [31:0]   CfuPlugin_bus_cmd_payload_inputs_1,
+  input  wire          CfuPlugin_bus_rsp_valid,
+  output wire          CfuPlugin_bus_rsp_ready,
+  input  wire [31:0]   CfuPlugin_bus_rsp_payload_outputs_0,
   input  wire          debug_bus_cmd_valid,
   output reg           debug_bus_cmd_ready,
   input  wire          debug_bus_cmd_payload_wr,
@@ -15296,6 +15345,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   localparam AluBitwiseCtrlEnum_XOR_1 = 2'd0;
   localparam AluBitwiseCtrlEnum_OR_1 = 2'd1;
   localparam AluBitwiseCtrlEnum_AND_1 = 2'd2;
+  localparam Input2Kind_RS = 1'd0;
+  localparam Input2Kind_IMM_I = 1'd1;
   localparam BranchCtrlEnum_INC = 2'd0;
   localparam BranchCtrlEnum_B = 2'd1;
   localparam BranchCtrlEnum_JAL = 2'd2;
@@ -15403,31 +15454,31 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_2;
   wire                _zz_decode_LEGAL_INSTRUCTION_3;
   wire       [0:0]    _zz_decode_LEGAL_INSTRUCTION_4;
-  wire       [25:0]   _zz_decode_LEGAL_INSTRUCTION_5;
+  wire       [26:0]   _zz_decode_LEGAL_INSTRUCTION_5;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_6;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_7;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_8;
   wire                _zz_decode_LEGAL_INSTRUCTION_9;
   wire       [0:0]    _zz_decode_LEGAL_INSTRUCTION_10;
-  wire       [19:0]   _zz_decode_LEGAL_INSTRUCTION_11;
+  wire       [20:0]   _zz_decode_LEGAL_INSTRUCTION_11;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_12;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_13;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_14;
   wire                _zz_decode_LEGAL_INSTRUCTION_15;
   wire       [0:0]    _zz_decode_LEGAL_INSTRUCTION_16;
-  wire       [13:0]   _zz_decode_LEGAL_INSTRUCTION_17;
+  wire       [14:0]   _zz_decode_LEGAL_INSTRUCTION_17;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_18;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_19;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_20;
   wire                _zz_decode_LEGAL_INSTRUCTION_21;
   wire       [0:0]    _zz_decode_LEGAL_INSTRUCTION_22;
-  wire       [7:0]    _zz_decode_LEGAL_INSTRUCTION_23;
+  wire       [8:0]    _zz_decode_LEGAL_INSTRUCTION_23;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_24;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_25;
   wire       [31:0]   _zz_decode_LEGAL_INSTRUCTION_26;
   wire                _zz_decode_LEGAL_INSTRUCTION_27;
   wire       [0:0]    _zz_decode_LEGAL_INSTRUCTION_28;
-  wire       [1:0]    _zz_decode_LEGAL_INSTRUCTION_29;
+  wire       [2:0]    _zz_decode_LEGAL_INSTRUCTION_29;
   wire       [2:0]    _zz__zz_IBusCachedPlugin_jump_pcLoad_payload_1;
   reg        [31:0]   _zz_IBusCachedPlugin_jump_pcLoad_payload_4;
   wire       [1:0]    _zz_IBusCachedPlugin_jump_pcLoad_payload_5;
@@ -15445,246 +15496,232 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [0:0]    _zz_writeBack_DBusCachedPlugin_rspShifted_5;
   reg        [7:0]    _zz_writeBack_DBusCachedPlugin_rspShifted_6;
   wire       [0:0]    _zz_writeBack_DBusCachedPlugin_rspShifted_7;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_1;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_2;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_3;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_4;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_5;
-  wire                _zz__zz_decode_FPU_RSP_6;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_7;
-  wire                _zz__zz_decode_FPU_RSP_8;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_9;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_10;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_11;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_12;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_13;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_14;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_15;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_16;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_17;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_18;
-  wire       [35:0]   _zz__zz_decode_FPU_RSP_19;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_20;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_21;
-  wire       [4:0]    _zz__zz_decode_FPU_RSP_22;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_23;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_24;
-  wire                _zz__zz_decode_FPU_RSP_25;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_26;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_27;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_28;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_29;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_30;
-  wire                _zz__zz_decode_FPU_RSP_31;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_32;
-  wire                _zz__zz_decode_FPU_RSP_33;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_34;
-  wire       [3:0]    _zz__zz_decode_FPU_RSP_35;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_36;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_37;
-  wire                _zz__zz_decode_FPU_RSP_38;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_39;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_40;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_41;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_42;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_43;
-  wire                _zz__zz_decode_FPU_RSP_44;
-  wire                _zz__zz_decode_FPU_RSP_45;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_46;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_47;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_48;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_49;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_50;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_51;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_52;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_53;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_54;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_55;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_56;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_57;
-  wire                _zz__zz_decode_FPU_RSP_58;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_59;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_60;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_61;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_62;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_63;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_64;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_65;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_66;
-  wire       [4:0]    _zz__zz_decode_FPU_RSP_67;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_68;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_69;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_70;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_71;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_72;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_73;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_74;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_75;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_76;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_77;
-  wire                _zz__zz_decode_FPU_RSP_78;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_79;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_80;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_81;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_82;
-  wire                _zz__zz_decode_FPU_RSP_83;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_84;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_85;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_86;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_87;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_88;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_89;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_90;
-  wire       [28:0]   _zz__zz_decode_FPU_RSP_91;
-  wire                _zz__zz_decode_FPU_RSP_92;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_93;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_94;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_95;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_96;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_97;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_98;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_99;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_100;
-  wire       [26:0]   _zz__zz_decode_FPU_RSP_101;
-  wire                _zz__zz_decode_FPU_RSP_102;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_103;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_104;
-  wire       [24:0]   _zz__zz_decode_FPU_RSP_105;
-  wire                _zz__zz_decode_FPU_RSP_106;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_107;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_108;
-  wire                _zz__zz_decode_FPU_RSP_109;
-  wire                _zz__zz_decode_FPU_RSP_110;
-  wire       [22:0]   _zz__zz_decode_FPU_RSP_111;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_112;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_113;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_114;
-  wire                _zz__zz_decode_FPU_RSP_115;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_116;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_117;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_118;
-  wire       [18:0]   _zz__zz_decode_FPU_RSP_119;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_120;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_121;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_122;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_123;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_124;
-  wire                _zz__zz_decode_FPU_RSP_125;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_126;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_127;
-  wire                _zz__zz_decode_FPU_RSP_128;
-  wire                _zz__zz_decode_FPU_RSP_129;
-  wire       [14:0]   _zz__zz_decode_FPU_RSP_130;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_131;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_132;
-  wire       [4:0]    _zz__zz_decode_FPU_RSP_133;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_134;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_135;
-  wire                _zz__zz_decode_FPU_RSP_136;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_137;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_138;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_139;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_140;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_141;
-  wire                _zz__zz_decode_FPU_RSP_142;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_143;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_144;
-  wire                _zz__zz_decode_FPU_RSP_145;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_146;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_147;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_148;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_149;
-  wire                _zz__zz_decode_FPU_RSP_150;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_151;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_152;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_153;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_154;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_155;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_156;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_157;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_158;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_159;
-  wire       [3:0]    _zz__zz_decode_FPU_RSP_160;
-  wire                _zz__zz_decode_FPU_RSP_161;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_162;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_163;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_164;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_165;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_166;
-  wire                _zz__zz_decode_FPU_RSP_167;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_168;
-  wire                _zz__zz_decode_FPU_RSP_169;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_170;
-  wire       [10:0]   _zz__zz_decode_FPU_RSP_171;
-  wire       [6:0]    _zz__zz_decode_FPU_RSP_172;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_173;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_174;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_175;
-  wire       [4:0]    _zz__zz_decode_FPU_RSP_176;
-  wire                _zz__zz_decode_FPU_RSP_177;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_178;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_179;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_180;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_181;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_182;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_183;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_184;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_185;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_186;
-  wire                _zz__zz_decode_FPU_RSP_187;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_188;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_189;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_190;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_191;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_192;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_193;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_194;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_195;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_196;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_197;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_198;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_199;
-  wire       [7:0]    _zz__zz_decode_FPU_RSP_200;
-  wire                _zz__zz_decode_FPU_RSP_201;
-  wire                _zz__zz_decode_FPU_RSP_202;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_203;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_204;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_205;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_206;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_207;
-  wire       [5:0]    _zz__zz_decode_FPU_RSP_208;
-  wire                _zz__zz_decode_FPU_RSP_209;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_210;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_211;
-  wire       [5:0]    _zz__zz_decode_FPU_RSP_212;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_213;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_214;
-  wire                _zz__zz_decode_FPU_RSP_215;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_216;
-  wire       [2:0]    _zz__zz_decode_FPU_RSP_217;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_218;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_219;
-  wire                _zz__zz_decode_FPU_RSP_220;
-  wire                _zz__zz_decode_FPU_RSP_221;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_222;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_223;
-  wire       [3:0]    _zz__zz_decode_FPU_RSP_224;
-  wire                _zz__zz_decode_FPU_RSP_225;
-  wire                _zz__zz_decode_FPU_RSP_226;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_227;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_228;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_229;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_230;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_231;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_232;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_233;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_234;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_235;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_236;
-  wire       [1:0]    _zz__zz_decode_FPU_RSP_237;
-  wire       [0:0]    _zz__zz_decode_FPU_RSP_238;
-  wire       [31:0]   _zz__zz_decode_FPU_RSP_239;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_1;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_2;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_3;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_4;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_5;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_6;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_7;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_8;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_9;
+  wire       [37:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_10;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_11;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_12;
+  wire       [2:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_13;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_14;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_15;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_16;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_17;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_18;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_19;
+  wire       [5:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_20;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_21;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_22;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_23;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_24;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_25;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_26;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_27;
+  wire       [2:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_28;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_29;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_30;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_31;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_32;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_33;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_34;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_35;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_36;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_37;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_38;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_39;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_40;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_41;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_42;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_43;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_44;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_45;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_46;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_47;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_48;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_49;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_50;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_51;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_52;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_53;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_54;
+  wire       [32:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_55;
+  wire       [3:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_56;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_57;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_58;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_59;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_60;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_61;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_62;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_63;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_64;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_65;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_66;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_67;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_68;
+  wire       [3:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_69;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_70;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_71;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_72;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_73;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_74;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_75;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_76;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_77;
+  wire       [29:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_78;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_79;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_80;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_81;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_82;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_83;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_84;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_85;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_86;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_87;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_88;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_89;
+  wire       [27:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_90;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_91;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_92;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_93;
+  wire       [25:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_94;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_95;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_96;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_97;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_98;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_99;
+  wire       [23:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_100;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_101;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_102;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_103;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_104;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_105;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_106;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_107;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_108;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_109;
+  wire       [20:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_110;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_111;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_112;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_113;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_114;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_115;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_116;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_117;
+  wire       [16:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_118;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_119;
+  wire       [2:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_120;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_121;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_122;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_123;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_124;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_125;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_126;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_127;
+  wire       [3:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_128;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_129;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_130;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_131;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_132;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_133;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_134;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_135;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_136;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_137;
+  wire       [12:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_138;
+  wire       [4:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_139;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_140;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_141;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_142;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_143;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_144;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_145;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_146;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_147;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_148;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_149;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_150;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_151;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_152;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_153;
+  wire       [2:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_154;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_155;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_156;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_157;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_158;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_159;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_160;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_161;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_162;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_163;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_164;
+  wire       [5:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_165;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_166;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_167;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_168;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_169;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_170;
+  wire       [3:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_171;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_172;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_173;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_174;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_175;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_176;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_177;
+  wire       [9:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_178;
+  wire       [3:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_179;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_180;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_181;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_182;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_183;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_184;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_185;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_186;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_187;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_188;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_189;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_190;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_191;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_192;
+  wire       [6:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_193;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_194;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_195;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_196;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_197;
+  wire       [6:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_198;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_199;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_200;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_201;
+  wire       [4:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_202;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_203;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_204;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_205;
+  wire       [1:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_206;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_207;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_208;
+  wire       [4:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_209;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_210;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_211;
+  wire       [2:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_212;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_213;
+  wire       [31:0]   _zz__zz_decode_CfuPlugin_CFU_ENABLE_214;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_215;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_216;
+  wire       [2:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_217;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_218;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_219;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_220;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_221;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_222;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_223;
+  wire       [0:0]    _zz__zz_decode_CfuPlugin_CFU_ENABLE_224;
+  wire                _zz__zz_decode_CfuPlugin_CFU_ENABLE_225;
   wire                _zz_RegFilePlugin_regFile_port;
   wire                _zz_decode_RegFilePlugin_rs1Data;
   wire                _zz_RegFilePlugin_regFile_port_1;
@@ -15737,6 +15774,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [51:0]   memory_MUL_LOW;
   wire       [31:0]   execute_SHIFT_RIGHT;
   wire       [31:0]   execute_REGFILE_WRITE_DATA;
+  wire                memory_CfuPlugin_CFU_IN_FLIGHT;
+  wire                execute_CfuPlugin_CFU_IN_FLIGHT;
   wire       [33:0]   memory_MUL_HH;
   wire       [33:0]   execute_MUL_HH;
   wire       [33:0]   execute_MUL_HL;
@@ -15769,6 +15808,11 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [1:0]    _zz_decode_ALU_BITWISE_CTRL;
   wire       [1:0]    _zz_decode_to_execute_ALU_BITWISE_CTRL;
   wire       [1:0]    _zz_decode_to_execute_ALU_BITWISE_CTRL_1;
+  wire       [0:0]    decode_CfuPlugin_CFU_INPUT_2_KIND;
+  wire       [0:0]    _zz_decode_CfuPlugin_CFU_INPUT_2_KIND;
+  wire       [0:0]    _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND;
+  wire       [0:0]    _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1;
+  wire                decode_CfuPlugin_CFU_ENABLE;
   wire       [3:0]    memory_FPU_OPCODE;
   wire       [3:0]    _zz_memory_FPU_OPCODE;
   wire       [3:0]    _zz_memory_to_writeBack_FPU_OPCODE;
@@ -15805,6 +15849,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [1:0]    _zz_decode_to_execute_ENV_CTRL_1;
   wire                decode_IS_CSR;
   wire                decode_MEMORY_MANAGMENT;
+  wire                execute_HAS_SIDE_EFFECT;
+  wire                decode_HAS_SIDE_EFFECT;
   wire                decode_MEMORY_WR;
   wire                execute_BYPASSABLE_MEMORY_STAGE;
   wire                decode_BYPASSABLE_MEMORY_STAGE;
@@ -15830,6 +15876,15 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [1:0]    _zz_execute_ALU_CTRL;
   wire       [1:0]    execute_ALU_BITWISE_CTRL;
   wire       [1:0]    _zz_execute_ALU_BITWISE_CTRL;
+  reg                 _zz_memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT;
+  reg                 _zz_execute_to_memory_CfuPlugin_CFU_IN_FLIGHT;
+  wire                writeBack_CfuPlugin_CFU_IN_FLIGHT;
+  wire       [0:0]    execute_CfuPlugin_CFU_INPUT_2_KIND;
+  wire       [0:0]    _zz_execute_CfuPlugin_CFU_INPUT_2_KIND;
+  wire                writeBack_HAS_SIDE_EFFECT;
+  wire                memory_HAS_SIDE_EFFECT;
+  wire                execute_LEGAL_INSTRUCTION;
+  reg                 execute_CfuPlugin_CFU_ENABLE;
   reg                 _zz_memory_to_writeBack_FPU_FORKED;
   reg                 _zz_execute_to_memory_FPU_FORKED;
   reg                 _zz_decode_to_execute_FPU_FORKED;
@@ -15907,6 +15962,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg                 decode_LEGAL_INSTRUCTION;
   wire       [1:0]    _zz_decode_SHIFT_CTRL_1;
   wire       [1:0]    _zz_decode_ALU_BITWISE_CTRL_1;
+  wire       [0:0]    _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1;
   wire       [0:0]    _zz_decode_FPU_FORMAT_1;
   wire       [3:0]    _zz_decode_FPU_OPCODE_1;
   wire                _zz_decode_FPU_ENABLE;
@@ -16259,19 +16315,20 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg        [31:0]   _zz_writeBack_DBusCachedPlugin_rspFormated_3;
   reg        [31:0]   writeBack_DBusCachedPlugin_rspFormated;
   wire                when_DBusCachedPlugin_l599;
-  wire       [42:0]   _zz_decode_FPU_RSP;
-  wire                _zz_decode_FPU_RSP_1;
-  wire                _zz_decode_FPU_RSP_2;
-  wire                _zz_decode_FPU_RSP_3;
-  wire                _zz_decode_FPU_RSP_4;
-  wire                _zz_decode_FPU_RSP_5;
-  wire                _zz_decode_FPU_RSP_6;
-  wire                _zz_decode_FPU_RSP_7;
-  wire                _zz_decode_FPU_RSP_8;
-  wire                _zz_decode_FPU_RSP_9;
-  wire                _zz_decode_FPU_RSP_10;
-  wire                _zz_decode_FPU_RSP_11;
-  wire                _zz_decode_FPU_RSP_12;
+  wire       [44:0]   _zz_decode_CfuPlugin_CFU_ENABLE;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_1;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_2;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_3;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_4;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_5;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_6;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_7;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_8;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_9;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_10;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_11;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_12;
+  wire                _zz_decode_CfuPlugin_CFU_ENABLE_13;
   wire       [1:0]    _zz_decode_SRC1_CTRL_2;
   wire       [1:0]    _zz_decode_ALU_CTRL_2;
   wire       [1:0]    _zz_decode_SRC2_CTRL_2;
@@ -16279,6 +16336,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [1:0]    _zz_decode_BRANCH_CTRL_2;
   wire       [3:0]    _zz_decode_FPU_OPCODE_2;
   wire       [0:0]    _zz_decode_FPU_FORMAT_2;
+  wire       [0:0]    _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2;
   wire       [1:0]    _zz_decode_ALU_BITWISE_CTRL_2;
   wire       [1:0]    _zz_decode_SHIFT_CTRL_2;
   wire                when_RegFilePlugin_l63;
@@ -16551,6 +16609,26 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg                 writeBack_FpuPlugin_commit_rData_write;
   reg        [63:0]   writeBack_FpuPlugin_commit_rData_value;
   wire       [3:0]    _zz_writeBack_FpuPlugin_commit_s2mPipe_payload_opcode;
+  wire                when_CfuPlugin_l192;
+  wire                execute_CfuPlugin_hazard;
+  wire                execute_CfuPlugin_scheduleWish;
+  wire                execute_CfuPlugin_schedule;
+  wire                when_CfuPlugin_l196;
+  reg                 execute_CfuPlugin_hold;
+  reg                 execute_CfuPlugin_fired;
+  wire                CfuPlugin_bus_cmd_fire;
+  wire                when_CfuPlugin_l199;
+  wire                when_CfuPlugin_l203;
+  wire       [9:0]    execute_CfuPlugin_functionsIds_0;
+  wire                _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+  reg        [23:0]   _zz_CfuPlugin_bus_cmd_payload_inputs_1_1;
+  reg        [31:0]   _zz_CfuPlugin_bus_cmd_payload_inputs_1_2;
+  wire                writeBack_CfuPlugin_rsp_valid;
+  reg                 writeBack_CfuPlugin_rsp_ready;
+  wire       [31:0]   writeBack_CfuPlugin_rsp_payload_outputs_0;
+  reg                 CfuPlugin_bus_rsp_rValidN;
+  reg        [31:0]   CfuPlugin_bus_rsp_rData_outputs_0;
+  wire                when_CfuPlugin_l239;
   reg        [31:0]   _zz_decode_RS2_3;
   reg                 DebugPlugin_firstCycle;
   reg                 DebugPlugin_secondCycle;
@@ -16602,144 +16680,160 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire                when_Pipeline_l124_9;
   reg                 decode_to_execute_MEMORY_FORCE_CONSTISTENCY;
   wire                when_Pipeline_l124_10;
-  reg                 decode_to_execute_SRC_USE_SUB_LESS;
+  reg                 decode_to_execute_LEGAL_INSTRUCTION;
   wire                when_Pipeline_l124_11;
-  reg                 decode_to_execute_MEMORY_ENABLE;
+  reg                 decode_to_execute_SRC_USE_SUB_LESS;
   wire                when_Pipeline_l124_12;
-  reg                 execute_to_memory_MEMORY_ENABLE;
+  reg                 decode_to_execute_MEMORY_ENABLE;
   wire                when_Pipeline_l124_13;
-  reg                 memory_to_writeBack_MEMORY_ENABLE;
+  reg                 execute_to_memory_MEMORY_ENABLE;
   wire                when_Pipeline_l124_14;
-  reg        [1:0]    decode_to_execute_ALU_CTRL;
+  reg                 memory_to_writeBack_MEMORY_ENABLE;
   wire                when_Pipeline_l124_15;
-  reg                 decode_to_execute_REGFILE_WRITE_VALID;
+  reg        [1:0]    decode_to_execute_ALU_CTRL;
   wire                when_Pipeline_l124_16;
-  reg                 execute_to_memory_REGFILE_WRITE_VALID;
+  reg                 decode_to_execute_REGFILE_WRITE_VALID;
   wire                when_Pipeline_l124_17;
-  reg                 memory_to_writeBack_REGFILE_WRITE_VALID;
+  reg                 execute_to_memory_REGFILE_WRITE_VALID;
   wire                when_Pipeline_l124_18;
-  reg                 decode_to_execute_BYPASSABLE_EXECUTE_STAGE;
+  reg                 memory_to_writeBack_REGFILE_WRITE_VALID;
   wire                when_Pipeline_l124_19;
-  reg                 decode_to_execute_BYPASSABLE_MEMORY_STAGE;
+  reg                 decode_to_execute_BYPASSABLE_EXECUTE_STAGE;
   wire                when_Pipeline_l124_20;
-  reg                 execute_to_memory_BYPASSABLE_MEMORY_STAGE;
+  reg                 decode_to_execute_BYPASSABLE_MEMORY_STAGE;
   wire                when_Pipeline_l124_21;
-  reg                 decode_to_execute_MEMORY_WR;
+  reg                 execute_to_memory_BYPASSABLE_MEMORY_STAGE;
   wire                when_Pipeline_l124_22;
-  reg                 execute_to_memory_MEMORY_WR;
+  reg                 decode_to_execute_MEMORY_WR;
   wire                when_Pipeline_l124_23;
-  reg                 memory_to_writeBack_MEMORY_WR;
+  reg                 execute_to_memory_MEMORY_WR;
   wire                when_Pipeline_l124_24;
-  reg                 decode_to_execute_MEMORY_MANAGMENT;
+  reg                 memory_to_writeBack_MEMORY_WR;
   wire                when_Pipeline_l124_25;
-  reg                 decode_to_execute_IS_CSR;
+  reg                 decode_to_execute_HAS_SIDE_EFFECT;
   wire                when_Pipeline_l124_26;
-  reg        [1:0]    decode_to_execute_ENV_CTRL;
+  reg                 execute_to_memory_HAS_SIDE_EFFECT;
   wire                when_Pipeline_l124_27;
-  reg        [1:0]    execute_to_memory_ENV_CTRL;
+  reg                 memory_to_writeBack_HAS_SIDE_EFFECT;
   wire                when_Pipeline_l124_28;
-  reg        [1:0]    memory_to_writeBack_ENV_CTRL;
+  reg                 decode_to_execute_MEMORY_MANAGMENT;
   wire                when_Pipeline_l124_29;
-  reg        [1:0]    decode_to_execute_BRANCH_CTRL;
+  reg                 decode_to_execute_IS_CSR;
   wire                when_Pipeline_l124_30;
-  reg                 decode_to_execute_SRC_LESS_UNSIGNED;
+  reg        [1:0]    decode_to_execute_ENV_CTRL;
   wire                when_Pipeline_l124_31;
-  reg                 decode_to_execute_IS_MUL;
+  reg        [1:0]    execute_to_memory_ENV_CTRL;
   wire                when_Pipeline_l124_32;
-  reg                 execute_to_memory_IS_MUL;
+  reg        [1:0]    memory_to_writeBack_ENV_CTRL;
   wire                when_Pipeline_l124_33;
-  reg                 memory_to_writeBack_IS_MUL;
+  reg        [1:0]    decode_to_execute_BRANCH_CTRL;
   wire                when_Pipeline_l124_34;
-  reg                 decode_to_execute_IS_DIV;
+  reg                 decode_to_execute_SRC_LESS_UNSIGNED;
   wire                when_Pipeline_l124_35;
-  reg                 execute_to_memory_IS_DIV;
+  reg                 decode_to_execute_IS_MUL;
   wire                when_Pipeline_l124_36;
-  reg                 decode_to_execute_IS_RS1_SIGNED;
+  reg                 execute_to_memory_IS_MUL;
   wire                when_Pipeline_l124_37;
-  reg                 decode_to_execute_IS_RS2_SIGNED;
+  reg                 memory_to_writeBack_IS_MUL;
   wire                when_Pipeline_l124_38;
-  reg                 decode_to_execute_FPU_COMMIT;
+  reg                 decode_to_execute_IS_DIV;
   wire                when_Pipeline_l124_39;
-  reg                 execute_to_memory_FPU_COMMIT;
+  reg                 execute_to_memory_IS_DIV;
   wire                when_Pipeline_l124_40;
-  reg                 memory_to_writeBack_FPU_COMMIT;
+  reg                 decode_to_execute_IS_RS1_SIGNED;
   wire                when_Pipeline_l124_41;
-  reg                 decode_to_execute_FPU_RSP;
+  reg                 decode_to_execute_IS_RS2_SIGNED;
   wire                when_Pipeline_l124_42;
-  reg                 execute_to_memory_FPU_RSP;
+  reg                 decode_to_execute_FPU_COMMIT;
   wire                when_Pipeline_l124_43;
-  reg                 memory_to_writeBack_FPU_RSP;
+  reg                 execute_to_memory_FPU_COMMIT;
   wire                when_Pipeline_l124_44;
-  reg        [3:0]    decode_to_execute_FPU_OPCODE;
+  reg                 memory_to_writeBack_FPU_COMMIT;
   wire                when_Pipeline_l124_45;
-  reg        [3:0]    execute_to_memory_FPU_OPCODE;
+  reg                 decode_to_execute_FPU_RSP;
   wire                when_Pipeline_l124_46;
-  reg        [3:0]    memory_to_writeBack_FPU_OPCODE;
+  reg                 execute_to_memory_FPU_RSP;
   wire                when_Pipeline_l124_47;
-  reg        [1:0]    decode_to_execute_ALU_BITWISE_CTRL;
+  reg                 memory_to_writeBack_FPU_RSP;
   wire                when_Pipeline_l124_48;
-  reg        [1:0]    decode_to_execute_SHIFT_CTRL;
+  reg        [3:0]    decode_to_execute_FPU_OPCODE;
   wire                when_Pipeline_l124_49;
-  reg        [1:0]    execute_to_memory_SHIFT_CTRL;
+  reg        [3:0]    execute_to_memory_FPU_OPCODE;
   wire                when_Pipeline_l124_50;
-  reg        [31:0]   decode_to_execute_RS1;
+  reg        [3:0]    memory_to_writeBack_FPU_OPCODE;
   wire                when_Pipeline_l124_51;
-  reg        [31:0]   execute_to_memory_RS1;
+  reg                 decode_to_execute_CfuPlugin_CFU_ENABLE;
   wire                when_Pipeline_l124_52;
-  reg        [31:0]   memory_to_writeBack_RS1;
+  reg        [0:0]    decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND;
   wire                when_Pipeline_l124_53;
-  reg        [31:0]   decode_to_execute_RS2;
+  reg        [1:0]    decode_to_execute_ALU_BITWISE_CTRL;
   wire                when_Pipeline_l124_54;
-  reg                 decode_to_execute_SRC2_FORCE_ZERO;
+  reg        [1:0]    decode_to_execute_SHIFT_CTRL;
   wire                when_Pipeline_l124_55;
-  reg        [31:0]   decode_to_execute_SRC1;
+  reg        [1:0]    execute_to_memory_SHIFT_CTRL;
   wire                when_Pipeline_l124_56;
-  reg        [31:0]   decode_to_execute_SRC2;
+  reg        [31:0]   decode_to_execute_RS1;
   wire                when_Pipeline_l124_57;
-  reg                 decode_to_execute_CSR_WRITE_OPCODE;
+  reg        [31:0]   execute_to_memory_RS1;
   wire                when_Pipeline_l124_58;
-  reg                 decode_to_execute_CSR_READ_OPCODE;
+  reg        [31:0]   memory_to_writeBack_RS1;
   wire                when_Pipeline_l124_59;
-  reg                 decode_to_execute_FPU_FORKED;
+  reg        [31:0]   decode_to_execute_RS2;
   wire                when_Pipeline_l124_60;
-  reg                 execute_to_memory_FPU_FORKED;
+  reg                 decode_to_execute_SRC2_FORCE_ZERO;
   wire                when_Pipeline_l124_61;
-  reg                 memory_to_writeBack_FPU_FORKED;
+  reg        [31:0]   decode_to_execute_SRC1;
   wire                when_Pipeline_l124_62;
-  reg                 decode_to_execute_FPU_COMMIT_LOAD;
+  reg        [31:0]   decode_to_execute_SRC2;
   wire                when_Pipeline_l124_63;
-  reg                 execute_to_memory_FPU_COMMIT_LOAD;
+  reg                 decode_to_execute_CSR_WRITE_OPCODE;
   wire                when_Pipeline_l124_64;
-  reg                 memory_to_writeBack_FPU_COMMIT_LOAD;
+  reg                 decode_to_execute_CSR_READ_OPCODE;
   wire                when_Pipeline_l124_65;
-  reg                 decode_to_execute_DO_EBREAK;
+  reg                 decode_to_execute_FPU_FORKED;
   wire                when_Pipeline_l124_66;
-  reg        [31:0]   execute_to_memory_MEMORY_STORE_DATA_RF;
+  reg                 execute_to_memory_FPU_FORKED;
   wire                when_Pipeline_l124_67;
-  reg        [31:0]   memory_to_writeBack_MEMORY_STORE_DATA_RF;
+  reg                 memory_to_writeBack_FPU_FORKED;
   wire                when_Pipeline_l124_68;
-  (* keep , syn_keep *) reg        [31:0]   execute_to_memory_MEMORY_VIRTUAL_ADDRESS /* synthesis syn_keep = 1 */ ;
+  reg                 decode_to_execute_FPU_COMMIT_LOAD;
   wire                when_Pipeline_l124_69;
-  reg                 execute_to_memory_BRANCH_DO;
+  reg                 execute_to_memory_FPU_COMMIT_LOAD;
   wire                when_Pipeline_l124_70;
-  reg        [31:0]   execute_to_memory_BRANCH_CALC;
+  reg                 memory_to_writeBack_FPU_COMMIT_LOAD;
   wire                when_Pipeline_l124_71;
-  reg        [31:0]   execute_to_memory_MUL_LL;
+  reg                 decode_to_execute_DO_EBREAK;
   wire                when_Pipeline_l124_72;
-  reg        [33:0]   execute_to_memory_MUL_LH;
+  reg        [31:0]   execute_to_memory_MEMORY_STORE_DATA_RF;
   wire                when_Pipeline_l124_73;
-  reg        [33:0]   execute_to_memory_MUL_HL;
+  reg        [31:0]   memory_to_writeBack_MEMORY_STORE_DATA_RF;
   wire                when_Pipeline_l124_74;
-  reg        [33:0]   execute_to_memory_MUL_HH;
+  (* keep , syn_keep *) reg        [31:0]   execute_to_memory_MEMORY_VIRTUAL_ADDRESS /* synthesis syn_keep = 1 */ ;
   wire                when_Pipeline_l124_75;
-  reg        [33:0]   memory_to_writeBack_MUL_HH;
+  reg                 execute_to_memory_BRANCH_DO;
   wire                when_Pipeline_l124_76;
-  reg        [31:0]   execute_to_memory_REGFILE_WRITE_DATA;
+  reg        [31:0]   execute_to_memory_BRANCH_CALC;
   wire                when_Pipeline_l124_77;
-  reg        [31:0]   memory_to_writeBack_REGFILE_WRITE_DATA;
+  reg        [31:0]   execute_to_memory_MUL_LL;
   wire                when_Pipeline_l124_78;
-  reg        [31:0]   execute_to_memory_SHIFT_RIGHT;
+  reg        [33:0]   execute_to_memory_MUL_LH;
   wire                when_Pipeline_l124_79;
+  reg        [33:0]   execute_to_memory_MUL_HL;
+  wire                when_Pipeline_l124_80;
+  reg        [33:0]   execute_to_memory_MUL_HH;
+  wire                when_Pipeline_l124_81;
+  reg        [33:0]   memory_to_writeBack_MUL_HH;
+  wire                when_Pipeline_l124_82;
+  reg                 execute_to_memory_CfuPlugin_CFU_IN_FLIGHT;
+  wire                when_Pipeline_l124_83;
+  reg                 memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT;
+  wire                when_Pipeline_l124_84;
+  reg        [31:0]   execute_to_memory_REGFILE_WRITE_DATA;
+  wire                when_Pipeline_l124_85;
+  reg        [31:0]   memory_to_writeBack_REGFILE_WRITE_DATA;
+  wire                when_Pipeline_l124_86;
+  reg        [31:0]   execute_to_memory_SHIFT_RIGHT;
+  wire                when_Pipeline_l124_87;
   reg        [51:0]   memory_to_writeBack_MUL_LOW;
   wire                when_Pipeline_l151;
   wire                when_Pipeline_l154;
@@ -16817,6 +16911,10 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg [39:0] _zz_decode_ALU_BITWISE_CTRL_string;
   reg [39:0] _zz_decode_to_execute_ALU_BITWISE_CTRL_string;
   reg [39:0] _zz_decode_to_execute_ALU_BITWISE_CTRL_1_string;
+  reg [39:0] decode_CfuPlugin_CFU_INPUT_2_KIND_string;
+  reg [39:0] _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_string;
+  reg [39:0] _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string;
+  reg [39:0] _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1_string;
   reg [63:0] memory_FPU_OPCODE_string;
   reg [63:0] _zz_memory_FPU_OPCODE_string;
   reg [63:0] _zz_memory_to_writeBack_FPU_OPCODE_string;
@@ -16851,6 +16949,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg [63:0] _zz_execute_ALU_CTRL_string;
   reg [39:0] execute_ALU_BITWISE_CTRL_string;
   reg [39:0] _zz_execute_ALU_BITWISE_CTRL_string;
+  reg [39:0] execute_CfuPlugin_CFU_INPUT_2_KIND_string;
+  reg [39:0] _zz_execute_CfuPlugin_CFU_INPUT_2_KIND_string;
   reg [63:0] writeBack_FPU_OPCODE_string;
   reg [63:0] _zz_writeBack_FPU_OPCODE_string;
   reg [47:0] decode_FPU_FORMAT_string;
@@ -16871,6 +16971,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg [95:0] _zz_decode_SRC1_CTRL_string;
   reg [71:0] _zz_decode_SHIFT_CTRL_1_string;
   reg [39:0] _zz_decode_ALU_BITWISE_CTRL_1_string;
+  reg [39:0] _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1_string;
   reg [47:0] _zz_decode_FPU_FORMAT_1_string;
   reg [63:0] _zz_decode_FPU_OPCODE_1_string;
   reg [31:0] _zz_decode_BRANCH_CTRL_1_string;
@@ -16889,6 +16990,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg [31:0] _zz_decode_BRANCH_CTRL_2_string;
   reg [63:0] _zz_decode_FPU_OPCODE_2_string;
   reg [47:0] _zz_decode_FPU_FORMAT_2_string;
+  reg [39:0] _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2_string;
   reg [39:0] _zz_decode_ALU_BITWISE_CTRL_2_string;
   reg [71:0] _zz_decode_SHIFT_CTRL_2_string;
   reg [23:0] _zz_FpuPlugin_port_cmd_payload_roundMode_string;
@@ -16905,6 +17007,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   reg [63:0] decode_to_execute_FPU_OPCODE_string;
   reg [63:0] execute_to_memory_FPU_OPCODE_string;
   reg [63:0] memory_to_writeBack_FPU_OPCODE_string;
+  reg [39:0] decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string;
   reg [39:0] decode_to_execute_ALU_BITWISE_CTRL_string;
   reg [71:0] decode_to_execute_SHIFT_CTRL_string;
   reg [71:0] execute_to_memory_SHIFT_CTRL_string;
@@ -16975,275 +17078,261 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign _zz_writeBack_DBusCachedPlugin_rspShifted_5 = dataCache_1_io_cpu_writeBack_address[2 : 2];
   assign _zz_writeBack_DBusCachedPlugin_rspShifted_7 = dataCache_1_io_cpu_writeBack_address[2 : 2];
   assign _zz_decode_LEGAL_INSTRUCTION = 32'h0000007f;
-  assign _zz_decode_LEGAL_INSTRUCTION_1 = (decode_INSTRUCTION & 32'h0000107f);
-  assign _zz_decode_LEGAL_INSTRUCTION_2 = 32'h00001073;
-  assign _zz_decode_LEGAL_INSTRUCTION_3 = ((decode_INSTRUCTION & 32'h0000207f) == 32'h00002073);
-  assign _zz_decode_LEGAL_INSTRUCTION_4 = ((decode_INSTRUCTION & 32'h0000407f) == 32'h00004063);
-  assign _zz_decode_LEGAL_INSTRUCTION_5 = {((decode_INSTRUCTION & 32'h0000207f) == 32'h00002013),{((decode_INSTRUCTION & 32'h0000605f) == 32'h00002007),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_6) == 32'h00002003),{(_zz_decode_LEGAL_INSTRUCTION_7 == _zz_decode_LEGAL_INSTRUCTION_8),{_zz_decode_LEGAL_INSTRUCTION_9,{_zz_decode_LEGAL_INSTRUCTION_10,_zz_decode_LEGAL_INSTRUCTION_11}}}}}};
-  assign _zz_decode_LEGAL_INSTRUCTION_6 = 32'h0000705b;
-  assign _zz_decode_LEGAL_INSTRUCTION_7 = (decode_INSTRUCTION & 32'h0000107f);
-  assign _zz_decode_LEGAL_INSTRUCTION_8 = 32'h00000013;
-  assign _zz_decode_LEGAL_INSTRUCTION_9 = ((decode_INSTRUCTION & 32'h0000603f) == 32'h00000023);
-  assign _zz_decode_LEGAL_INSTRUCTION_10 = ((decode_INSTRUCTION & 32'h0000207f) == 32'h00000003);
-  assign _zz_decode_LEGAL_INSTRUCTION_11 = {((decode_INSTRUCTION & 32'h0000707b) == 32'h00000063),{((decode_INSTRUCTION & 32'h0000607f) == 32'h0000000f),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_12) == 32'h00000053),{(_zz_decode_LEGAL_INSTRUCTION_13 == _zz_decode_LEGAL_INSTRUCTION_14),{_zz_decode_LEGAL_INSTRUCTION_15,{_zz_decode_LEGAL_INSTRUCTION_16,_zz_decode_LEGAL_INSTRUCTION_17}}}}}};
-  assign _zz_decode_LEGAL_INSTRUCTION_12 = 32'he400007f;
-  assign _zz_decode_LEGAL_INSTRUCTION_13 = (decode_INSTRUCTION & 32'hfc00007f);
-  assign _zz_decode_LEGAL_INSTRUCTION_14 = 32'h00000033;
-  assign _zz_decode_LEGAL_INSTRUCTION_15 = ((decode_INSTRUCTION & 32'h7c00607f) == 32'h20000053);
-  assign _zz_decode_LEGAL_INSTRUCTION_16 = ((decode_INSTRUCTION & 32'h7c00507f) == 32'h20000053);
-  assign _zz_decode_LEGAL_INSTRUCTION_17 = {((decode_INSTRUCTION & 32'hf400607f) == 32'h20000053),{((decode_INSTRUCTION & 32'h01f0707f) == 32'h0000500f),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_18) == 32'h00005013),{(_zz_decode_LEGAL_INSTRUCTION_19 == _zz_decode_LEGAL_INSTRUCTION_20),{_zz_decode_LEGAL_INSTRUCTION_21,{_zz_decode_LEGAL_INSTRUCTION_22,_zz_decode_LEGAL_INSTRUCTION_23}}}}}};
-  assign _zz_decode_LEGAL_INSTRUCTION_18 = 32'hbe00705f;
-  assign _zz_decode_LEGAL_INSTRUCTION_19 = (decode_INSTRUCTION & 32'hfe00305f);
-  assign _zz_decode_LEGAL_INSTRUCTION_20 = 32'h00001013;
-  assign _zz_decode_LEGAL_INSTRUCTION_21 = ((decode_INSTRUCTION & 32'hede0007f) == 32'hc0000053);
-  assign _zz_decode_LEGAL_INSTRUCTION_22 = ((decode_INSTRUCTION & 32'hbe00707f) == 32'h00000033);
-  assign _zz_decode_LEGAL_INSTRUCTION_23 = {((decode_INSTRUCTION & 32'hfdf0007f) == 32'h58000053),{((decode_INSTRUCTION & 32'h7ff0007f) == 32'h42000053),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_24) == 32'h40100053),{(_zz_decode_LEGAL_INSTRUCTION_25 == _zz_decode_LEGAL_INSTRUCTION_26),{_zz_decode_LEGAL_INSTRUCTION_27,{_zz_decode_LEGAL_INSTRUCTION_28,_zz_decode_LEGAL_INSTRUCTION_29}}}}}};
+  assign _zz_decode_LEGAL_INSTRUCTION_1 = (decode_INSTRUCTION & 32'h0000007f);
+  assign _zz_decode_LEGAL_INSTRUCTION_2 = 32'h0000000b;
+  assign _zz_decode_LEGAL_INSTRUCTION_3 = ((decode_INSTRUCTION & 32'h0000107f) == 32'h00001073);
+  assign _zz_decode_LEGAL_INSTRUCTION_4 = ((decode_INSTRUCTION & 32'h0000207f) == 32'h00002073);
+  assign _zz_decode_LEGAL_INSTRUCTION_5 = {((decode_INSTRUCTION & 32'h0000407f) == 32'h00004063),{((decode_INSTRUCTION & 32'h0000207f) == 32'h00002013),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_6) == 32'h00002007),{(_zz_decode_LEGAL_INSTRUCTION_7 == _zz_decode_LEGAL_INSTRUCTION_8),{_zz_decode_LEGAL_INSTRUCTION_9,{_zz_decode_LEGAL_INSTRUCTION_10,_zz_decode_LEGAL_INSTRUCTION_11}}}}}};
+  assign _zz_decode_LEGAL_INSTRUCTION_6 = 32'h0000605f;
+  assign _zz_decode_LEGAL_INSTRUCTION_7 = (decode_INSTRUCTION & 32'h0000705b);
+  assign _zz_decode_LEGAL_INSTRUCTION_8 = 32'h00002003;
+  assign _zz_decode_LEGAL_INSTRUCTION_9 = ((decode_INSTRUCTION & 32'h0000107f) == 32'h00000013);
+  assign _zz_decode_LEGAL_INSTRUCTION_10 = ((decode_INSTRUCTION & 32'h0000603f) == 32'h00000023);
+  assign _zz_decode_LEGAL_INSTRUCTION_11 = {((decode_INSTRUCTION & 32'h0000207f) == 32'h00000003),{((decode_INSTRUCTION & 32'h0000707b) == 32'h00000063),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_12) == 32'h0000000f),{(_zz_decode_LEGAL_INSTRUCTION_13 == _zz_decode_LEGAL_INSTRUCTION_14),{_zz_decode_LEGAL_INSTRUCTION_15,{_zz_decode_LEGAL_INSTRUCTION_16,_zz_decode_LEGAL_INSTRUCTION_17}}}}}};
+  assign _zz_decode_LEGAL_INSTRUCTION_12 = 32'h0000607f;
+  assign _zz_decode_LEGAL_INSTRUCTION_13 = (decode_INSTRUCTION & 32'he400007f);
+  assign _zz_decode_LEGAL_INSTRUCTION_14 = 32'h00000053;
+  assign _zz_decode_LEGAL_INSTRUCTION_15 = ((decode_INSTRUCTION & 32'hfc00007f) == 32'h00000033);
+  assign _zz_decode_LEGAL_INSTRUCTION_16 = ((decode_INSTRUCTION & 32'h7c00607f) == 32'h20000053);
+  assign _zz_decode_LEGAL_INSTRUCTION_17 = {((decode_INSTRUCTION & 32'h7c00507f) == 32'h20000053),{((decode_INSTRUCTION & 32'hf400607f) == 32'h20000053),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_18) == 32'h0000500f),{(_zz_decode_LEGAL_INSTRUCTION_19 == _zz_decode_LEGAL_INSTRUCTION_20),{_zz_decode_LEGAL_INSTRUCTION_21,{_zz_decode_LEGAL_INSTRUCTION_22,_zz_decode_LEGAL_INSTRUCTION_23}}}}}};
+  assign _zz_decode_LEGAL_INSTRUCTION_18 = 32'h01f0707f;
+  assign _zz_decode_LEGAL_INSTRUCTION_19 = (decode_INSTRUCTION & 32'hbe00705f);
+  assign _zz_decode_LEGAL_INSTRUCTION_20 = 32'h00005013;
+  assign _zz_decode_LEGAL_INSTRUCTION_21 = ((decode_INSTRUCTION & 32'hfe00305f) == 32'h00001013);
+  assign _zz_decode_LEGAL_INSTRUCTION_22 = ((decode_INSTRUCTION & 32'hede0007f) == 32'hc0000053);
+  assign _zz_decode_LEGAL_INSTRUCTION_23 = {((decode_INSTRUCTION & 32'hbe00707f) == 32'h00000033),{((decode_INSTRUCTION & 32'hfdf0007f) == 32'h58000053),{((decode_INSTRUCTION & _zz_decode_LEGAL_INSTRUCTION_24) == 32'h42000053),{(_zz_decode_LEGAL_INSTRUCTION_25 == _zz_decode_LEGAL_INSTRUCTION_26),{_zz_decode_LEGAL_INSTRUCTION_27,{_zz_decode_LEGAL_INSTRUCTION_28,_zz_decode_LEGAL_INSTRUCTION_29}}}}}};
   assign _zz_decode_LEGAL_INSTRUCTION_24 = 32'h7ff0007f;
-  assign _zz_decode_LEGAL_INSTRUCTION_25 = (decode_INSTRUCTION & 32'hfdf0707f);
-  assign _zz_decode_LEGAL_INSTRUCTION_26 = 32'he0001053;
-  assign _zz_decode_LEGAL_INSTRUCTION_27 = ((decode_INSTRUCTION & 32'heff0707f) == 32'he0000053);
-  assign _zz_decode_LEGAL_INSTRUCTION_28 = ((decode_INSTRUCTION & 32'hdfffffff) == 32'h10200073);
-  assign _zz_decode_LEGAL_INSTRUCTION_29 = {((decode_INSTRUCTION & 32'hffefffff) == 32'h00000073),((decode_INSTRUCTION & 32'hffffffff) == 32'h10500073)};
-  assign _zz__zz_decode_FPU_RSP = (decode_INSTRUCTION & 32'h40003054);
-  assign _zz__zz_decode_FPU_RSP_1 = 32'h40001010;
-  assign _zz__zz_decode_FPU_RSP_2 = (decode_INSTRUCTION & 32'h02007054);
-  assign _zz__zz_decode_FPU_RSP_3 = 32'h00001010;
-  assign _zz__zz_decode_FPU_RSP_4 = (decode_INSTRUCTION & 32'h00000034);
-  assign _zz__zz_decode_FPU_RSP_5 = 32'h00000034;
-  assign _zz__zz_decode_FPU_RSP_6 = ((decode_INSTRUCTION & 32'h00001000) == 32'h00001000);
-  assign _zz__zz_decode_FPU_RSP_7 = ((decode_INSTRUCTION & 32'h00003000) == 32'h00002000);
-  assign _zz__zz_decode_FPU_RSP_8 = (|{_zz_decode_FPU_RSP_8,(_zz__zz_decode_FPU_RSP_9 == _zz__zz_decode_FPU_RSP_10)});
-  assign _zz__zz_decode_FPU_RSP_11 = (|{_zz_decode_FPU_RSP_3,{_zz__zz_decode_FPU_RSP_12,_zz__zz_decode_FPU_RSP_14}});
-  assign _zz__zz_decode_FPU_RSP_19 = {(|{_zz__zz_decode_FPU_RSP_20,_zz__zz_decode_FPU_RSP_22}),{(|_zz__zz_decode_FPU_RSP_35),{_zz__zz_decode_FPU_RSP_44,{_zz__zz_decode_FPU_RSP_53,_zz__zz_decode_FPU_RSP_66}}}};
-  assign _zz__zz_decode_FPU_RSP_9 = (decode_INSTRUCTION & 32'h20002010);
-  assign _zz__zz_decode_FPU_RSP_10 = 32'h20002010;
-  assign _zz__zz_decode_FPU_RSP_12 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_13) == 32'h20001010);
-  assign _zz__zz_decode_FPU_RSP_14 = {(_zz__zz_decode_FPU_RSP_15 == _zz__zz_decode_FPU_RSP_16),(_zz__zz_decode_FPU_RSP_17 == _zz__zz_decode_FPU_RSP_18)};
-  assign _zz__zz_decode_FPU_RSP_20 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_21) == 32'h00001000);
-  assign _zz__zz_decode_FPU_RSP_22 = {(_zz__zz_decode_FPU_RSP_23 == _zz__zz_decode_FPU_RSP_24),{_zz__zz_decode_FPU_RSP_25,{_zz__zz_decode_FPU_RSP_27,_zz__zz_decode_FPU_RSP_30}}};
-  assign _zz__zz_decode_FPU_RSP_35 = {(_zz__zz_decode_FPU_RSP_36 == _zz__zz_decode_FPU_RSP_37),{_zz__zz_decode_FPU_RSP_38,{_zz__zz_decode_FPU_RSP_40,_zz__zz_decode_FPU_RSP_43}}};
-  assign _zz__zz_decode_FPU_RSP_44 = (|{_zz__zz_decode_FPU_RSP_45,{_zz__zz_decode_FPU_RSP_47,_zz__zz_decode_FPU_RSP_50}});
-  assign _zz__zz_decode_FPU_RSP_53 = (|{_zz__zz_decode_FPU_RSP_54,_zz__zz_decode_FPU_RSP_57});
-  assign _zz__zz_decode_FPU_RSP_66 = {(|_zz__zz_decode_FPU_RSP_67),{_zz__zz_decode_FPU_RSP_78,{_zz__zz_decode_FPU_RSP_81,_zz__zz_decode_FPU_RSP_91}}};
-  assign _zz__zz_decode_FPU_RSP_13 = 32'h20001010;
-  assign _zz__zz_decode_FPU_RSP_15 = (decode_INSTRUCTION & 32'h28000010);
-  assign _zz__zz_decode_FPU_RSP_16 = 32'h08000010;
-  assign _zz__zz_decode_FPU_RSP_17 = (decode_INSTRUCTION & 32'ha0100010);
-  assign _zz__zz_decode_FPU_RSP_18 = 32'h80000010;
-  assign _zz__zz_decode_FPU_RSP_21 = 32'h00001040;
-  assign _zz__zz_decode_FPU_RSP_23 = (decode_INSTRUCTION & 32'h82000004);
-  assign _zz__zz_decode_FPU_RSP_24 = 32'h82000000;
-  assign _zz__zz_decode_FPU_RSP_25 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_26) == 32'h02000040);
-  assign _zz__zz_decode_FPU_RSP_27 = (_zz__zz_decode_FPU_RSP_28 == _zz__zz_decode_FPU_RSP_29);
-  assign _zz__zz_decode_FPU_RSP_30 = {_zz__zz_decode_FPU_RSP_31,_zz__zz_decode_FPU_RSP_33};
-  assign _zz__zz_decode_FPU_RSP_36 = (decode_INSTRUCTION & 32'h60000010);
-  assign _zz__zz_decode_FPU_RSP_37 = 32'h60000010;
-  assign _zz__zz_decode_FPU_RSP_38 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_39) == 32'h18000010);
-  assign _zz__zz_decode_FPU_RSP_40 = (_zz__zz_decode_FPU_RSP_41 == _zz__zz_decode_FPU_RSP_42);
-  assign _zz__zz_decode_FPU_RSP_43 = _zz_decode_FPU_RSP_12;
-  assign _zz__zz_decode_FPU_RSP_45 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_46) == 32'h80000000);
-  assign _zz__zz_decode_FPU_RSP_47 = (_zz__zz_decode_FPU_RSP_48 == _zz__zz_decode_FPU_RSP_49);
-  assign _zz__zz_decode_FPU_RSP_50 = (_zz__zz_decode_FPU_RSP_51 == _zz__zz_decode_FPU_RSP_52);
-  assign _zz__zz_decode_FPU_RSP_54 = (_zz__zz_decode_FPU_RSP_55 == _zz__zz_decode_FPU_RSP_56);
-  assign _zz__zz_decode_FPU_RSP_57 = {_zz__zz_decode_FPU_RSP_58,{_zz__zz_decode_FPU_RSP_60,_zz__zz_decode_FPU_RSP_63}};
-  assign _zz__zz_decode_FPU_RSP_67 = {_zz_decode_FPU_RSP_9,{_zz__zz_decode_FPU_RSP_68,_zz__zz_decode_FPU_RSP_71}};
-  assign _zz__zz_decode_FPU_RSP_78 = (|{_zz__zz_decode_FPU_RSP_79,_zz__zz_decode_FPU_RSP_80});
-  assign _zz__zz_decode_FPU_RSP_81 = (|_zz__zz_decode_FPU_RSP_82);
-  assign _zz__zz_decode_FPU_RSP_91 = {_zz__zz_decode_FPU_RSP_92,{_zz__zz_decode_FPU_RSP_99,_zz__zz_decode_FPU_RSP_101}};
-  assign _zz__zz_decode_FPU_RSP_26 = 32'h02000050;
-  assign _zz__zz_decode_FPU_RSP_28 = (decode_INSTRUCTION & 32'h12000004);
-  assign _zz__zz_decode_FPU_RSP_29 = 32'h12000000;
-  assign _zz__zz_decode_FPU_RSP_31 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_32) == 32'h02000000);
-  assign _zz__zz_decode_FPU_RSP_33 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_34) == 32'h40000010);
-  assign _zz__zz_decode_FPU_RSP_39 = 32'h18000010;
-  assign _zz__zz_decode_FPU_RSP_41 = (decode_INSTRUCTION & 32'ha0000010);
-  assign _zz__zz_decode_FPU_RSP_42 = 32'h20000010;
-  assign _zz__zz_decode_FPU_RSP_46 = 32'h80000004;
-  assign _zz__zz_decode_FPU_RSP_48 = (decode_INSTRUCTION & 32'h00000050);
-  assign _zz__zz_decode_FPU_RSP_49 = 32'h00000040;
-  assign _zz__zz_decode_FPU_RSP_51 = (decode_INSTRUCTION & 32'h50000004);
-  assign _zz__zz_decode_FPU_RSP_52 = 32'h40000000;
-  assign _zz__zz_decode_FPU_RSP_55 = (decode_INSTRUCTION & 32'h10001010);
-  assign _zz__zz_decode_FPU_RSP_56 = 32'h00001010;
-  assign _zz__zz_decode_FPU_RSP_58 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_59) == 32'h00000010);
-  assign _zz__zz_decode_FPU_RSP_60 = (_zz__zz_decode_FPU_RSP_61 == _zz__zz_decode_FPU_RSP_62);
-  assign _zz__zz_decode_FPU_RSP_63 = (_zz__zz_decode_FPU_RSP_64 == _zz__zz_decode_FPU_RSP_65);
-  assign _zz__zz_decode_FPU_RSP_68 = (_zz__zz_decode_FPU_RSP_69 == _zz__zz_decode_FPU_RSP_70);
-  assign _zz__zz_decode_FPU_RSP_71 = {_zz_decode_FPU_RSP_12,{_zz__zz_decode_FPU_RSP_72,_zz__zz_decode_FPU_RSP_75}};
-  assign _zz__zz_decode_FPU_RSP_79 = _zz_decode_FPU_RSP_9;
-  assign _zz__zz_decode_FPU_RSP_80 = _zz_decode_FPU_RSP_6;
-  assign _zz__zz_decode_FPU_RSP_82 = {_zz__zz_decode_FPU_RSP_83,{_zz__zz_decode_FPU_RSP_85,_zz__zz_decode_FPU_RSP_88}};
-  assign _zz__zz_decode_FPU_RSP_92 = (|{_zz__zz_decode_FPU_RSP_93,_zz__zz_decode_FPU_RSP_96});
-  assign _zz__zz_decode_FPU_RSP_99 = (|_zz__zz_decode_FPU_RSP_100);
-  assign _zz__zz_decode_FPU_RSP_101 = {_zz__zz_decode_FPU_RSP_102,{_zz__zz_decode_FPU_RSP_103,_zz__zz_decode_FPU_RSP_105}};
-  assign _zz__zz_decode_FPU_RSP_32 = 32'h42000004;
-  assign _zz__zz_decode_FPU_RSP_34 = 32'hd2000010;
-  assign _zz__zz_decode_FPU_RSP_59 = 32'h30000010;
-  assign _zz__zz_decode_FPU_RSP_61 = (decode_INSTRUCTION & 32'h88000010);
-  assign _zz__zz_decode_FPU_RSP_62 = 32'h00000010;
-  assign _zz__zz_decode_FPU_RSP_64 = (decode_INSTRUCTION & 32'h50000010);
-  assign _zz__zz_decode_FPU_RSP_65 = 32'h00000010;
-  assign _zz__zz_decode_FPU_RSP_69 = (decode_INSTRUCTION & 32'h90000010);
-  assign _zz__zz_decode_FPU_RSP_70 = 32'h90000010;
-  assign _zz__zz_decode_FPU_RSP_72 = (_zz__zz_decode_FPU_RSP_73 == _zz__zz_decode_FPU_RSP_74);
-  assign _zz__zz_decode_FPU_RSP_75 = (_zz__zz_decode_FPU_RSP_76 == _zz__zz_decode_FPU_RSP_77);
-  assign _zz__zz_decode_FPU_RSP_83 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_84) == 32'h10000000);
-  assign _zz__zz_decode_FPU_RSP_85 = (_zz__zz_decode_FPU_RSP_86 == _zz__zz_decode_FPU_RSP_87);
-  assign _zz__zz_decode_FPU_RSP_88 = (_zz__zz_decode_FPU_RSP_89 == _zz__zz_decode_FPU_RSP_90);
-  assign _zz__zz_decode_FPU_RSP_93 = (_zz__zz_decode_FPU_RSP_94 == _zz__zz_decode_FPU_RSP_95);
-  assign _zz__zz_decode_FPU_RSP_96 = (_zz__zz_decode_FPU_RSP_97 == _zz__zz_decode_FPU_RSP_98);
-  assign _zz__zz_decode_FPU_RSP_100 = _zz_decode_FPU_RSP_11;
-  assign _zz__zz_decode_FPU_RSP_102 = (|_zz_decode_FPU_RSP_11);
-  assign _zz__zz_decode_FPU_RSP_103 = (|_zz__zz_decode_FPU_RSP_104);
-  assign _zz__zz_decode_FPU_RSP_105 = {_zz__zz_decode_FPU_RSP_106,{_zz__zz_decode_FPU_RSP_108,_zz__zz_decode_FPU_RSP_111}};
-  assign _zz__zz_decode_FPU_RSP_73 = (decode_INSTRUCTION & 32'h58000010);
-  assign _zz__zz_decode_FPU_RSP_74 = 32'h00000010;
-  assign _zz__zz_decode_FPU_RSP_76 = (decode_INSTRUCTION & 32'hb0000010);
-  assign _zz__zz_decode_FPU_RSP_77 = 32'h00000010;
-  assign _zz__zz_decode_FPU_RSP_84 = 32'h10000020;
-  assign _zz__zz_decode_FPU_RSP_86 = (decode_INSTRUCTION & 32'h80000020);
-  assign _zz__zz_decode_FPU_RSP_87 = 32'h0;
-  assign _zz__zz_decode_FPU_RSP_89 = (decode_INSTRUCTION & 32'h00000030);
-  assign _zz__zz_decode_FPU_RSP_90 = 32'h0;
-  assign _zz__zz_decode_FPU_RSP_94 = (decode_INSTRUCTION & 32'h00000060);
-  assign _zz__zz_decode_FPU_RSP_95 = 32'h00000040;
-  assign _zz__zz_decode_FPU_RSP_97 = (decode_INSTRUCTION & 32'h0000005c);
-  assign _zz__zz_decode_FPU_RSP_98 = 32'h00000004;
-  assign _zz__zz_decode_FPU_RSP_104 = ((decode_INSTRUCTION & 32'h02004064) == 32'h02004020);
-  assign _zz__zz_decode_FPU_RSP_106 = (|((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_107) == 32'h02000030));
-  assign _zz__zz_decode_FPU_RSP_108 = (|{_zz__zz_decode_FPU_RSP_109,_zz__zz_decode_FPU_RSP_110});
-  assign _zz__zz_decode_FPU_RSP_111 = {(|{_zz__zz_decode_FPU_RSP_112,_zz__zz_decode_FPU_RSP_113}),{(|_zz__zz_decode_FPU_RSP_114),{_zz__zz_decode_FPU_RSP_115,{_zz__zz_decode_FPU_RSP_116,_zz__zz_decode_FPU_RSP_119}}}};
-  assign _zz__zz_decode_FPU_RSP_107 = 32'h02004074;
-  assign _zz__zz_decode_FPU_RSP_109 = ((decode_INSTRUCTION & 32'h00002010) == 32'h00002000);
-  assign _zz__zz_decode_FPU_RSP_110 = ((decode_INSTRUCTION & 32'h00005000) == 32'h00001000);
-  assign _zz__zz_decode_FPU_RSP_112 = _zz_decode_FPU_RSP_7;
-  assign _zz__zz_decode_FPU_RSP_113 = ((decode_INSTRUCTION & 32'h00002034) == 32'h00000024);
-  assign _zz__zz_decode_FPU_RSP_114 = ((decode_INSTRUCTION & 32'h00000078) == 32'h00000060);
-  assign _zz__zz_decode_FPU_RSP_115 = (|_zz_decode_FPU_RSP_10);
-  assign _zz__zz_decode_FPU_RSP_116 = (|(_zz__zz_decode_FPU_RSP_117 == _zz__zz_decode_FPU_RSP_118));
-  assign _zz__zz_decode_FPU_RSP_119 = {(|{_zz__zz_decode_FPU_RSP_120,_zz__zz_decode_FPU_RSP_121}),{(|_zz__zz_decode_FPU_RSP_122),{_zz__zz_decode_FPU_RSP_125,{_zz__zz_decode_FPU_RSP_127,_zz__zz_decode_FPU_RSP_130}}}};
-  assign _zz__zz_decode_FPU_RSP_117 = (decode_INSTRUCTION & 32'h10003070);
-  assign _zz__zz_decode_FPU_RSP_118 = 32'h00000070;
-  assign _zz__zz_decode_FPU_RSP_120 = _zz_decode_FPU_RSP_10;
-  assign _zz__zz_decode_FPU_RSP_121 = ((decode_INSTRUCTION & 32'h10403034) == 32'h10000030);
-  assign _zz__zz_decode_FPU_RSP_122 = {((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_123) == 32'h00001070),((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_124) == 32'h00002070)};
-  assign _zz__zz_decode_FPU_RSP_125 = (|((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_126) == 32'h00004008));
-  assign _zz__zz_decode_FPU_RSP_127 = (|{_zz__zz_decode_FPU_RSP_128,_zz__zz_decode_FPU_RSP_129});
-  assign _zz__zz_decode_FPU_RSP_130 = {(|{_zz__zz_decode_FPU_RSP_131,_zz__zz_decode_FPU_RSP_133}),{(|_zz__zz_decode_FPU_RSP_144),{_zz__zz_decode_FPU_RSP_145,{_zz__zz_decode_FPU_RSP_158,_zz__zz_decode_FPU_RSP_171}}}};
-  assign _zz__zz_decode_FPU_RSP_123 = 32'h00001070;
-  assign _zz__zz_decode_FPU_RSP_124 = 32'h00002070;
-  assign _zz__zz_decode_FPU_RSP_126 = 32'h00004048;
-  assign _zz__zz_decode_FPU_RSP_128 = ((decode_INSTRUCTION & 32'h00000034) == 32'h00000020);
-  assign _zz__zz_decode_FPU_RSP_129 = ((decode_INSTRUCTION & 32'h00000064) == 32'h00000020);
-  assign _zz__zz_decode_FPU_RSP_131 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_132) == 32'h00000020);
-  assign _zz__zz_decode_FPU_RSP_133 = {(_zz__zz_decode_FPU_RSP_134 == _zz__zz_decode_FPU_RSP_135),{_zz__zz_decode_FPU_RSP_136,{_zz__zz_decode_FPU_RSP_138,_zz__zz_decode_FPU_RSP_141}}};
-  assign _zz__zz_decode_FPU_RSP_144 = _zz_decode_FPU_RSP_9;
-  assign _zz__zz_decode_FPU_RSP_145 = (|{_zz_decode_FPU_RSP_8,{_zz__zz_decode_FPU_RSP_146,_zz__zz_decode_FPU_RSP_149}});
-  assign _zz__zz_decode_FPU_RSP_158 = (|{_zz__zz_decode_FPU_RSP_159,_zz__zz_decode_FPU_RSP_160});
-  assign _zz__zz_decode_FPU_RSP_171 = {(|_zz__zz_decode_FPU_RSP_172),{_zz__zz_decode_FPU_RSP_187,{_zz__zz_decode_FPU_RSP_194,_zz__zz_decode_FPU_RSP_200}}};
-  assign _zz__zz_decode_FPU_RSP_132 = 32'h00000030;
-  assign _zz__zz_decode_FPU_RSP_134 = (decode_INSTRUCTION & 32'h00001060);
-  assign _zz__zz_decode_FPU_RSP_135 = 32'h00001060;
-  assign _zz__zz_decode_FPU_RSP_136 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_137) == 32'h00002060);
-  assign _zz__zz_decode_FPU_RSP_138 = (_zz__zz_decode_FPU_RSP_139 == _zz__zz_decode_FPU_RSP_140);
-  assign _zz__zz_decode_FPU_RSP_141 = {_zz_decode_FPU_RSP_4,_zz__zz_decode_FPU_RSP_142};
-  assign _zz__zz_decode_FPU_RSP_146 = (_zz__zz_decode_FPU_RSP_147 == _zz__zz_decode_FPU_RSP_148);
-  assign _zz__zz_decode_FPU_RSP_149 = {_zz__zz_decode_FPU_RSP_150,{_zz__zz_decode_FPU_RSP_152,_zz__zz_decode_FPU_RSP_155}};
-  assign _zz__zz_decode_FPU_RSP_159 = _zz_decode_FPU_RSP_8;
-  assign _zz__zz_decode_FPU_RSP_160 = {_zz__zz_decode_FPU_RSP_161,{_zz__zz_decode_FPU_RSP_163,_zz__zz_decode_FPU_RSP_166}};
-  assign _zz__zz_decode_FPU_RSP_172 = {_zz_decode_FPU_RSP_7,{_zz__zz_decode_FPU_RSP_173,_zz__zz_decode_FPU_RSP_176}};
-  assign _zz__zz_decode_FPU_RSP_187 = (|{_zz__zz_decode_FPU_RSP_188,_zz__zz_decode_FPU_RSP_189});
-  assign _zz__zz_decode_FPU_RSP_194 = (|_zz__zz_decode_FPU_RSP_195);
-  assign _zz__zz_decode_FPU_RSP_200 = {_zz__zz_decode_FPU_RSP_201,{_zz__zz_decode_FPU_RSP_204,_zz__zz_decode_FPU_RSP_208}};
-  assign _zz__zz_decode_FPU_RSP_137 = 32'h00002060;
-  assign _zz__zz_decode_FPU_RSP_139 = (decode_INSTRUCTION & 32'h10000060);
-  assign _zz__zz_decode_FPU_RSP_140 = 32'h00000060;
-  assign _zz__zz_decode_FPU_RSP_142 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_143) == 32'h10000020);
-  assign _zz__zz_decode_FPU_RSP_147 = (decode_INSTRUCTION & 32'h00004020);
-  assign _zz__zz_decode_FPU_RSP_148 = 32'h00004020;
-  assign _zz__zz_decode_FPU_RSP_150 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_151) == 32'h00000060);
-  assign _zz__zz_decode_FPU_RSP_152 = (_zz__zz_decode_FPU_RSP_153 == _zz__zz_decode_FPU_RSP_154);
-  assign _zz__zz_decode_FPU_RSP_155 = (_zz__zz_decode_FPU_RSP_156 == _zz__zz_decode_FPU_RSP_157);
-  assign _zz__zz_decode_FPU_RSP_161 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_162) == 32'h00002010);
-  assign _zz__zz_decode_FPU_RSP_163 = (_zz__zz_decode_FPU_RSP_164 == _zz__zz_decode_FPU_RSP_165);
-  assign _zz__zz_decode_FPU_RSP_166 = {_zz__zz_decode_FPU_RSP_167,_zz__zz_decode_FPU_RSP_169};
-  assign _zz__zz_decode_FPU_RSP_173 = (_zz__zz_decode_FPU_RSP_174 == _zz__zz_decode_FPU_RSP_175);
-  assign _zz__zz_decode_FPU_RSP_176 = {_zz__zz_decode_FPU_RSP_177,{_zz__zz_decode_FPU_RSP_179,_zz__zz_decode_FPU_RSP_182}};
-  assign _zz__zz_decode_FPU_RSP_188 = _zz_decode_FPU_RSP_3;
-  assign _zz__zz_decode_FPU_RSP_189 = {_zz_decode_FPU_RSP_2,{_zz__zz_decode_FPU_RSP_190,_zz__zz_decode_FPU_RSP_191}};
-  assign _zz__zz_decode_FPU_RSP_195 = {_zz_decode_FPU_RSP_3,{_zz__zz_decode_FPU_RSP_196,_zz__zz_decode_FPU_RSP_199}};
-  assign _zz__zz_decode_FPU_RSP_201 = (|_zz__zz_decode_FPU_RSP_202);
-  assign _zz__zz_decode_FPU_RSP_204 = (|_zz__zz_decode_FPU_RSP_205);
-  assign _zz__zz_decode_FPU_RSP_208 = {_zz__zz_decode_FPU_RSP_209,{_zz__zz_decode_FPU_RSP_222,_zz__zz_decode_FPU_RSP_224}};
-  assign _zz__zz_decode_FPU_RSP_143 = 32'h10400024;
-  assign _zz__zz_decode_FPU_RSP_151 = 32'h00000060;
-  assign _zz__zz_decode_FPU_RSP_153 = (decode_INSTRUCTION & 32'h02000020);
-  assign _zz__zz_decode_FPU_RSP_154 = 32'h00000020;
-  assign _zz__zz_decode_FPU_RSP_156 = (decode_INSTRUCTION & 32'h00000070);
-  assign _zz__zz_decode_FPU_RSP_157 = 32'h00000010;
-  assign _zz__zz_decode_FPU_RSP_162 = 32'h00002070;
-  assign _zz__zz_decode_FPU_RSP_164 = (decode_INSTRUCTION & 32'h02002060);
-  assign _zz__zz_decode_FPU_RSP_165 = 32'h00002020;
-  assign _zz__zz_decode_FPU_RSP_167 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_168) == 32'h00000010);
-  assign _zz__zz_decode_FPU_RSP_169 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_170) == 32'h00000020);
-  assign _zz__zz_decode_FPU_RSP_174 = (decode_INSTRUCTION & 32'h00000050);
-  assign _zz__zz_decode_FPU_RSP_175 = 32'h00000010;
-  assign _zz__zz_decode_FPU_RSP_177 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_178) == 32'h00001030);
-  assign _zz__zz_decode_FPU_RSP_179 = (_zz__zz_decode_FPU_RSP_180 == _zz__zz_decode_FPU_RSP_181);
-  assign _zz__zz_decode_FPU_RSP_182 = {_zz_decode_FPU_RSP_6,{_zz__zz_decode_FPU_RSP_183,_zz__zz_decode_FPU_RSP_185}};
-  assign _zz__zz_decode_FPU_RSP_190 = _zz_decode_FPU_RSP_5;
-  assign _zz__zz_decode_FPU_RSP_191 = (_zz__zz_decode_FPU_RSP_192 == _zz__zz_decode_FPU_RSP_193);
-  assign _zz__zz_decode_FPU_RSP_196 = (_zz__zz_decode_FPU_RSP_197 == _zz__zz_decode_FPU_RSP_198);
-  assign _zz__zz_decode_FPU_RSP_199 = _zz_decode_FPU_RSP_5;
-  assign _zz__zz_decode_FPU_RSP_202 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_203) == 32'h00004010);
-  assign _zz__zz_decode_FPU_RSP_205 = (_zz__zz_decode_FPU_RSP_206 == _zz__zz_decode_FPU_RSP_207);
-  assign _zz__zz_decode_FPU_RSP_209 = (|{_zz__zz_decode_FPU_RSP_210,_zz__zz_decode_FPU_RSP_212});
-  assign _zz__zz_decode_FPU_RSP_222 = (|_zz__zz_decode_FPU_RSP_223);
-  assign _zz__zz_decode_FPU_RSP_224 = {_zz__zz_decode_FPU_RSP_225,{_zz__zz_decode_FPU_RSP_231,_zz__zz_decode_FPU_RSP_236}};
-  assign _zz__zz_decode_FPU_RSP_168 = 32'h00001070;
-  assign _zz__zz_decode_FPU_RSP_170 = 32'h02003020;
-  assign _zz__zz_decode_FPU_RSP_178 = 32'h00001030;
-  assign _zz__zz_decode_FPU_RSP_180 = (decode_INSTRUCTION & 32'h00002030);
-  assign _zz__zz_decode_FPU_RSP_181 = 32'h00002030;
-  assign _zz__zz_decode_FPU_RSP_183 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_184) == 32'h00000024);
-  assign _zz__zz_decode_FPU_RSP_185 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_186) == 32'h0);
-  assign _zz__zz_decode_FPU_RSP_192 = (decode_INSTRUCTION & 32'h00000070);
-  assign _zz__zz_decode_FPU_RSP_193 = 32'h00000020;
-  assign _zz__zz_decode_FPU_RSP_197 = (decode_INSTRUCTION & 32'h00000020);
-  assign _zz__zz_decode_FPU_RSP_198 = 32'h0;
-  assign _zz__zz_decode_FPU_RSP_203 = 32'h00004014;
-  assign _zz__zz_decode_FPU_RSP_206 = (decode_INSTRUCTION & 32'h00006014);
-  assign _zz__zz_decode_FPU_RSP_207 = 32'h00002010;
-  assign _zz__zz_decode_FPU_RSP_210 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_211) == 32'h0);
-  assign _zz__zz_decode_FPU_RSP_212 = {(_zz__zz_decode_FPU_RSP_213 == _zz__zz_decode_FPU_RSP_214),{_zz__zz_decode_FPU_RSP_215,{_zz__zz_decode_FPU_RSP_216,_zz__zz_decode_FPU_RSP_217}}};
-  assign _zz__zz_decode_FPU_RSP_223 = _zz_decode_FPU_RSP_4;
-  assign _zz__zz_decode_FPU_RSP_225 = (|{_zz__zz_decode_FPU_RSP_226,{_zz__zz_decode_FPU_RSP_227,_zz__zz_decode_FPU_RSP_229}});
-  assign _zz__zz_decode_FPU_RSP_231 = (|{_zz__zz_decode_FPU_RSP_232,_zz__zz_decode_FPU_RSP_233});
-  assign _zz__zz_decode_FPU_RSP_236 = {(|_zz__zz_decode_FPU_RSP_237),(|_zz__zz_decode_FPU_RSP_238)};
-  assign _zz__zz_decode_FPU_RSP_184 = 32'h00002024;
-  assign _zz__zz_decode_FPU_RSP_186 = 32'h00000064;
-  assign _zz__zz_decode_FPU_RSP_211 = 32'h00000044;
-  assign _zz__zz_decode_FPU_RSP_213 = (decode_INSTRUCTION & 32'h00000038);
-  assign _zz__zz_decode_FPU_RSP_214 = 32'h00000020;
-  assign _zz__zz_decode_FPU_RSP_215 = ((decode_INSTRUCTION & 32'h00004050) == 32'h00004000);
-  assign _zz__zz_decode_FPU_RSP_216 = _zz_decode_FPU_RSP_4;
-  assign _zz__zz_decode_FPU_RSP_217 = {(_zz__zz_decode_FPU_RSP_218 == _zz__zz_decode_FPU_RSP_219),{_zz__zz_decode_FPU_RSP_220,_zz__zz_decode_FPU_RSP_221}};
-  assign _zz__zz_decode_FPU_RSP_226 = ((decode_INSTRUCTION & 32'h00000044) == 32'h00000040);
-  assign _zz__zz_decode_FPU_RSP_227 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_228) == 32'h00002010);
-  assign _zz__zz_decode_FPU_RSP_229 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_230) == 32'h40000030);
-  assign _zz__zz_decode_FPU_RSP_232 = _zz_decode_FPU_RSP_3;
-  assign _zz__zz_decode_FPU_RSP_233 = {_zz_decode_FPU_RSP_1,(_zz__zz_decode_FPU_RSP_234 == _zz__zz_decode_FPU_RSP_235)};
-  assign _zz__zz_decode_FPU_RSP_237 = {_zz_decode_FPU_RSP_2,_zz_decode_FPU_RSP_1};
-  assign _zz__zz_decode_FPU_RSP_238 = ((decode_INSTRUCTION & _zz__zz_decode_FPU_RSP_239) == 32'h00001008);
-  assign _zz__zz_decode_FPU_RSP_218 = (decode_INSTRUCTION & 32'h00006024);
-  assign _zz__zz_decode_FPU_RSP_219 = 32'h00002020;
-  assign _zz__zz_decode_FPU_RSP_220 = ((decode_INSTRUCTION & 32'h00005024) == 32'h00001020);
-  assign _zz__zz_decode_FPU_RSP_221 = ((decode_INSTRUCTION & 32'h90000034) == 32'h90000010);
-  assign _zz__zz_decode_FPU_RSP_228 = 32'h00002014;
-  assign _zz__zz_decode_FPU_RSP_230 = 32'h40000034;
-  assign _zz__zz_decode_FPU_RSP_234 = (decode_INSTRUCTION & 32'h00002014);
-  assign _zz__zz_decode_FPU_RSP_235 = 32'h00000004;
-  assign _zz__zz_decode_FPU_RSP_239 = 32'h00005048;
+  assign _zz_decode_LEGAL_INSTRUCTION_25 = (decode_INSTRUCTION & 32'h7ff0007f);
+  assign _zz_decode_LEGAL_INSTRUCTION_26 = 32'h40100053;
+  assign _zz_decode_LEGAL_INSTRUCTION_27 = ((decode_INSTRUCTION & 32'hfdf0707f) == 32'he0001053);
+  assign _zz_decode_LEGAL_INSTRUCTION_28 = ((decode_INSTRUCTION & 32'heff0707f) == 32'he0000053);
+  assign _zz_decode_LEGAL_INSTRUCTION_29 = {((decode_INSTRUCTION & 32'hdfffffff) == 32'h10200073),{((decode_INSTRUCTION & 32'hffefffff) == 32'h00000073),((decode_INSTRUCTION & 32'hffffffff) == 32'h10500073)}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE = (decode_INSTRUCTION & 32'h40003054);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_1 = 32'h40001010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_2 = (decode_INSTRUCTION & 32'h02007054);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_3 = 32'h00001010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_4 = (decode_INSTRUCTION & 32'h00000034);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_5 = 32'h00000034;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_6 = ((decode_INSTRUCTION & 32'h00001000) == 32'h00001000);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_7 = ((decode_INSTRUCTION & 32'h00003000) == 32'h00002000);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_8 = 1'b0;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_9 = (|_zz_decode_CfuPlugin_CFU_ENABLE_10);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_10 = {(|{_zz_decode_CfuPlugin_CFU_ENABLE_8,_zz__zz_decode_CfuPlugin_CFU_ENABLE_11}),{(|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_12,_zz__zz_decode_CfuPlugin_CFU_ENABLE_13}),{(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_20),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_37,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_46,_zz__zz_decode_CfuPlugin_CFU_ENABLE_55}}}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_11 = ((decode_INSTRUCTION & 32'h20002010) == 32'h20002010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_12 = _zz_decode_CfuPlugin_CFU_ENABLE_3;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_13 = {(_zz__zz_decode_CfuPlugin_CFU_ENABLE_14 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_15),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_16,_zz__zz_decode_CfuPlugin_CFU_ENABLE_18}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_20 = {(_zz__zz_decode_CfuPlugin_CFU_ENABLE_21 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_22),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_23,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_25,_zz__zz_decode_CfuPlugin_CFU_ENABLE_28}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_37 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_38,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_40,_zz__zz_decode_CfuPlugin_CFU_ENABLE_43}});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_46 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_47,_zz__zz_decode_CfuPlugin_CFU_ENABLE_50});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_55 = {(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_56),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_67,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_76,_zz__zz_decode_CfuPlugin_CFU_ENABLE_78}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_14 = (decode_INSTRUCTION & 32'h20001010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_15 = 32'h20001010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_16 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_17) == 32'h08000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_18 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_19) == 32'h80000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_21 = (decode_INSTRUCTION & 32'h00001040);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_22 = 32'h00001000;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_23 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_24) == 32'h82000000);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_25 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_26 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_27);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_28 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_29,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_31,_zz__zz_decode_CfuPlugin_CFU_ENABLE_34}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_38 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_39) == 32'h60000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_40 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_41 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_42);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_43 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_44,_zz_decode_CfuPlugin_CFU_ENABLE_13};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_47 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_48 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_49);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_50 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_51,_zz__zz_decode_CfuPlugin_CFU_ENABLE_53};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_56 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_57,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_59,_zz__zz_decode_CfuPlugin_CFU_ENABLE_62}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_67 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_68,_zz__zz_decode_CfuPlugin_CFU_ENABLE_69});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_76 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_77);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_78 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_79,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_86,_zz__zz_decode_CfuPlugin_CFU_ENABLE_90}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_17 = 32'h28000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_19 = 32'ha0100010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_24 = 32'h82000004;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_26 = (decode_INSTRUCTION & 32'h02000050);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_27 = 32'h02000040;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_29 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_30) == 32'h12000000);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_31 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_32 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_33);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_34 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_35 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_36);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_39 = 32'h60000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_41 = (decode_INSTRUCTION & 32'h18000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_42 = 32'h18000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_44 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_45) == 32'h20000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_48 = (decode_INSTRUCTION & 32'h80000004);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_49 = 32'h80000000;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_51 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_52) == 32'h00000040);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_53 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_54) == 32'h40000000);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_57 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_58) == 32'h00001010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_59 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_60 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_61);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_62 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_63,_zz__zz_decode_CfuPlugin_CFU_ENABLE_65};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_68 = _zz_decode_CfuPlugin_CFU_ENABLE_9;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_69 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_70,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_72,_zz__zz_decode_CfuPlugin_CFU_ENABLE_73}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_77 = {_zz_decode_CfuPlugin_CFU_ENABLE_9,_zz_decode_CfuPlugin_CFU_ENABLE_6};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_79 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_80,_zz__zz_decode_CfuPlugin_CFU_ENABLE_83});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_86 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_87);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_90 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_91,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_92,_zz__zz_decode_CfuPlugin_CFU_ENABLE_94}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_30 = 32'h12000004;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_32 = (decode_INSTRUCTION & 32'h42000004);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_33 = 32'h02000000;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_35 = (decode_INSTRUCTION & 32'hd2000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_36 = 32'h40000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_45 = 32'ha0000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_52 = 32'h00000050;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_54 = 32'h50000004;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_58 = 32'h10001010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_60 = (decode_INSTRUCTION & 32'h30000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_61 = 32'h00000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_63 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_64) == 32'h00000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_65 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_66) == 32'h00000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_70 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_71) == 32'h90000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_72 = _zz_decode_CfuPlugin_CFU_ENABLE_13;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_73 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_74,_zz__zz_decode_CfuPlugin_CFU_ENABLE_75};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_80 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_81 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_82);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_83 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_84,_zz__zz_decode_CfuPlugin_CFU_ENABLE_85};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_87 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_88,_zz__zz_decode_CfuPlugin_CFU_ENABLE_89};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_91 = (|_zz_decode_CfuPlugin_CFU_ENABLE_12);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_92 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_93);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_94 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_95,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_98,_zz__zz_decode_CfuPlugin_CFU_ENABLE_100}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_64 = 32'h88000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_66 = 32'h50000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_71 = 32'h90000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_74 = ((decode_INSTRUCTION & 32'h58000010) == 32'h00000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_75 = ((decode_INSTRUCTION & 32'hb0000010) == 32'h00000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_81 = (decode_INSTRUCTION & 32'h10000020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_82 = 32'h10000000;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_84 = ((decode_INSTRUCTION & 32'h80000020) == 32'h0);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_85 = ((decode_INSTRUCTION & 32'h00000030) == 32'h0);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_88 = ((decode_INSTRUCTION & 32'h00000060) == 32'h00000040);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_89 = ((decode_INSTRUCTION & 32'h0000005c) == 32'h00000004);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_93 = _zz_decode_CfuPlugin_CFU_ENABLE_12;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_95 = (|(_zz__zz_decode_CfuPlugin_CFU_ENABLE_96 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_97));
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_98 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_99);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_100 = {(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_101),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_104,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_107,_zz__zz_decode_CfuPlugin_CFU_ENABLE_110}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_96 = (decode_INSTRUCTION & 32'h02004064);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_97 = 32'h02004020;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_99 = ((decode_INSTRUCTION & 32'h02004074) == 32'h02000030);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_101 = {((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_102) == 32'h00002000),((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_103) == 32'h00001000)};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_104 = (|{_zz_decode_CfuPlugin_CFU_ENABLE_7,(_zz__zz_decode_CfuPlugin_CFU_ENABLE_105 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_106)});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_107 = (|(_zz__zz_decode_CfuPlugin_CFU_ENABLE_108 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_109));
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_110 = {(|_zz_decode_CfuPlugin_CFU_ENABLE_11),{(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_111),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_112,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_115,_zz__zz_decode_CfuPlugin_CFU_ENABLE_118}}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_102 = 32'h00002010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_103 = 32'h00005000;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_105 = (decode_INSTRUCTION & 32'h00002034);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_106 = 32'h00000024;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_108 = (decode_INSTRUCTION & 32'h00000078);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_109 = 32'h00000060;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_111 = ((decode_INSTRUCTION & 32'h10003070) == 32'h00000070);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_112 = (|{_zz_decode_CfuPlugin_CFU_ENABLE_11,(_zz__zz_decode_CfuPlugin_CFU_ENABLE_113 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_114)});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_115 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_116,_zz__zz_decode_CfuPlugin_CFU_ENABLE_117});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_118 = {(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_119),{(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_120),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_124,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_137,_zz__zz_decode_CfuPlugin_CFU_ENABLE_138}}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_113 = (decode_INSTRUCTION & 32'h10403034);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_114 = 32'h10000030;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_116 = ((decode_INSTRUCTION & 32'h00001070) == 32'h00001070);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_117 = ((decode_INSTRUCTION & 32'h00002070) == 32'h00002070);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_119 = ((decode_INSTRUCTION & 32'h00004054) == 32'h00004004);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_120 = {(_zz__zz_decode_CfuPlugin_CFU_ENABLE_121 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_122),{_zz_decode_CfuPlugin_CFU_ENABLE_10,_zz__zz_decode_CfuPlugin_CFU_ENABLE_123}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_124 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_125,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_126,_zz__zz_decode_CfuPlugin_CFU_ENABLE_128}});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_137 = (|_zz_decode_CfuPlugin_CFU_ENABLE_9);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_138 = {(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_139),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_150,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_163,_zz__zz_decode_CfuPlugin_CFU_ENABLE_178}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_121 = (decode_INSTRUCTION & 32'h00000034);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_122 = 32'h00000020;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_123 = ((decode_INSTRUCTION & 32'h00000064) == 32'h00000020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_125 = ((decode_INSTRUCTION & 32'h00000030) == 32'h00000020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_126 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_127) == 32'h00001060);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_128 = {(_zz__zz_decode_CfuPlugin_CFU_ENABLE_129 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_130),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_131,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_133,_zz__zz_decode_CfuPlugin_CFU_ENABLE_134}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_139 = {_zz_decode_CfuPlugin_CFU_ENABLE_8,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_140,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_142,_zz__zz_decode_CfuPlugin_CFU_ENABLE_145}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_150 = (|{_zz_decode_CfuPlugin_CFU_ENABLE_8,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_151,_zz__zz_decode_CfuPlugin_CFU_ENABLE_154}});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_163 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_164,_zz__zz_decode_CfuPlugin_CFU_ENABLE_165});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_178 = {(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_179),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_184,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_189,_zz__zz_decode_CfuPlugin_CFU_ENABLE_193}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_127 = 32'h00001060;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_129 = (decode_INSTRUCTION & 32'h00002060);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_130 = 32'h00002060;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_131 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_132) == 32'h00000060);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_133 = _zz_decode_CfuPlugin_CFU_ENABLE_4;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_134 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_135 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_136);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_140 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_141) == 32'h00004020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_142 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_143 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_144);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_145 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_146,_zz__zz_decode_CfuPlugin_CFU_ENABLE_148};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_151 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_152 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_153);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_154 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_155,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_157,_zz__zz_decode_CfuPlugin_CFU_ENABLE_160}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_164 = _zz_decode_CfuPlugin_CFU_ENABLE_7;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_165 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_166,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_168,_zz__zz_decode_CfuPlugin_CFU_ENABLE_171}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_179 = {_zz_decode_CfuPlugin_CFU_ENABLE_3,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_180,_zz__zz_decode_CfuPlugin_CFU_ENABLE_181}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_184 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_185,_zz__zz_decode_CfuPlugin_CFU_ENABLE_186});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_189 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_190);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_193 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_194,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_197,_zz__zz_decode_CfuPlugin_CFU_ENABLE_209}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_132 = 32'h10000060;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_135 = (decode_INSTRUCTION & 32'h10400024);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_136 = 32'h10000020;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_141 = 32'h00004020;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_143 = (decode_INSTRUCTION & 32'h00000060);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_144 = 32'h00000060;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_146 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_147) == 32'h00000020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_148 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_149) == 32'h00000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_152 = (decode_INSTRUCTION & 32'h00002070);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_153 = 32'h00002010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_155 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_156) == 32'h00002020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_157 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_158 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_159);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_160 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_161 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_162);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_166 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_167) == 32'h00000010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_168 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_169 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_170);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_171 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_172,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_174,_zz__zz_decode_CfuPlugin_CFU_ENABLE_175}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_180 = _zz_decode_CfuPlugin_CFU_ENABLE_2;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_181 = {_zz_decode_CfuPlugin_CFU_ENABLE_5,_zz__zz_decode_CfuPlugin_CFU_ENABLE_182};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_185 = _zz_decode_CfuPlugin_CFU_ENABLE_3;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_186 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_187,_zz_decode_CfuPlugin_CFU_ENABLE_5};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_190 = (_zz__zz_decode_CfuPlugin_CFU_ENABLE_191 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_192);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_194 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_195);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_197 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_198);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_209 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_210,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_211,_zz__zz_decode_CfuPlugin_CFU_ENABLE_217}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_147 = 32'h02000020;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_149 = 32'h00000070;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_156 = 32'h02002060;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_158 = (decode_INSTRUCTION & 32'h00001070);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_159 = 32'h00000010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_161 = (decode_INSTRUCTION & 32'h02003020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_162 = 32'h00000020;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_167 = 32'h00000050;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_169 = (decode_INSTRUCTION & 32'h00001030);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_170 = 32'h00001030;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_172 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_173) == 32'h00002030);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_174 = _zz_decode_CfuPlugin_CFU_ENABLE_6;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_175 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_176,_zz__zz_decode_CfuPlugin_CFU_ENABLE_177};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_182 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_183) == 32'h00000020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_187 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_188) == 32'h0);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_191 = (decode_INSTRUCTION & 32'h00004014);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_192 = 32'h00004010;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_195 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_196) == 32'h00002010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_198 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_199,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_200,_zz__zz_decode_CfuPlugin_CFU_ENABLE_202}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_210 = (|_zz_decode_CfuPlugin_CFU_ENABLE_4);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_211 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_212);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_217 = {_zz__zz_decode_CfuPlugin_CFU_ENABLE_218,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_221,_zz__zz_decode_CfuPlugin_CFU_ENABLE_224}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_173 = 32'h00002030;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_176 = ((decode_INSTRUCTION & 32'h00002024) == 32'h00000024);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_177 = ((decode_INSTRUCTION & 32'h00000064) == 32'h0);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_183 = 32'h00000070;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_188 = 32'h00000020;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_196 = 32'h00006014;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_199 = ((decode_INSTRUCTION & 32'h00000044) == 32'h0);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_200 = ((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_201) == 32'h00000020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_202 = {(_zz__zz_decode_CfuPlugin_CFU_ENABLE_203 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_204),{_zz_decode_CfuPlugin_CFU_ENABLE_4,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_205,_zz__zz_decode_CfuPlugin_CFU_ENABLE_206}}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_212 = {(_zz__zz_decode_CfuPlugin_CFU_ENABLE_213 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_214),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_215,_zz__zz_decode_CfuPlugin_CFU_ENABLE_216}};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_218 = (|{_zz_decode_CfuPlugin_CFU_ENABLE_3,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_219,_zz__zz_decode_CfuPlugin_CFU_ENABLE_220}});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_221 = (|{_zz__zz_decode_CfuPlugin_CFU_ENABLE_222,_zz__zz_decode_CfuPlugin_CFU_ENABLE_223});
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_224 = (|_zz__zz_decode_CfuPlugin_CFU_ENABLE_225);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_201 = 32'h00000038;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_203 = (decode_INSTRUCTION & 32'h00004050);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_204 = 32'h00004000;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_205 = ((decode_INSTRUCTION & 32'h00006024) == 32'h00002020);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_206 = {((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_207) == 32'h00001020),((decode_INSTRUCTION & _zz__zz_decode_CfuPlugin_CFU_ENABLE_208) == 32'h90000010)};
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_213 = (decode_INSTRUCTION & 32'h00000044);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_214 = 32'h00000040;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_215 = ((decode_INSTRUCTION & 32'h00002014) == 32'h00002010);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_216 = ((decode_INSTRUCTION & 32'h40000034) == 32'h40000030);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_219 = _zz_decode_CfuPlugin_CFU_ENABLE_1;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_220 = ((decode_INSTRUCTION & 32'h00002014) == 32'h00000004);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_222 = _zz_decode_CfuPlugin_CFU_ENABLE_2;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_223 = _zz_decode_CfuPlugin_CFU_ENABLE_1;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_225 = ((decode_INSTRUCTION & 32'h00007054) == 32'h00001004);
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_207 = 32'h00005024;
+  assign _zz__zz_decode_CfuPlugin_CFU_ENABLE_208 = 32'h90000034;
   assign _zz_CsrPlugin_csrMapping_readDataInit_13 = 32'h0;
   assign _zz_CsrPlugin_csrMapping_readDataInit_14 = 32'h0;
   assign _zz_CsrPlugin_csrMapping_readDataInit_15 = 32'h0;
@@ -17266,7 +17355,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  InstructionCache_0fcd0c0c96bc427ea2ace798f1e5af52 IBusCachedPlugin_cache (
+  InstructionCache_167b86f2be1e4c3893cb341d43fbef53 IBusCachedPlugin_cache (
     .io_flush                              (IBusCachedPlugin_cache_io_flush                           ), //i
     .io_cpu_prefetch_isValid               (IBusCachedPlugin_cache_io_cpu_prefetch_isValid            ), //i
     .io_cpu_prefetch_haltIt                (IBusCachedPlugin_cache_io_cpu_prefetch_haltIt             ), //o
@@ -17308,7 +17397,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                          (io_systemClk                                              ), //i
     .systemCd_logic_outputReset            (systemCd_logic_outputReset                                )  //i
   );
-  DataCache_0fcd0c0c96bc427ea2ace798f1e5af52 dataCache_1 (
+  DataCache_167b86f2be1e4c3893cb341d43fbef53 dataCache_1 (
     .io_cpu_execute_isValid                 (dataCache_1_io_cpu_execute_isValid               ), //i
     .io_cpu_execute_address                 (dataCache_1_io_cpu_execute_address[31:0]         ), //i
     .io_cpu_execute_haltIt                  (dataCache_1_io_cpu_execute_haltIt                ), //o
@@ -17375,7 +17464,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                           (io_systemClk                                     ), //i
     .systemCd_logic_outputReset             (systemCd_logic_outputReset                       )  //i
   );
-  EfxCPUSp1_0fcd0c0c96bc427ea2ace798f1e5af52 EfxCPUSp1_inst (
+  EfxCPUSp1_167b86f2be1e4c3893cb341d43fbef53 EfxCPUSp1_inst (
     .src1    (execute_SRC1[31:0]           ), //i
     .src2    (execute_SRC2[31:0]           ), //i
     .bitCtrl (execute_ALU_BITWISE_CTRL[1:0]), //i
@@ -17384,7 +17473,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .addSub  (execute_SRC_ADD_SUB[31:0]    ), //i
     .result  (EfxCPUSp1_inst_result[31:0]  )  //o
   );
-  EfxCPUSp2_0fcd0c0c96bc427ea2ace798f1e5af52 EfxCPUSp2_inst (
+  EfxCPUSp2_167b86f2be1e4c3893cb341d43fbef53 EfxCPUSp2_inst (
     .ctrl   (execute_SHIFT_CTRL[1:0]    ), //i
     .src1   (execute_SRC1[31:0]         ), //i
     .src2   (execute_SRC2[31:0]         ), //i
@@ -17519,6 +17608,34 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
       AluBitwiseCtrlEnum_OR_1 : _zz_decode_to_execute_ALU_BITWISE_CTRL_1_string = "OR_1 ";
       AluBitwiseCtrlEnum_AND_1 : _zz_decode_to_execute_ALU_BITWISE_CTRL_1_string = "AND_1";
       default : _zz_decode_to_execute_ALU_BITWISE_CTRL_1_string = "?????";
+    endcase
+  end
+  always @(*) begin
+    case(decode_CfuPlugin_CFU_INPUT_2_KIND)
+      Input2Kind_RS : decode_CfuPlugin_CFU_INPUT_2_KIND_string = "RS   ";
+      Input2Kind_IMM_I : decode_CfuPlugin_CFU_INPUT_2_KIND_string = "IMM_I";
+      default : decode_CfuPlugin_CFU_INPUT_2_KIND_string = "?????";
+    endcase
+  end
+  always @(*) begin
+    case(_zz_decode_CfuPlugin_CFU_INPUT_2_KIND)
+      Input2Kind_RS : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_string = "RS   ";
+      Input2Kind_IMM_I : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_string = "IMM_I";
+      default : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_string = "?????";
+    endcase
+  end
+  always @(*) begin
+    case(_zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND)
+      Input2Kind_RS : _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "RS   ";
+      Input2Kind_IMM_I : _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "IMM_I";
+      default : _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "?????";
+    endcase
+  end
+  always @(*) begin
+    case(_zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1)
+      Input2Kind_RS : _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1_string = "RS   ";
+      Input2Kind_IMM_I : _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1_string = "IMM_I";
+      default : _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1_string = "?????";
     endcase
   end
   always @(*) begin
@@ -17940,6 +18057,20 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     endcase
   end
   always @(*) begin
+    case(execute_CfuPlugin_CFU_INPUT_2_KIND)
+      Input2Kind_RS : execute_CfuPlugin_CFU_INPUT_2_KIND_string = "RS   ";
+      Input2Kind_IMM_I : execute_CfuPlugin_CFU_INPUT_2_KIND_string = "IMM_I";
+      default : execute_CfuPlugin_CFU_INPUT_2_KIND_string = "?????";
+    endcase
+  end
+  always @(*) begin
+    case(_zz_execute_CfuPlugin_CFU_INPUT_2_KIND)
+      Input2Kind_RS : _zz_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "RS   ";
+      Input2Kind_IMM_I : _zz_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "IMM_I";
+      default : _zz_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "?????";
+    endcase
+  end
+  always @(*) begin
     case(writeBack_FPU_OPCODE)
       FpuOpcode_LOAD : writeBack_FPU_OPCODE_string = "LOAD    ";
       FpuOpcode_STORE : writeBack_FPU_OPCODE_string = "STORE   ";
@@ -18163,6 +18294,13 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     endcase
   end
   always @(*) begin
+    case(_zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1)
+      Input2Kind_RS : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1_string = "RS   ";
+      Input2Kind_IMM_I : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1_string = "IMM_I";
+      default : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1_string = "?????";
+    endcase
+  end
+  always @(*) begin
     case(_zz_decode_FPU_FORMAT_1)
       FpuFormat_FLOAT : _zz_decode_FPU_FORMAT_1_string = "FLOAT ";
       FpuFormat_DOUBLE : _zz_decode_FPU_FORMAT_1_string = "DOUBLE";
@@ -18363,6 +18501,13 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
       FpuFormat_FLOAT : _zz_decode_FPU_FORMAT_2_string = "FLOAT ";
       FpuFormat_DOUBLE : _zz_decode_FPU_FORMAT_2_string = "DOUBLE";
       default : _zz_decode_FPU_FORMAT_2_string = "??????";
+    endcase
+  end
+  always @(*) begin
+    case(_zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2)
+      Input2Kind_RS : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2_string = "RS   ";
+      Input2Kind_IMM_I : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2_string = "IMM_I";
+      default : _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2_string = "?????";
     endcase
   end
   always @(*) begin
@@ -18594,6 +18739,13 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     endcase
   end
   always @(*) begin
+    case(decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND)
+      Input2Kind_RS : decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "RS   ";
+      Input2Kind_IMM_I : decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "IMM_I";
+      default : decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_string = "?????";
+    endcase
+  end
+  always @(*) begin
     case(decode_to_execute_ALU_BITWISE_CTRL)
       AluBitwiseCtrlEnum_XOR_1 : decode_to_execute_ALU_BITWISE_CTRL_string = "XOR_1";
       AluBitwiseCtrlEnum_OR_1 : decode_to_execute_ALU_BITWISE_CTRL_string = "OR_1 ";
@@ -18625,6 +18777,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign memory_MUL_LOW = ($signed(_zz_memory_MUL_LOW) + $signed(_zz_memory_MUL_LOW_6));
   assign execute_SHIFT_RIGHT = EfxCPUSp2_inst_result;
   assign execute_REGFILE_WRITE_DATA = EfxCPUSp1_inst_result;
+  assign memory_CfuPlugin_CFU_IN_FLIGHT = execute_to_memory_CfuPlugin_CFU_IN_FLIGHT;
+  assign execute_CfuPlugin_CFU_IN_FLIGHT = ((execute_CfuPlugin_schedule || execute_CfuPlugin_hold) || execute_CfuPlugin_fired);
   assign memory_MUL_HH = execute_to_memory_MUL_HH;
   assign execute_MUL_HH = execute_MulPlugin_withOuputBuffer_mul_hh;
   assign execute_MUL_HL = execute_MulPlugin_withOuputBuffer_mul_hl;
@@ -18652,6 +18806,9 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign _zz_decode_to_execute_SHIFT_CTRL = _zz_decode_to_execute_SHIFT_CTRL_1;
   assign decode_ALU_BITWISE_CTRL = _zz_decode_ALU_BITWISE_CTRL;
   assign _zz_decode_to_execute_ALU_BITWISE_CTRL = _zz_decode_to_execute_ALU_BITWISE_CTRL_1;
+  assign decode_CfuPlugin_CFU_INPUT_2_KIND = _zz_decode_CfuPlugin_CFU_INPUT_2_KIND;
+  assign _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND = _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1;
+  assign decode_CfuPlugin_CFU_ENABLE = _zz_decode_CfuPlugin_CFU_ENABLE[38];
   assign memory_FPU_OPCODE = _zz_memory_FPU_OPCODE;
   assign _zz_memory_to_writeBack_FPU_OPCODE = _zz_memory_to_writeBack_FPU_OPCODE_1;
   assign execute_FPU_OPCODE = _zz_execute_FPU_OPCODE;
@@ -18659,28 +18816,30 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign _zz_decode_to_execute_FPU_OPCODE = _zz_decode_to_execute_FPU_OPCODE_1;
   assign memory_FPU_RSP = execute_to_memory_FPU_RSP;
   assign execute_FPU_RSP = decode_to_execute_FPU_RSP;
-  assign decode_FPU_RSP = _zz_decode_FPU_RSP[30];
+  assign decode_FPU_RSP = _zz_decode_CfuPlugin_CFU_ENABLE[30];
   assign memory_FPU_COMMIT = execute_to_memory_FPU_COMMIT;
   assign execute_FPU_COMMIT = decode_to_execute_FPU_COMMIT;
-  assign decode_FPU_COMMIT = _zz_decode_FPU_RSP[29];
-  assign decode_IS_RS2_SIGNED = _zz_decode_FPU_RSP[27];
-  assign decode_IS_RS1_SIGNED = _zz_decode_FPU_RSP[26];
-  assign decode_IS_DIV = _zz_decode_FPU_RSP[25];
+  assign decode_FPU_COMMIT = _zz_decode_CfuPlugin_CFU_ENABLE[29];
+  assign decode_IS_RS2_SIGNED = _zz_decode_CfuPlugin_CFU_ENABLE[27];
+  assign decode_IS_RS1_SIGNED = _zz_decode_CfuPlugin_CFU_ENABLE[26];
+  assign decode_IS_DIV = _zz_decode_CfuPlugin_CFU_ENABLE[25];
   assign memory_IS_MUL = execute_to_memory_IS_MUL;
-  assign decode_IS_MUL = _zz_decode_FPU_RSP[24];
-  assign decode_SRC_LESS_UNSIGNED = _zz_decode_FPU_RSP[23];
+  assign decode_IS_MUL = _zz_decode_CfuPlugin_CFU_ENABLE[24];
+  assign decode_SRC_LESS_UNSIGNED = _zz_decode_CfuPlugin_CFU_ENABLE[23];
   assign decode_BRANCH_CTRL = _zz_decode_BRANCH_CTRL;
   assign _zz_decode_to_execute_BRANCH_CTRL = _zz_decode_to_execute_BRANCH_CTRL_1;
   assign _zz_memory_to_writeBack_ENV_CTRL = _zz_memory_to_writeBack_ENV_CTRL_1;
   assign _zz_execute_to_memory_ENV_CTRL = _zz_execute_to_memory_ENV_CTRL_1;
   assign decode_ENV_CTRL = _zz_decode_ENV_CTRL;
   assign _zz_decode_to_execute_ENV_CTRL = _zz_decode_to_execute_ENV_CTRL_1;
-  assign decode_IS_CSR = _zz_decode_FPU_RSP[17];
-  assign decode_MEMORY_MANAGMENT = _zz_decode_FPU_RSP[16];
-  assign decode_MEMORY_WR = _zz_decode_FPU_RSP[13];
+  assign decode_IS_CSR = _zz_decode_CfuPlugin_CFU_ENABLE[17];
+  assign decode_MEMORY_MANAGMENT = _zz_decode_CfuPlugin_CFU_ENABLE[16];
+  assign execute_HAS_SIDE_EFFECT = decode_to_execute_HAS_SIDE_EFFECT;
+  assign decode_HAS_SIDE_EFFECT = _zz_decode_CfuPlugin_CFU_ENABLE[14];
+  assign decode_MEMORY_WR = _zz_decode_CfuPlugin_CFU_ENABLE[13];
   assign execute_BYPASSABLE_MEMORY_STAGE = decode_to_execute_BYPASSABLE_MEMORY_STAGE;
-  assign decode_BYPASSABLE_MEMORY_STAGE = _zz_decode_FPU_RSP[12];
-  assign decode_BYPASSABLE_EXECUTE_STAGE = _zz_decode_FPU_RSP[11];
+  assign decode_BYPASSABLE_MEMORY_STAGE = _zz_decode_CfuPlugin_CFU_ENABLE[12];
+  assign decode_BYPASSABLE_EXECUTE_STAGE = _zz_decode_CfuPlugin_CFU_ENABLE[11];
   assign decode_ALU_CTRL = _zz_decode_ALU_CTRL;
   assign _zz_decode_to_execute_ALU_CTRL = _zz_decode_to_execute_ALU_CTRL_1;
   assign decode_MEMORY_FORCE_CONSTISTENCY = 1'b0;
@@ -18689,13 +18848,39 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign execute_FORMAL_PC_NEXT = decode_to_execute_FORMAL_PC_NEXT;
   assign decode_FORMAL_PC_NEXT = (decode_PC + 32'h00000004);
   assign execute_DO_EBREAK = decode_to_execute_DO_EBREAK;
-  assign decode_IS_EBREAK = _zz_decode_FPU_RSP[20];
+  assign decode_IS_EBREAK = _zz_decode_CfuPlugin_CFU_ENABLE[20];
   assign memory_SHIFT_RIGHT = execute_to_memory_SHIFT_RIGHT;
   assign memory_SHIFT_CTRL = _zz_memory_SHIFT_CTRL;
   assign execute_SHIFT_CTRL = _zz_execute_SHIFT_CTRL;
   assign execute_SRC_ADD_SUB = execute_SrcPlugin_addSub;
   assign execute_ALU_CTRL = _zz_execute_ALU_CTRL;
   assign execute_ALU_BITWISE_CTRL = _zz_execute_ALU_BITWISE_CTRL;
+  always @(*) begin
+    _zz_memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT = memory_CfuPlugin_CFU_IN_FLIGHT;
+    if(memory_arbitration_isStuck) begin
+      _zz_memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT = 1'b0;
+    end
+  end
+
+  always @(*) begin
+    _zz_execute_to_memory_CfuPlugin_CFU_IN_FLIGHT = execute_CfuPlugin_CFU_IN_FLIGHT;
+    if(execute_arbitration_isStuck) begin
+      _zz_execute_to_memory_CfuPlugin_CFU_IN_FLIGHT = 1'b0;
+    end
+  end
+
+  assign writeBack_CfuPlugin_CFU_IN_FLIGHT = memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT;
+  assign execute_CfuPlugin_CFU_INPUT_2_KIND = _zz_execute_CfuPlugin_CFU_INPUT_2_KIND;
+  assign writeBack_HAS_SIDE_EFFECT = memory_to_writeBack_HAS_SIDE_EFFECT;
+  assign memory_HAS_SIDE_EFFECT = execute_to_memory_HAS_SIDE_EFFECT;
+  assign execute_LEGAL_INSTRUCTION = decode_to_execute_LEGAL_INSTRUCTION;
+  always @(*) begin
+    execute_CfuPlugin_CFU_ENABLE = decode_to_execute_CfuPlugin_CFU_ENABLE;
+    if(when_CfuPlugin_l192) begin
+      execute_CfuPlugin_CFU_ENABLE = 1'b0;
+    end
+  end
+
   always @(*) begin
     _zz_memory_to_writeBack_FPU_FORKED = memory_FPU_FORKED;
     if(memory_arbitration_isStuck) begin
@@ -18734,7 +18919,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign writeBack_FPU_RSP = memory_to_writeBack_FPU_RSP;
   assign writeBack_FPU_FORKED = memory_to_writeBack_FPU_FORKED;
   assign decode_FPU_FORMAT = _zz_decode_FPU_FORMAT;
-  assign decode_FPU_ARG = _zz_decode_FPU_RSP[37 : 36];
+  assign decode_FPU_ARG = _zz_decode_CfuPlugin_CFU_ENABLE[37 : 36];
   assign decode_FPU_OPCODE = _zz_decode_FPU_OPCODE;
   always @(*) begin
     decode_FPU_ENABLE = _zz_decode_FPU_ENABLE;
@@ -18765,8 +18950,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign memory_ENV_CTRL = _zz_memory_ENV_CTRL;
   assign execute_ENV_CTRL = _zz_execute_ENV_CTRL;
   assign writeBack_ENV_CTRL = _zz_writeBack_ENV_CTRL;
-  assign decode_RS2_USE = _zz_decode_FPU_RSP[15];
-  assign decode_RS1_USE = _zz_decode_FPU_RSP[5];
+  assign decode_RS2_USE = _zz_decode_CfuPlugin_CFU_ENABLE[15];
+  assign decode_RS1_USE = _zz_decode_CfuPlugin_CFU_ENABLE[5];
   always @(*) begin
     _zz_decode_RS2 = execute_REGFILE_WRITE_DATA;
     if(when_CsrPlugin_l1731) begin
@@ -18868,8 +19053,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign decode_SRC2_CTRL = _zz_decode_SRC2_CTRL;
   assign _zz_decode_to_execute_RS1 = decode_RS1;
   assign decode_SRC1_CTRL = _zz_decode_SRC1_CTRL;
-  assign decode_SRC_USE_SUB_LESS = _zz_decode_FPU_RSP[3];
-  assign decode_SRC_ADD_ZERO = _zz_decode_FPU_RSP[40];
+  assign decode_SRC_USE_SUB_LESS = _zz_decode_CfuPlugin_CFU_ENABLE[3];
+  assign decode_SRC_ADD_ZERO = _zz_decode_CfuPlugin_CFU_ENABLE[42];
   assign _zz_lastStageRegFileWrite_payload_address = writeBack_INSTRUCTION;
   assign _zz_lastStageRegFileWrite_valid = writeBack_REGFILE_WRITE_VALID;
   always @(*) begin
@@ -18881,7 +19066,7 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
   assign decode_INSTRUCTION_ANTICIPATED = (decode_arbitration_isStuck ? decode_INSTRUCTION : IBusCachedPlugin_iBusRsp_output_payload_rsp_inst);
   always @(*) begin
-    decode_REGFILE_WRITE_VALID = _zz_decode_FPU_RSP[10];
+    decode_REGFILE_WRITE_VALID = _zz_decode_CfuPlugin_CFU_ENABLE[10];
     if(when_RegFilePlugin_l63) begin
       decode_REGFILE_WRITE_VALID = 1'b0;
     end
@@ -18914,6 +19099,9 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
         _zz_decode_RS2_2 = FpuPlugin_port_rsp_payload_value[31 : 0];
       end
     end
+    if(writeBack_CfuPlugin_CFU_IN_FLIGHT) begin
+      _zz_decode_RS2_2 = writeBack_CfuPlugin_rsp_payload_outputs_0;
+    end
   end
 
   assign writeBack_MEMORY_WR = memory_to_writeBack_MEMORY_WR;
@@ -18935,8 +19123,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign execute_SRC_ADD = execute_SrcPlugin_addSub;
   assign execute_MEMORY_ENABLE = decode_to_execute_MEMORY_ENABLE;
   assign execute_INSTRUCTION = decode_to_execute_INSTRUCTION;
-  assign decode_MEMORY_ENABLE = _zz_decode_FPU_RSP[4];
-  assign decode_FLUSH_ALL = _zz_decode_FPU_RSP[0];
+  assign decode_MEMORY_ENABLE = _zz_decode_CfuPlugin_CFU_ENABLE[4];
+  assign decode_FLUSH_ALL = _zz_decode_CfuPlugin_CFU_ENABLE[0];
   always @(*) begin
     IBusCachedPlugin_rsp_issueDetected_4 = IBusCachedPlugin_rsp_issueDetected_3;
     if(when_IBusCachedPlugin_l262) begin
@@ -19040,6 +19228,12 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     if(when_MulPlugin_l65) begin
       execute_arbitration_haltItself = 1'b1;
     end
+    if(when_CfuPlugin_l196) begin
+      execute_arbitration_haltItself = 1'b1;
+    end
+    if(when_CfuPlugin_l203) begin
+      execute_arbitration_haltItself = 1'b1;
+    end
   end
 
   always @(*) begin
@@ -19127,6 +19321,11 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
     writeBack_arbitration_haltItself = 1'b0;
     if(when_DBusCachedPlugin_l572) begin
       writeBack_arbitration_haltItself = 1'b1;
+    end
+    if(writeBack_CfuPlugin_CFU_IN_FLIGHT) begin
+      if(when_CfuPlugin_l239) begin
+        writeBack_arbitration_haltItself = 1'b1;
+      end
     end
   end
 
@@ -19785,37 +19984,40 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   end
 
   assign when_DBusCachedPlugin_l599 = (writeBack_arbitration_isValid && writeBack_MEMORY_ENABLE);
-  assign _zz_decode_FPU_RSP_1 = ((decode_INSTRUCTION & 32'h00004050) == 32'h00004050);
-  assign _zz_decode_FPU_RSP_2 = ((decode_INSTRUCTION & 32'h00000014) == 32'h00000014);
-  assign _zz_decode_FPU_RSP_3 = ((decode_INSTRUCTION & 32'h00000008) == 32'h00000008);
-  assign _zz_decode_FPU_RSP_4 = ((decode_INSTRUCTION & 32'h00000058) == 32'h0);
-  assign _zz_decode_FPU_RSP_5 = ((decode_INSTRUCTION & 32'h00002004) == 32'h00000004);
-  assign _zz_decode_FPU_RSP_6 = ((decode_INSTRUCTION & 32'h90000010) == 32'h80000010);
-  assign _zz_decode_FPU_RSP_7 = ((decode_INSTRUCTION & 32'h00000028) == 32'h00000028);
-  assign _zz_decode_FPU_RSP_8 = ((decode_INSTRUCTION & 32'h00000004) == 32'h00000004);
-  assign _zz_decode_FPU_RSP_9 = ((decode_INSTRUCTION & 32'h00000020) == 32'h00000020);
-  assign _zz_decode_FPU_RSP_10 = ((decode_INSTRUCTION & 32'h10103070) == 32'h00100070);
-  assign _zz_decode_FPU_RSP_11 = ((decode_INSTRUCTION & 32'h00001000) == 32'h0);
-  assign _zz_decode_FPU_RSP_12 = ((decode_INSTRUCTION & 32'hc0000010) == 32'h40000010);
-  assign _zz_decode_FPU_RSP = {(|((decode_INSTRUCTION & 32'h02007054) == 32'h00005010)),{(|{(_zz__zz_decode_FPU_RSP == _zz__zz_decode_FPU_RSP_1),(_zz__zz_decode_FPU_RSP_2 == _zz__zz_decode_FPU_RSP_3)}),{(|(_zz__zz_decode_FPU_RSP_4 == _zz__zz_decode_FPU_RSP_5)),{(|_zz__zz_decode_FPU_RSP_6),{(|_zz__zz_decode_FPU_RSP_7),{_zz__zz_decode_FPU_RSP_8,{_zz__zz_decode_FPU_RSP_11,_zz__zz_decode_FPU_RSP_19}}}}}}};
-  assign _zz_decode_SRC1_CTRL_2 = _zz_decode_FPU_RSP[2 : 1];
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_1 = ((decode_INSTRUCTION & 32'h00004050) == 32'h00004050);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_2 = ((decode_INSTRUCTION & 32'h00000014) == 32'h00000014);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_3 = ((decode_INSTRUCTION & 32'h00000008) == 32'h00000008);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_4 = ((decode_INSTRUCTION & 32'h00000058) == 32'h0);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_5 = ((decode_INSTRUCTION & 32'h00002004) == 32'h00000004);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_6 = ((decode_INSTRUCTION & 32'h90000010) == 32'h80000010);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_7 = ((decode_INSTRUCTION & 32'h00000028) == 32'h00000028);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_8 = ((decode_INSTRUCTION & 32'h00000004) == 32'h00000004);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_9 = ((decode_INSTRUCTION & 32'h00000020) == 32'h00000020);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_10 = ((decode_INSTRUCTION & 32'h0000004c) == 32'h00000008);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_11 = ((decode_INSTRUCTION & 32'h10103070) == 32'h00100070);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_12 = ((decode_INSTRUCTION & 32'h00001000) == 32'h0);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE_13 = ((decode_INSTRUCTION & 32'hc0000010) == 32'h40000010);
+  assign _zz_decode_CfuPlugin_CFU_ENABLE = {(|((decode_INSTRUCTION & 32'h02007054) == 32'h00005010)),{(|{(_zz__zz_decode_CfuPlugin_CFU_ENABLE == _zz__zz_decode_CfuPlugin_CFU_ENABLE_1),(_zz__zz_decode_CfuPlugin_CFU_ENABLE_2 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_3)}),{(|(_zz__zz_decode_CfuPlugin_CFU_ENABLE_4 == _zz__zz_decode_CfuPlugin_CFU_ENABLE_5)),{(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_6),{(|_zz__zz_decode_CfuPlugin_CFU_ENABLE_7),{_zz__zz_decode_CfuPlugin_CFU_ENABLE_8,{_zz__zz_decode_CfuPlugin_CFU_ENABLE_9,_zz__zz_decode_CfuPlugin_CFU_ENABLE_10}}}}}}};
+  assign _zz_decode_SRC1_CTRL_2 = _zz_decode_CfuPlugin_CFU_ENABLE[2 : 1];
   assign _zz_decode_SRC1_CTRL_1 = _zz_decode_SRC1_CTRL_2;
-  assign _zz_decode_ALU_CTRL_2 = _zz_decode_FPU_RSP[7 : 6];
+  assign _zz_decode_ALU_CTRL_2 = _zz_decode_CfuPlugin_CFU_ENABLE[7 : 6];
   assign _zz_decode_ALU_CTRL_1 = _zz_decode_ALU_CTRL_2;
-  assign _zz_decode_SRC2_CTRL_2 = _zz_decode_FPU_RSP[9 : 8];
+  assign _zz_decode_SRC2_CTRL_2 = _zz_decode_CfuPlugin_CFU_ENABLE[9 : 8];
   assign _zz_decode_SRC2_CTRL_1 = _zz_decode_SRC2_CTRL_2;
-  assign _zz_decode_ENV_CTRL_2 = _zz_decode_FPU_RSP[19 : 18];
+  assign _zz_decode_ENV_CTRL_2 = _zz_decode_CfuPlugin_CFU_ENABLE[19 : 18];
   assign _zz_decode_ENV_CTRL_1 = _zz_decode_ENV_CTRL_2;
-  assign _zz_decode_BRANCH_CTRL_2 = _zz_decode_FPU_RSP[22 : 21];
+  assign _zz_decode_BRANCH_CTRL_2 = _zz_decode_CfuPlugin_CFU_ENABLE[22 : 21];
   assign _zz_decode_BRANCH_CTRL_1 = _zz_decode_BRANCH_CTRL_2;
-  assign _zz_decode_FPU_ENABLE = _zz_decode_FPU_RSP[28];
-  assign _zz_decode_FPU_OPCODE_2 = _zz_decode_FPU_RSP[34 : 31];
+  assign _zz_decode_FPU_ENABLE = _zz_decode_CfuPlugin_CFU_ENABLE[28];
+  assign _zz_decode_FPU_OPCODE_2 = _zz_decode_CfuPlugin_CFU_ENABLE[34 : 31];
   assign _zz_decode_FPU_OPCODE_1 = _zz_decode_FPU_OPCODE_2;
-  assign _zz_decode_FPU_FORMAT_2 = _zz_decode_FPU_RSP[35 : 35];
+  assign _zz_decode_FPU_FORMAT_2 = _zz_decode_CfuPlugin_CFU_ENABLE[35 : 35];
   assign _zz_decode_FPU_FORMAT_1 = _zz_decode_FPU_FORMAT_2;
-  assign _zz_decode_ALU_BITWISE_CTRL_2 = _zz_decode_FPU_RSP[39 : 38];
+  assign _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2 = _zz_decode_CfuPlugin_CFU_ENABLE[39 : 39];
+  assign _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1 = _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_2;
+  assign _zz_decode_ALU_BITWISE_CTRL_2 = _zz_decode_CfuPlugin_CFU_ENABLE[41 : 40];
   assign _zz_decode_ALU_BITWISE_CTRL_1 = _zz_decode_ALU_BITWISE_CTRL_2;
-  assign _zz_decode_SHIFT_CTRL_2 = _zz_decode_FPU_RSP[42 : 41];
+  assign _zz_decode_SHIFT_CTRL_2 = _zz_decode_CfuPlugin_CFU_ENABLE[44 : 43];
   assign _zz_decode_SHIFT_CTRL_1 = _zz_decode_SHIFT_CTRL_2;
   assign decodeExceptionPort_valid = (decode_arbitration_isValid && (! decode_LEGAL_INSTRUCTION));
   assign decodeExceptionPort_payload_code = 4'b0010;
@@ -20646,6 +20848,69 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign FpuPlugin_port_commit_payload_rd = writeBack_FpuPlugin_commit_s2mPipe_payload_rd;
   assign FpuPlugin_port_commit_payload_write = writeBack_FpuPlugin_commit_s2mPipe_payload_write;
   assign FpuPlugin_port_commit_payload_value = writeBack_FpuPlugin_commit_s2mPipe_payload_value;
+  assign when_CfuPlugin_l192 = (! execute_LEGAL_INSTRUCTION);
+  assign execute_CfuPlugin_hazard = (|{(writeBack_arbitration_isValid && writeBack_HAS_SIDE_EFFECT),(memory_arbitration_isValid && memory_HAS_SIDE_EFFECT)});
+  assign execute_CfuPlugin_scheduleWish = (execute_arbitration_isValid && execute_CfuPlugin_CFU_ENABLE);
+  assign execute_CfuPlugin_schedule = (execute_CfuPlugin_scheduleWish && (! execute_CfuPlugin_hazard));
+  assign when_CfuPlugin_l196 = (execute_CfuPlugin_scheduleWish && execute_CfuPlugin_hazard);
+  assign CfuPlugin_bus_cmd_fire = (CfuPlugin_bus_cmd_valid && CfuPlugin_bus_cmd_ready);
+  assign when_CfuPlugin_l199 = (! execute_arbitration_isStuck);
+  assign CfuPlugin_bus_cmd_valid = ((execute_CfuPlugin_schedule || execute_CfuPlugin_hold) && (! execute_CfuPlugin_fired));
+  assign when_CfuPlugin_l203 = (CfuPlugin_bus_cmd_valid && (! CfuPlugin_bus_cmd_ready));
+  assign execute_CfuPlugin_functionsIds_0 = {execute_INSTRUCTION[31 : 25],execute_INSTRUCTION[14 : 12]};
+  assign CfuPlugin_bus_cmd_payload_function_id = execute_CfuPlugin_functionsIds_0;
+  assign CfuPlugin_bus_cmd_payload_inputs_0 = execute_RS1;
+  assign _zz_CfuPlugin_bus_cmd_payload_inputs_1 = execute_INSTRUCTION[31];
+  always @(*) begin
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[23] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[22] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[21] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[20] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[19] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[18] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[17] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[16] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[15] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[14] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[13] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[12] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[11] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[10] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[9] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[8] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[7] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[6] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[5] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[4] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[3] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[2] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[1] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+    _zz_CfuPlugin_bus_cmd_payload_inputs_1_1[0] = _zz_CfuPlugin_bus_cmd_payload_inputs_1;
+  end
+
+  always @(*) begin
+    case(execute_CfuPlugin_CFU_INPUT_2_KIND)
+      Input2Kind_RS : begin
+        _zz_CfuPlugin_bus_cmd_payload_inputs_1_2 = execute_RS2;
+      end
+      default : begin
+        _zz_CfuPlugin_bus_cmd_payload_inputs_1_2 = {_zz_CfuPlugin_bus_cmd_payload_inputs_1_1,execute_INSTRUCTION[31 : 24]};
+      end
+    endcase
+  end
+
+  assign CfuPlugin_bus_cmd_payload_inputs_1 = _zz_CfuPlugin_bus_cmd_payload_inputs_1_2;
+  assign CfuPlugin_bus_rsp_ready = CfuPlugin_bus_rsp_rValidN;
+  assign writeBack_CfuPlugin_rsp_valid = (CfuPlugin_bus_rsp_valid || (! CfuPlugin_bus_rsp_rValidN));
+  assign writeBack_CfuPlugin_rsp_payload_outputs_0 = (CfuPlugin_bus_rsp_rValidN ? CfuPlugin_bus_rsp_payload_outputs_0 : CfuPlugin_bus_rsp_rData_outputs_0);
+  always @(*) begin
+    writeBack_CfuPlugin_rsp_ready = 1'b0;
+    if(writeBack_CfuPlugin_CFU_IN_FLIGHT) begin
+      writeBack_CfuPlugin_rsp_ready = (! writeBack_arbitration_isStuckByOthers);
+    end
+  end
+
+  assign when_CfuPlugin_l239 = (! writeBack_CfuPlugin_rsp_valid);
   always @(*) begin
     _zz_decode_RS2_3[0] = memory_SHIFT_RIGHT[31];
     _zz_decode_RS2_3[1] = memory_SHIFT_RIGHT[30];
@@ -20751,107 +21016,118 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign when_Pipeline_l124_7 = (! memory_arbitration_isStuck);
   assign when_Pipeline_l124_8 = (! writeBack_arbitration_isStuck);
   assign when_Pipeline_l124_9 = (! execute_arbitration_isStuck);
-  assign _zz_decode_SRC1_CTRL = _zz_decode_SRC1_CTRL_1;
   assign when_Pipeline_l124_10 = (! execute_arbitration_isStuck);
+  assign _zz_decode_SRC1_CTRL = _zz_decode_SRC1_CTRL_1;
   assign when_Pipeline_l124_11 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_12 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_13 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_12 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_13 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_14 = (! writeBack_arbitration_isStuck);
   assign _zz_decode_to_execute_ALU_CTRL_1 = decode_ALU_CTRL;
   assign _zz_decode_ALU_CTRL = _zz_decode_ALU_CTRL_1;
-  assign when_Pipeline_l124_14 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_15 = (! execute_arbitration_isStuck);
   assign _zz_execute_ALU_CTRL = decode_to_execute_ALU_CTRL;
   assign _zz_decode_SRC2_CTRL = _zz_decode_SRC2_CTRL_1;
-  assign when_Pipeline_l124_15 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_16 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_17 = (! writeBack_arbitration_isStuck);
-  assign when_Pipeline_l124_18 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_16 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_17 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_18 = (! writeBack_arbitration_isStuck);
   assign when_Pipeline_l124_19 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_20 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_21 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_22 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_23 = (! writeBack_arbitration_isStuck);
-  assign when_Pipeline_l124_24 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_20 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_21 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_22 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_23 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_24 = (! writeBack_arbitration_isStuck);
   assign when_Pipeline_l124_25 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_26 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_27 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_28 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_29 = (! execute_arbitration_isStuck);
   assign _zz_decode_to_execute_ENV_CTRL_1 = decode_ENV_CTRL;
   assign _zz_execute_to_memory_ENV_CTRL_1 = execute_ENV_CTRL;
   assign _zz_memory_to_writeBack_ENV_CTRL_1 = memory_ENV_CTRL;
   assign _zz_decode_ENV_CTRL = _zz_decode_ENV_CTRL_1;
-  assign when_Pipeline_l124_26 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_30 = (! execute_arbitration_isStuck);
   assign _zz_execute_ENV_CTRL = decode_to_execute_ENV_CTRL;
-  assign when_Pipeline_l124_27 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_31 = (! memory_arbitration_isStuck);
   assign _zz_memory_ENV_CTRL = execute_to_memory_ENV_CTRL;
-  assign when_Pipeline_l124_28 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_32 = (! writeBack_arbitration_isStuck);
   assign _zz_writeBack_ENV_CTRL = memory_to_writeBack_ENV_CTRL;
   assign _zz_decode_to_execute_BRANCH_CTRL_1 = decode_BRANCH_CTRL;
   assign _zz_decode_BRANCH_CTRL = _zz_decode_BRANCH_CTRL_1;
-  assign when_Pipeline_l124_29 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_33 = (! execute_arbitration_isStuck);
   assign _zz_execute_BRANCH_CTRL = decode_to_execute_BRANCH_CTRL;
-  assign when_Pipeline_l124_30 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_31 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_32 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_33 = (! writeBack_arbitration_isStuck);
   assign when_Pipeline_l124_34 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_35 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_36 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_37 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_35 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_36 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_37 = (! writeBack_arbitration_isStuck);
   assign when_Pipeline_l124_38 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_39 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_40 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_40 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_41 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_42 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_43 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_42 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_43 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_44 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_45 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_46 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_47 = (! writeBack_arbitration_isStuck);
   assign _zz_decode_to_execute_FPU_OPCODE_1 = decode_FPU_OPCODE;
   assign _zz_execute_to_memory_FPU_OPCODE_1 = execute_FPU_OPCODE;
   assign _zz_memory_to_writeBack_FPU_OPCODE_1 = memory_FPU_OPCODE;
   assign _zz_decode_FPU_OPCODE = _zz_decode_FPU_OPCODE_1;
-  assign when_Pipeline_l124_44 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_48 = (! execute_arbitration_isStuck);
   assign _zz_execute_FPU_OPCODE = decode_to_execute_FPU_OPCODE;
-  assign when_Pipeline_l124_45 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_49 = (! memory_arbitration_isStuck);
   assign _zz_memory_FPU_OPCODE = execute_to_memory_FPU_OPCODE;
-  assign when_Pipeline_l124_46 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_50 = (! writeBack_arbitration_isStuck);
   assign _zz_writeBack_FPU_OPCODE = memory_to_writeBack_FPU_OPCODE;
   assign _zz_decode_FPU_FORMAT = _zz_decode_FPU_FORMAT_1;
+  assign when_Pipeline_l124_51 = (! execute_arbitration_isStuck);
+  assign _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND_1 = decode_CfuPlugin_CFU_INPUT_2_KIND;
+  assign _zz_decode_CfuPlugin_CFU_INPUT_2_KIND = _zz_decode_CfuPlugin_CFU_INPUT_2_KIND_1;
+  assign when_Pipeline_l124_52 = (! execute_arbitration_isStuck);
+  assign _zz_execute_CfuPlugin_CFU_INPUT_2_KIND = decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND;
   assign _zz_decode_to_execute_ALU_BITWISE_CTRL_1 = decode_ALU_BITWISE_CTRL;
   assign _zz_decode_ALU_BITWISE_CTRL = _zz_decode_ALU_BITWISE_CTRL_1;
-  assign when_Pipeline_l124_47 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_53 = (! execute_arbitration_isStuck);
   assign _zz_execute_ALU_BITWISE_CTRL = decode_to_execute_ALU_BITWISE_CTRL;
   assign _zz_decode_to_execute_SHIFT_CTRL_1 = decode_SHIFT_CTRL;
   assign _zz_execute_to_memory_SHIFT_CTRL_1 = execute_SHIFT_CTRL;
   assign _zz_decode_SHIFT_CTRL = _zz_decode_SHIFT_CTRL_1;
-  assign when_Pipeline_l124_48 = (! execute_arbitration_isStuck);
-  assign _zz_execute_SHIFT_CTRL = decode_to_execute_SHIFT_CTRL;
-  assign when_Pipeline_l124_49 = (! memory_arbitration_isStuck);
-  assign _zz_memory_SHIFT_CTRL = execute_to_memory_SHIFT_CTRL;
-  assign when_Pipeline_l124_50 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_51 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_52 = (! writeBack_arbitration_isStuck);
-  assign when_Pipeline_l124_53 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_54 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_55 = (! execute_arbitration_isStuck);
+  assign _zz_execute_SHIFT_CTRL = decode_to_execute_SHIFT_CTRL;
+  assign when_Pipeline_l124_55 = (! memory_arbitration_isStuck);
+  assign _zz_memory_SHIFT_CTRL = execute_to_memory_SHIFT_CTRL;
   assign when_Pipeline_l124_56 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_57 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_58 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_57 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_58 = (! writeBack_arbitration_isStuck);
   assign when_Pipeline_l124_59 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_60 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_61 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_60 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_61 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_62 = (! execute_arbitration_isStuck);
-  assign when_Pipeline_l124_63 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_64 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_63 = (! execute_arbitration_isStuck);
+  assign when_Pipeline_l124_64 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_65 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_66 = (! memory_arbitration_isStuck);
   assign when_Pipeline_l124_67 = (! writeBack_arbitration_isStuck);
-  assign when_Pipeline_l124_68 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_68 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_69 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_70 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_71 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_70 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_71 = (! execute_arbitration_isStuck);
   assign when_Pipeline_l124_72 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_73 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_73 = (! writeBack_arbitration_isStuck);
   assign when_Pipeline_l124_74 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_75 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_75 = (! memory_arbitration_isStuck);
   assign when_Pipeline_l124_76 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_77 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_77 = (! memory_arbitration_isStuck);
   assign when_Pipeline_l124_78 = (! memory_arbitration_isStuck);
-  assign when_Pipeline_l124_79 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_79 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_80 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_81 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_82 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_83 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_84 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_85 = (! writeBack_arbitration_isStuck);
+  assign when_Pipeline_l124_86 = (! memory_arbitration_isStuck);
+  assign when_Pipeline_l124_87 = (! writeBack_arbitration_isStuck);
   assign decode_arbitration_isFlushed = ((|{writeBack_arbitration_flushNext,{memory_arbitration_flushNext,execute_arbitration_flushNext}}) || (|{writeBack_arbitration_flushIt,{memory_arbitration_flushIt,{execute_arbitration_flushIt,decode_arbitration_flushIt}}}));
   assign execute_arbitration_isFlushed = ((|{writeBack_arbitration_flushNext,memory_arbitration_flushNext}) || (|{writeBack_arbitration_flushIt,{memory_arbitration_flushIt,execute_arbitration_flushIt}}));
   assign memory_arbitration_isFlushed = ((|writeBack_arbitration_flushNext) || (|{writeBack_arbitration_flushIt,memory_arbitration_flushIt}));
@@ -21079,6 +21355,9 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
       FpuPlugin_fs <= 2'b01;
       decode_FpuPlugin_forked <= 1'b0;
       writeBack_FpuPlugin_commit_rValidN <= 1'b1;
+      execute_CfuPlugin_hold <= 1'b0;
+      execute_CfuPlugin_fired <= 1'b0;
+      CfuPlugin_bus_rsp_rValidN <= 1'b1;
       execute_arbitration_isValid <= 1'b0;
       memory_arbitration_isValid <= 1'b0;
       writeBack_arbitration_isValid <= 1'b0;
@@ -21086,6 +21365,8 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
       decode_to_execute_FPU_FORKED <= 1'b0;
       execute_to_memory_FPU_FORKED <= 1'b0;
       memory_to_writeBack_FPU_FORKED <= 1'b0;
+      memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT <= 1'b0;
+      execute_to_memory_CfuPlugin_CFU_IN_FLIGHT <= 1'b0;
     end else begin
       if(IBusCachedPlugin_fetchPc_correction) begin
         IBusCachedPlugin_fetchPc_correctionReg <= 1'b1;
@@ -21324,14 +21605,38 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
       if(writeBack_FpuPlugin_commit_s2mPipe_ready) begin
         writeBack_FpuPlugin_commit_rValidN <= 1'b1;
       end
-      if(when_Pipeline_l124_59) begin
+      if(execute_CfuPlugin_schedule) begin
+        execute_CfuPlugin_hold <= 1'b1;
+      end
+      if(CfuPlugin_bus_cmd_ready) begin
+        execute_CfuPlugin_hold <= 1'b0;
+      end
+      if(CfuPlugin_bus_cmd_fire) begin
+        execute_CfuPlugin_fired <= 1'b1;
+      end
+      if(when_CfuPlugin_l199) begin
+        execute_CfuPlugin_fired <= 1'b0;
+      end
+      if(CfuPlugin_bus_rsp_valid) begin
+        CfuPlugin_bus_rsp_rValidN <= 1'b0;
+      end
+      if(writeBack_CfuPlugin_rsp_ready) begin
+        CfuPlugin_bus_rsp_rValidN <= 1'b1;
+      end
+      if(when_Pipeline_l124_65) begin
         decode_to_execute_FPU_FORKED <= _zz_decode_to_execute_FPU_FORKED;
       end
-      if(when_Pipeline_l124_60) begin
+      if(when_Pipeline_l124_66) begin
         execute_to_memory_FPU_FORKED <= _zz_execute_to_memory_FPU_FORKED;
       end
-      if(when_Pipeline_l124_61) begin
+      if(when_Pipeline_l124_67) begin
         memory_to_writeBack_FPU_FORKED <= _zz_memory_to_writeBack_FPU_FORKED;
+      end
+      if(when_Pipeline_l124_82) begin
+        execute_to_memory_CfuPlugin_CFU_IN_FLIGHT <= _zz_execute_to_memory_CfuPlugin_CFU_IN_FLIGHT;
+      end
+      if(when_Pipeline_l124_83) begin
+        memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT <= _zz_memory_to_writeBack_CfuPlugin_CFU_IN_FLIGHT;
       end
       if(when_Pipeline_l151) begin
         execute_arbitration_isValid <= 1'b0;
@@ -21554,6 +21859,9 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
       writeBack_FpuPlugin_commit_rData_write <= writeBack_FpuPlugin_commit_payload_write;
       writeBack_FpuPlugin_commit_rData_value <= writeBack_FpuPlugin_commit_payload_value;
     end
+    if(CfuPlugin_bus_rsp_ready) begin
+      CfuPlugin_bus_rsp_rData_outputs_0 <= CfuPlugin_bus_rsp_payload_outputs_0;
+    end
     if(when_Pipeline_l124) begin
       decode_to_execute_PC <= _zz_decode_to_execute_PC;
     end
@@ -21585,204 +21893,222 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
       decode_to_execute_MEMORY_FORCE_CONSTISTENCY <= decode_MEMORY_FORCE_CONSTISTENCY;
     end
     if(when_Pipeline_l124_10) begin
-      decode_to_execute_SRC_USE_SUB_LESS <= decode_SRC_USE_SUB_LESS;
+      decode_to_execute_LEGAL_INSTRUCTION <= decode_LEGAL_INSTRUCTION;
     end
     if(when_Pipeline_l124_11) begin
-      decode_to_execute_MEMORY_ENABLE <= decode_MEMORY_ENABLE;
+      decode_to_execute_SRC_USE_SUB_LESS <= decode_SRC_USE_SUB_LESS;
     end
     if(when_Pipeline_l124_12) begin
-      execute_to_memory_MEMORY_ENABLE <= execute_MEMORY_ENABLE;
+      decode_to_execute_MEMORY_ENABLE <= decode_MEMORY_ENABLE;
     end
     if(when_Pipeline_l124_13) begin
-      memory_to_writeBack_MEMORY_ENABLE <= memory_MEMORY_ENABLE;
+      execute_to_memory_MEMORY_ENABLE <= execute_MEMORY_ENABLE;
     end
     if(when_Pipeline_l124_14) begin
-      decode_to_execute_ALU_CTRL <= _zz_decode_to_execute_ALU_CTRL;
+      memory_to_writeBack_MEMORY_ENABLE <= memory_MEMORY_ENABLE;
     end
     if(when_Pipeline_l124_15) begin
-      decode_to_execute_REGFILE_WRITE_VALID <= decode_REGFILE_WRITE_VALID;
+      decode_to_execute_ALU_CTRL <= _zz_decode_to_execute_ALU_CTRL;
     end
     if(when_Pipeline_l124_16) begin
-      execute_to_memory_REGFILE_WRITE_VALID <= execute_REGFILE_WRITE_VALID;
+      decode_to_execute_REGFILE_WRITE_VALID <= decode_REGFILE_WRITE_VALID;
     end
     if(when_Pipeline_l124_17) begin
-      memory_to_writeBack_REGFILE_WRITE_VALID <= memory_REGFILE_WRITE_VALID;
+      execute_to_memory_REGFILE_WRITE_VALID <= execute_REGFILE_WRITE_VALID;
     end
     if(when_Pipeline_l124_18) begin
-      decode_to_execute_BYPASSABLE_EXECUTE_STAGE <= decode_BYPASSABLE_EXECUTE_STAGE;
+      memory_to_writeBack_REGFILE_WRITE_VALID <= memory_REGFILE_WRITE_VALID;
     end
     if(when_Pipeline_l124_19) begin
-      decode_to_execute_BYPASSABLE_MEMORY_STAGE <= decode_BYPASSABLE_MEMORY_STAGE;
+      decode_to_execute_BYPASSABLE_EXECUTE_STAGE <= decode_BYPASSABLE_EXECUTE_STAGE;
     end
     if(when_Pipeline_l124_20) begin
-      execute_to_memory_BYPASSABLE_MEMORY_STAGE <= execute_BYPASSABLE_MEMORY_STAGE;
+      decode_to_execute_BYPASSABLE_MEMORY_STAGE <= decode_BYPASSABLE_MEMORY_STAGE;
     end
     if(when_Pipeline_l124_21) begin
-      decode_to_execute_MEMORY_WR <= decode_MEMORY_WR;
+      execute_to_memory_BYPASSABLE_MEMORY_STAGE <= execute_BYPASSABLE_MEMORY_STAGE;
     end
     if(when_Pipeline_l124_22) begin
-      execute_to_memory_MEMORY_WR <= execute_MEMORY_WR;
+      decode_to_execute_MEMORY_WR <= decode_MEMORY_WR;
     end
     if(when_Pipeline_l124_23) begin
-      memory_to_writeBack_MEMORY_WR <= memory_MEMORY_WR;
+      execute_to_memory_MEMORY_WR <= execute_MEMORY_WR;
     end
     if(when_Pipeline_l124_24) begin
-      decode_to_execute_MEMORY_MANAGMENT <= decode_MEMORY_MANAGMENT;
+      memory_to_writeBack_MEMORY_WR <= memory_MEMORY_WR;
     end
     if(when_Pipeline_l124_25) begin
-      decode_to_execute_IS_CSR <= decode_IS_CSR;
+      decode_to_execute_HAS_SIDE_EFFECT <= decode_HAS_SIDE_EFFECT;
     end
     if(when_Pipeline_l124_26) begin
-      decode_to_execute_ENV_CTRL <= _zz_decode_to_execute_ENV_CTRL;
+      execute_to_memory_HAS_SIDE_EFFECT <= execute_HAS_SIDE_EFFECT;
     end
     if(when_Pipeline_l124_27) begin
-      execute_to_memory_ENV_CTRL <= _zz_execute_to_memory_ENV_CTRL;
+      memory_to_writeBack_HAS_SIDE_EFFECT <= memory_HAS_SIDE_EFFECT;
     end
     if(when_Pipeline_l124_28) begin
-      memory_to_writeBack_ENV_CTRL <= _zz_memory_to_writeBack_ENV_CTRL;
+      decode_to_execute_MEMORY_MANAGMENT <= decode_MEMORY_MANAGMENT;
     end
     if(when_Pipeline_l124_29) begin
-      decode_to_execute_BRANCH_CTRL <= _zz_decode_to_execute_BRANCH_CTRL;
+      decode_to_execute_IS_CSR <= decode_IS_CSR;
     end
     if(when_Pipeline_l124_30) begin
-      decode_to_execute_SRC_LESS_UNSIGNED <= decode_SRC_LESS_UNSIGNED;
+      decode_to_execute_ENV_CTRL <= _zz_decode_to_execute_ENV_CTRL;
     end
     if(when_Pipeline_l124_31) begin
-      decode_to_execute_IS_MUL <= decode_IS_MUL;
+      execute_to_memory_ENV_CTRL <= _zz_execute_to_memory_ENV_CTRL;
     end
     if(when_Pipeline_l124_32) begin
-      execute_to_memory_IS_MUL <= execute_IS_MUL;
+      memory_to_writeBack_ENV_CTRL <= _zz_memory_to_writeBack_ENV_CTRL;
     end
     if(when_Pipeline_l124_33) begin
-      memory_to_writeBack_IS_MUL <= memory_IS_MUL;
+      decode_to_execute_BRANCH_CTRL <= _zz_decode_to_execute_BRANCH_CTRL;
     end
     if(when_Pipeline_l124_34) begin
-      decode_to_execute_IS_DIV <= decode_IS_DIV;
+      decode_to_execute_SRC_LESS_UNSIGNED <= decode_SRC_LESS_UNSIGNED;
     end
     if(when_Pipeline_l124_35) begin
-      execute_to_memory_IS_DIV <= execute_IS_DIV;
+      decode_to_execute_IS_MUL <= decode_IS_MUL;
     end
     if(when_Pipeline_l124_36) begin
-      decode_to_execute_IS_RS1_SIGNED <= decode_IS_RS1_SIGNED;
+      execute_to_memory_IS_MUL <= execute_IS_MUL;
     end
     if(when_Pipeline_l124_37) begin
-      decode_to_execute_IS_RS2_SIGNED <= decode_IS_RS2_SIGNED;
+      memory_to_writeBack_IS_MUL <= memory_IS_MUL;
     end
     if(when_Pipeline_l124_38) begin
-      decode_to_execute_FPU_COMMIT <= decode_FPU_COMMIT;
+      decode_to_execute_IS_DIV <= decode_IS_DIV;
     end
     if(when_Pipeline_l124_39) begin
-      execute_to_memory_FPU_COMMIT <= execute_FPU_COMMIT;
+      execute_to_memory_IS_DIV <= execute_IS_DIV;
     end
     if(when_Pipeline_l124_40) begin
-      memory_to_writeBack_FPU_COMMIT <= memory_FPU_COMMIT;
+      decode_to_execute_IS_RS1_SIGNED <= decode_IS_RS1_SIGNED;
     end
     if(when_Pipeline_l124_41) begin
-      decode_to_execute_FPU_RSP <= decode_FPU_RSP;
+      decode_to_execute_IS_RS2_SIGNED <= decode_IS_RS2_SIGNED;
     end
     if(when_Pipeline_l124_42) begin
-      execute_to_memory_FPU_RSP <= execute_FPU_RSP;
+      decode_to_execute_FPU_COMMIT <= decode_FPU_COMMIT;
     end
     if(when_Pipeline_l124_43) begin
-      memory_to_writeBack_FPU_RSP <= memory_FPU_RSP;
+      execute_to_memory_FPU_COMMIT <= execute_FPU_COMMIT;
     end
     if(when_Pipeline_l124_44) begin
-      decode_to_execute_FPU_OPCODE <= _zz_decode_to_execute_FPU_OPCODE;
+      memory_to_writeBack_FPU_COMMIT <= memory_FPU_COMMIT;
     end
     if(when_Pipeline_l124_45) begin
-      execute_to_memory_FPU_OPCODE <= _zz_execute_to_memory_FPU_OPCODE;
+      decode_to_execute_FPU_RSP <= decode_FPU_RSP;
     end
     if(when_Pipeline_l124_46) begin
-      memory_to_writeBack_FPU_OPCODE <= _zz_memory_to_writeBack_FPU_OPCODE;
+      execute_to_memory_FPU_RSP <= execute_FPU_RSP;
     end
     if(when_Pipeline_l124_47) begin
-      decode_to_execute_ALU_BITWISE_CTRL <= _zz_decode_to_execute_ALU_BITWISE_CTRL;
+      memory_to_writeBack_FPU_RSP <= memory_FPU_RSP;
     end
     if(when_Pipeline_l124_48) begin
-      decode_to_execute_SHIFT_CTRL <= _zz_decode_to_execute_SHIFT_CTRL;
+      decode_to_execute_FPU_OPCODE <= _zz_decode_to_execute_FPU_OPCODE;
     end
     if(when_Pipeline_l124_49) begin
-      execute_to_memory_SHIFT_CTRL <= _zz_execute_to_memory_SHIFT_CTRL;
+      execute_to_memory_FPU_OPCODE <= _zz_execute_to_memory_FPU_OPCODE;
     end
     if(when_Pipeline_l124_50) begin
-      decode_to_execute_RS1 <= _zz_decode_to_execute_RS1;
+      memory_to_writeBack_FPU_OPCODE <= _zz_memory_to_writeBack_FPU_OPCODE;
     end
     if(when_Pipeline_l124_51) begin
-      execute_to_memory_RS1 <= execute_RS1;
+      decode_to_execute_CfuPlugin_CFU_ENABLE <= decode_CfuPlugin_CFU_ENABLE;
     end
     if(when_Pipeline_l124_52) begin
-      memory_to_writeBack_RS1 <= memory_RS1;
+      decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND <= _zz_decode_to_execute_CfuPlugin_CFU_INPUT_2_KIND;
     end
     if(when_Pipeline_l124_53) begin
-      decode_to_execute_RS2 <= _zz_decode_to_execute_RS2;
+      decode_to_execute_ALU_BITWISE_CTRL <= _zz_decode_to_execute_ALU_BITWISE_CTRL;
     end
     if(when_Pipeline_l124_54) begin
-      decode_to_execute_SRC2_FORCE_ZERO <= decode_SRC2_FORCE_ZERO;
+      decode_to_execute_SHIFT_CTRL <= _zz_decode_to_execute_SHIFT_CTRL;
     end
     if(when_Pipeline_l124_55) begin
-      decode_to_execute_SRC1 <= decode_SRC1;
+      execute_to_memory_SHIFT_CTRL <= _zz_execute_to_memory_SHIFT_CTRL;
     end
     if(when_Pipeline_l124_56) begin
-      decode_to_execute_SRC2 <= decode_SRC2;
+      decode_to_execute_RS1 <= _zz_decode_to_execute_RS1;
     end
     if(when_Pipeline_l124_57) begin
-      decode_to_execute_CSR_WRITE_OPCODE <= decode_CSR_WRITE_OPCODE;
+      execute_to_memory_RS1 <= execute_RS1;
     end
     if(when_Pipeline_l124_58) begin
-      decode_to_execute_CSR_READ_OPCODE <= decode_CSR_READ_OPCODE;
+      memory_to_writeBack_RS1 <= memory_RS1;
+    end
+    if(when_Pipeline_l124_59) begin
+      decode_to_execute_RS2 <= _zz_decode_to_execute_RS2;
+    end
+    if(when_Pipeline_l124_60) begin
+      decode_to_execute_SRC2_FORCE_ZERO <= decode_SRC2_FORCE_ZERO;
+    end
+    if(when_Pipeline_l124_61) begin
+      decode_to_execute_SRC1 <= decode_SRC1;
     end
     if(when_Pipeline_l124_62) begin
-      decode_to_execute_FPU_COMMIT_LOAD <= decode_FPU_COMMIT_LOAD;
+      decode_to_execute_SRC2 <= decode_SRC2;
     end
     if(when_Pipeline_l124_63) begin
-      execute_to_memory_FPU_COMMIT_LOAD <= execute_FPU_COMMIT_LOAD;
+      decode_to_execute_CSR_WRITE_OPCODE <= decode_CSR_WRITE_OPCODE;
     end
     if(when_Pipeline_l124_64) begin
-      memory_to_writeBack_FPU_COMMIT_LOAD <= memory_FPU_COMMIT_LOAD;
-    end
-    if(when_Pipeline_l124_65) begin
-      decode_to_execute_DO_EBREAK <= decode_DO_EBREAK;
-    end
-    if(when_Pipeline_l124_66) begin
-      execute_to_memory_MEMORY_STORE_DATA_RF <= execute_MEMORY_STORE_DATA_RF;
-    end
-    if(when_Pipeline_l124_67) begin
-      memory_to_writeBack_MEMORY_STORE_DATA_RF <= memory_MEMORY_STORE_DATA_RF;
+      decode_to_execute_CSR_READ_OPCODE <= decode_CSR_READ_OPCODE;
     end
     if(when_Pipeline_l124_68) begin
-      execute_to_memory_MEMORY_VIRTUAL_ADDRESS <= execute_MEMORY_VIRTUAL_ADDRESS;
+      decode_to_execute_FPU_COMMIT_LOAD <= decode_FPU_COMMIT_LOAD;
     end
     if(when_Pipeline_l124_69) begin
-      execute_to_memory_BRANCH_DO <= execute_BRANCH_DO;
+      execute_to_memory_FPU_COMMIT_LOAD <= execute_FPU_COMMIT_LOAD;
     end
     if(when_Pipeline_l124_70) begin
-      execute_to_memory_BRANCH_CALC <= execute_BRANCH_CALC;
+      memory_to_writeBack_FPU_COMMIT_LOAD <= memory_FPU_COMMIT_LOAD;
     end
     if(when_Pipeline_l124_71) begin
-      execute_to_memory_MUL_LL <= execute_MUL_LL;
+      decode_to_execute_DO_EBREAK <= decode_DO_EBREAK;
     end
     if(when_Pipeline_l124_72) begin
-      execute_to_memory_MUL_LH <= execute_MUL_LH;
+      execute_to_memory_MEMORY_STORE_DATA_RF <= execute_MEMORY_STORE_DATA_RF;
     end
     if(when_Pipeline_l124_73) begin
-      execute_to_memory_MUL_HL <= execute_MUL_HL;
+      memory_to_writeBack_MEMORY_STORE_DATA_RF <= memory_MEMORY_STORE_DATA_RF;
     end
     if(when_Pipeline_l124_74) begin
-      execute_to_memory_MUL_HH <= execute_MUL_HH;
+      execute_to_memory_MEMORY_VIRTUAL_ADDRESS <= execute_MEMORY_VIRTUAL_ADDRESS;
     end
     if(when_Pipeline_l124_75) begin
-      memory_to_writeBack_MUL_HH <= memory_MUL_HH;
+      execute_to_memory_BRANCH_DO <= execute_BRANCH_DO;
     end
     if(when_Pipeline_l124_76) begin
-      execute_to_memory_REGFILE_WRITE_DATA <= _zz_decode_RS2;
+      execute_to_memory_BRANCH_CALC <= execute_BRANCH_CALC;
     end
     if(when_Pipeline_l124_77) begin
-      memory_to_writeBack_REGFILE_WRITE_DATA <= _zz_decode_RS2_1;
+      execute_to_memory_MUL_LL <= execute_MUL_LL;
     end
     if(when_Pipeline_l124_78) begin
-      execute_to_memory_SHIFT_RIGHT <= execute_SHIFT_RIGHT;
+      execute_to_memory_MUL_LH <= execute_MUL_LH;
     end
     if(when_Pipeline_l124_79) begin
+      execute_to_memory_MUL_HL <= execute_MUL_HL;
+    end
+    if(when_Pipeline_l124_80) begin
+      execute_to_memory_MUL_HH <= execute_MUL_HH;
+    end
+    if(when_Pipeline_l124_81) begin
+      memory_to_writeBack_MUL_HH <= memory_MUL_HH;
+    end
+    if(when_Pipeline_l124_84) begin
+      execute_to_memory_REGFILE_WRITE_DATA <= _zz_decode_RS2;
+    end
+    if(when_Pipeline_l124_85) begin
+      memory_to_writeBack_REGFILE_WRITE_DATA <= _zz_decode_RS2_1;
+    end
+    if(when_Pipeline_l124_86) begin
+      execute_to_memory_SHIFT_RIGHT <= execute_SHIFT_RIGHT;
+    end
+    if(when_Pipeline_l124_87) begin
       memory_to_writeBack_MUL_LOW <= memory_MUL_LOW;
     end
     if(when_Fetcher_l411) begin
@@ -21946,9 +22272,9 @@ module VexRiscv_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//BufferCC_24 replaced by BufferCC_5_0fcd0c0c96bc427ea2ace798f1e5af52
+//BufferCC_24 replaced by BufferCC_5_167b86f2be1e4c3893cb341d43fbef53
 
-module BufferCC_23_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_23_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_memoryClk,
@@ -21972,7 +22298,7 @@ module BufferCC_23_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_22_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_22_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_systemClk,
@@ -21996,7 +22322,7 @@ module BufferCC_22_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module FpuCore_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_port_0_cmd_valid,
   output wire          io_port_0_cmd_ready,
   input  wire [3:0]    io_port_0_cmd_payload_opcode,
@@ -24732,7 +25058,7 @@ module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
   end
 
   assign rf_scoreboards_0_writes_spinal_port1 = rf_scoreboards_0_writes[roundBack_input_payload_rd];
-  StreamFork_0fcd0c0c96bc427ea2ace798f1e5af52 streamFork_1 (
+  StreamFork_167b86f2be1e4c3893cb341d43fbef53 streamFork_1 (
     .io_input_valid              (io_port_0_commit_valid                       ), //i
     .io_input_ready              (streamFork_1_io_input_ready                  ), //o
     .io_input_payload_opcode     (io_port_0_commit_payload_opcode[3:0]         ), //i
@@ -24752,7 +25078,7 @@ module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_outputs_1_payload_write  (streamFork_1_io_outputs_1_payload_write      ), //o
     .io_outputs_1_payload_value  (streamFork_1_io_outputs_1_payload_value[63:0])  //o
   );
-  StreamArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 cmdArbiter_arbiter (
+  StreamArbiter_167b86f2be1e4c3893cb341d43fbef53 cmdArbiter_arbiter (
     .io_inputs_0_valid             (scheduler_0_output_valid                           ), //i
     .io_inputs_0_ready             (cmdArbiter_arbiter_io_inputs_0_ready               ), //o
     .io_inputs_0_payload_opcode    (_zz_io_inputs_0_payload_opcode[3:0]                ), //i
@@ -24777,7 +25103,7 @@ module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk                  (io_systemClk                                       ), //i
     .systemCd_logic_outputReset    (systemCd_logic_outputReset                         )  //i
   );
-  FpuDiv_0fcd0c0c96bc427ea2ace798f1e5af52 div_divider (
+  FpuDiv_167b86f2be1e4c3893cb341d43fbef53 div_divider (
     .io_input_valid             (div_divider_io_input_valid                ), //i
     .io_input_ready             (div_divider_io_input_ready                ), //o
     .io_input_payload_a         (div_input_payload_rs1_mantissa[51:0]      ), //i
@@ -24789,7 +25115,7 @@ module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                              ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                )  //i
   );
-  FpuSqrt_0fcd0c0c96bc427ea2ace798f1e5af52 sqrt_sqrt (
+  FpuSqrt_167b86f2be1e4c3893cb341d43fbef53 sqrt_sqrt (
     .io_input_valid             (sqrt_sqrt_io_input_valid                ), //i
     .io_input_ready             (sqrt_sqrt_io_input_ready                ), //o
     .io_input_payload_a         (sqrt_sqrt_io_input_payload_a[53:0]      ), //i
@@ -24800,7 +25126,7 @@ module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                            ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset              )  //i
   );
-  StreamArbiter_1_0fcd0c0c96bc427ea2ace798f1e5af52 streamArbiter_5 (
+  StreamArbiter_1_167b86f2be1e4c3893cb341d43fbef53 streamArbiter_5 (
     .io_inputs_0_valid                  (load_s1_output_m2sPipe_valid                          ), //i
     .io_inputs_0_ready                  (streamArbiter_5_io_inputs_0_ready                     ), //o
     .io_inputs_0_payload_rd             (load_s1_output_m2sPipe_payload_rd[4:0]                ), //i
@@ -30337,20 +30663,20 @@ module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
       if(writeback_port_valid) begin
         `ifndef SYNTHESIS
           `ifdef FORMAL
-            assert((! ((writeback_port_payload_data_value_exponent == 12'h0) && (! writeback_port_payload_data_value_special)))); // FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52.scala:L1718
+            assert((! ((writeback_port_payload_data_value_exponent == 12'h0) && (! writeback_port_payload_data_value_special)))); // FpuCore_167b86f2be1e4c3893cb341d43fbef53.scala:L1718
           `else
             if(!(! ((writeback_port_payload_data_value_exponent == 12'h0) && (! writeback_port_payload_data_value_special)))) begin
-              $display("FAILURE Special violation"); // FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52.scala:L1718
+              $display("FAILURE Special violation"); // FpuCore_167b86f2be1e4c3893cb341d43fbef53.scala:L1718
               $finish;
             end
           `endif
         `endif
         `ifndef SYNTHESIS
           `ifdef FORMAL
-            assert((! ((writeback_port_payload_data_value_exponent == 12'hfff) && (! writeback_port_payload_data_value_special)))); // FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52.scala:L1719
+            assert((! ((writeback_port_payload_data_value_exponent == 12'hfff) && (! writeback_port_payload_data_value_special)))); // FpuCore_167b86f2be1e4c3893cb341d43fbef53.scala:L1719
           `else
             if(!(! ((writeback_port_payload_data_value_exponent == 12'hfff) && (! writeback_port_payload_data_value_special)))) begin
-              $display("FAILURE Special violation"); // FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52.scala:L1719
+              $display("FAILURE Special violation"); // FpuCore_167b86f2be1e4c3893cb341d43fbef53.scala:L1719
               $finish;
             end
           `endif
@@ -30810,7 +31136,7 @@ module FpuCore_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module I2cSlave_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module I2cSlave_167b86f2be1e4c3893cb341d43fbef53 (
   output wire          io_i2c_sda_write,
   input  wire          io_i2c_sda_read,
   output wire          io_i2c_scl_write,
@@ -30911,13 +31237,13 @@ module I2cSlave_0fcd0c0c96bc427ea2ace798f1e5af52 (
   `endif
 
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_20_0fcd0c0c96bc427ea2ace798f1e5af52 io_i2c_scl_read_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_20_167b86f2be1e4c3893cb341d43fbef53 io_i2c_scl_read_buffercc (
     .io_dataIn                  (io_i2c_scl_read                    ), //i
     .io_dataOut                 (io_i2c_scl_read_buffercc_io_dataOut), //o
     .io_systemClk               (io_systemClk                       ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset         )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_20_0fcd0c0c96bc427ea2ace798f1e5af52 io_i2c_sda_read_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_20_167b86f2be1e4c3893cb341d43fbef53 io_i2c_sda_read_buffercc (
     .io_dataIn                  (io_i2c_sda_read                    ), //i
     .io_dataOut                 (io_i2c_sda_read_buffercc_io_dataOut), //o
     .io_systemClk               (io_systemClk                       ), //i
@@ -31156,7 +31482,7 @@ module I2cSlave_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifo_9_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifo_9_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [7:0]    io_push_payload_data,
@@ -31310,7 +31636,7 @@ module StreamFifo_9_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifo_8_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifo_8_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire          io_push_payload_kind,
@@ -31495,7 +31821,7 @@ module StreamFifo_8_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module TopLevel_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module TopLevel_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_config_kind_cpol,
   input  wire          io_config_kind_cpha,
   input  wire [11:0]   io_config_sclkToggle,
@@ -32142,9 +32468,9 @@ module TopLevel_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//StreamFifo_7 replaced by StreamFifo_6_0fcd0c0c96bc427ea2ace798f1e5af52
+//StreamFifo_7 replaced by StreamFifo_6_167b86f2be1e4c3893cb341d43fbef53
 
-module StreamFifo_6_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifo_6_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [7:0]    io_push_payload,
@@ -32298,7 +32624,7 @@ module StreamFifo_6_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module UartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module UartCtrl_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [2:0]    io_config_frame_dataLength,
   input  wire [0:0]    io_config_frame_stop,
   input  wire [1:0]    io_config_frame_parity,
@@ -32342,7 +32668,7 @@ module UartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
   `endif
 
 
-  UartCtrlTx_0fcd0c0c96bc427ea2ace798f1e5af52 tx (
+  UartCtrlTx_167b86f2be1e4c3893cb341d43fbef53 tx (
     .io_configFrame_dataLength  (io_config_frame_dataLength[2:0]), //i
     .io_configFrame_stop        (io_config_frame_stop           ), //i
     .io_configFrame_parity      (io_config_frame_parity[1:0]    ), //i
@@ -32356,7 +32682,7 @@ module UartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
     .io_systemClk               (io_systemClk                   ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset     )  //i
   );
-  UartCtrlRx_0fcd0c0c96bc427ea2ace798f1e5af52 rx (
+  UartCtrlRx_167b86f2be1e4c3893cb341d43fbef53 rx (
     .io_configFrame_dataLength  (io_config_frame_dataLength[2:0]), //i
     .io_configFrame_stop        (io_config_frame_stop           ), //i
     .io_configFrame_parity      (io_config_frame_parity[1:0]    ), //i
@@ -32427,9 +32753,9 @@ module UartCtrl_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//StreamFifo_5 replaced by StreamFifo_4_0fcd0c0c96bc427ea2ace798f1e5af52
+//StreamFifo_5 replaced by StreamFifo_4_167b86f2be1e4c3893cb341d43fbef53
 
-module StreamFifo_4_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifo_4_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [0:0]    io_push_payload_source,
@@ -32596,7 +32922,7 @@ module StreamFifo_4_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifo_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifo_3_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [7:0]    io_push_payload_len,
@@ -32724,7 +33050,7 @@ module StreamFifo_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoCC_6_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoCC_6_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [3:0]    io_push_payload_id,
@@ -32810,13 +33136,13 @@ module StreamFifoCC_6_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_10_0fcd0c0c96bc427ea2ace798f1e5af52 popToPushGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_10_167b86f2be1e4c3893cb341d43fbef53 popToPushGray_buffercc (
     .io_dataIn               (popToPushGray[4:0]                    ), //i
     .io_dataOut              (popToPushGray_buffercc_io_dataOut[4:0]), //o
     .io_memoryClk            (io_memoryClk                          ), //i
     .ddrCd_logic_outputReset (ddrCd_logic_outputReset               )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_18_0fcd0c0c96bc427ea2ace798f1e5af52 pushToPopGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_18_167b86f2be1e4c3893cb341d43fbef53 pushToPopGray_buffercc (
     .io_dataIn                                                                                 (pushToPopGray[4:0]                                                                       ), //i
     .io_dataOut                                                                                (pushToPopGray_buffercc_io_dataOut[4:0]                                                   ), //o
     .io_ddrMasters_0_clk                                                                       (io_ddrMasters_0_clk                                                                      ), //i
@@ -32922,7 +33248,7 @@ module StreamFifoCC_6_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoCC_5_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [127:0]  io_push_payload_data,
@@ -33012,13 +33338,13 @@ module StreamFifoCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_7_0fcd0c0c96bc427ea2ace798f1e5af52 popToPushGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_7_167b86f2be1e4c3893cb341d43fbef53 popToPushGray_buffercc (
     .io_dataIn             (popToPushGray[4:0]                    ), //i
     .io_dataOut            (popToPushGray_buffercc_io_dataOut[4:0]), //o
     .io_ddrMasters_0_clk   (io_ddrMasters_0_clk                   ), //i
     .io_ddrMasters_0_reset (io_ddrMasters_0_reset                 )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_14_0fcd0c0c96bc427ea2ace798f1e5af52 pushToPopGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_14_167b86f2be1e4c3893cb341d43fbef53 pushToPopGray_buffercc (
     .io_dataIn                                                                               (pushToPopGray[4:0]                                                                     ), //i
     .io_dataOut                                                                              (pushToPopGray_buffercc_io_dataOut[4:0]                                                 ), //o
     .io_memoryClk                                                                            (io_memoryClk                                                                           ), //i
@@ -33127,7 +33453,7 @@ module StreamFifoCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoCC_4_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoCC_4_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [31:0]   io_push_payload_addr,
@@ -33245,13 +33571,13 @@ module StreamFifoCC_4_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_7_0fcd0c0c96bc427ea2ace798f1e5af52 popToPushGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_7_167b86f2be1e4c3893cb341d43fbef53 popToPushGray_buffercc (
     .io_dataIn             (popToPushGray[4:0]                    ), //i
     .io_dataOut            (popToPushGray_buffercc_io_dataOut[4:0]), //o
     .io_ddrMasters_0_clk   (io_ddrMasters_0_clk                   ), //i
     .io_ddrMasters_0_reset (io_ddrMasters_0_reset                 )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_14_0fcd0c0c96bc427ea2ace798f1e5af52 pushToPopGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_14_167b86f2be1e4c3893cb341d43fbef53 pushToPopGray_buffercc (
     .io_dataIn                                                                               (pushToPopGray[4:0]                                                                     ), //i
     .io_dataOut                                                                              (pushToPopGray_buffercc_io_dataOut[4:0]                                                 ), //o
     .io_memoryClk                                                                            (io_memoryClk                                                                           ), //i
@@ -33381,7 +33707,7 @@ module StreamFifoCC_4_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoCC_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoCC_3_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [127:0]  io_push_payload_data,
@@ -33478,19 +33804,19 @@ module StreamFifoCC_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_10_0fcd0c0c96bc427ea2ace798f1e5af52 popToPushGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_10_167b86f2be1e4c3893cb341d43fbef53 popToPushGray_buffercc (
     .io_dataIn               (popToPushGray[4:0]                    ), //i
     .io_dataOut              (popToPushGray_buffercc_io_dataOut[4:0]), //o
     .io_memoryClk            (io_memoryClk                          ), //i
     .ddrCd_logic_outputReset (ddrCd_logic_outputReset               )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_11_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_11_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn               (system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut              (system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_ddrMasters_0_clk     (io_ddrMasters_0_clk                                                                                                   ), //i
     .ddrCd_logic_outputReset (ddrCd_logic_outputReset                                                                                               )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_12_0fcd0c0c96bc427ea2ace798f1e5af52 pushToPopGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_12_167b86f2be1e4c3893cb341d43fbef53 pushToPopGray_buffercc (
     .io_dataIn                                                                               (pushToPopGray[4:0]                                                                     ), //i
     .io_dataOut                                                                              (pushToPopGray_buffercc_io_dataOut[4:0]                                                 ), //o
     .io_ddrMasters_0_clk                                                                     (io_ddrMasters_0_clk                                                                    ), //i
@@ -33605,7 +33931,7 @@ module StreamFifoCC_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoCC_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoCC_2_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [31:0]   io_push_payload_addr,
@@ -33726,19 +34052,19 @@ module StreamFifoCC_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_7_0fcd0c0c96bc427ea2ace798f1e5af52 popToPushGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_7_167b86f2be1e4c3893cb341d43fbef53 popToPushGray_buffercc (
     .io_dataIn             (popToPushGray[4:0]                    ), //i
     .io_dataOut            (popToPushGray_buffercc_io_dataOut[4:0]), //o
     .io_ddrMasters_0_clk   (io_ddrMasters_0_clk                   ), //i
     .io_ddrMasters_0_reset (io_ddrMasters_0_reset                 )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_8_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_8_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn             (system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut            (system_ddr_ddrLogic_userAdapters_0_bridge_toplevel_io_ddrMasters_0_reset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_memoryClk          (io_memoryClk                                                                                                        ), //i
     .io_ddrMasters_0_reset (io_ddrMasters_0_reset                                                                                               )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_9_0fcd0c0c96bc427ea2ace798f1e5af52 pushToPopGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_9_167b86f2be1e4c3893cb341d43fbef53 pushToPopGray_buffercc (
     .io_dataIn                                                                             (pushToPopGray[4:0]                                                                   ), //i
     .io_dataOut                                                                            (pushToPopGray_buffercc_io_dataOut[4:0]                                               ), //o
     .io_memoryClk                                                                          (io_memoryClk                                                                         ), //i
@@ -33871,7 +34197,7 @@ module StreamFifoCC_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoLowLatency_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoLowLatency_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [0:0]    io_push_payload,
@@ -33891,7 +34217,7 @@ module StreamFifoLowLatency_0fcd0c0c96bc427ea2ace798f1e5af52 (
   wire       [2:0]    fifo_io_occupancy;
   wire       [2:0]    fifo_io_availability;
 
-  StreamFifo_2_0fcd0c0c96bc427ea2ace798f1e5af52 fifo (
+  StreamFifo_2_167b86f2be1e4c3893cb341d43fbef53 fifo (
     .io_push_valid           (io_push_valid            ), //i
     .io_push_ready           (fifo_io_push_ready       ), //o
     .io_push_payload         (io_push_payload          ), //i
@@ -33912,9 +34238,9 @@ module StreamFifoLowLatency_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//StreamArbiter_4 replaced by StreamArbiter_3_0fcd0c0c96bc427ea2ace798f1e5af52
+//StreamArbiter_4 replaced by StreamArbiter_3_167b86f2be1e4c3893cb341d43fbef53
 
-module StreamArbiter_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamArbiter_3_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_inputs_0_valid,
   output wire          io_inputs_0_ready,
   input  wire [31:0]   io_inputs_0_payload_addr,
@@ -34024,7 +34350,7 @@ module StreamArbiter_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoCC_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoCC_1_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire          io_push_payload_last,
@@ -34129,19 +34455,19 @@ module StreamFifoCC_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_4_0fcd0c0c96bc427ea2ace798f1e5af52 popToPushGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_4_167b86f2be1e4c3893cb341d43fbef53 popToPushGray_buffercc (
     .io_dataIn               (popToPushGray[6:0]                    ), //i
     .io_dataOut              (popToPushGray_buffercc_io_dataOut[6:0]), //o
     .io_memoryClk            (io_memoryClk                          ), //i
     .ddrCd_logic_outputReset (ddrCd_logic_outputReset               )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_cc_fifo_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_5_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_cc_fifo_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn               (system_ddr_ddrLogic_cc_fifo_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut              (system_ddr_ddrLogic_cc_fifo_toplevel_ddrCd_logic_outputReset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_systemClk            (io_systemClk                                                                                            ), //i
     .ddrCd_logic_outputReset (ddrCd_logic_outputReset                                                                                 )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_6_0fcd0c0c96bc427ea2ace798f1e5af52 pushToPopGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_6_167b86f2be1e4c3893cb341d43fbef53 pushToPopGray_buffercc (
     .io_dataIn                                                                 (pushToPopGray[6:0]                                                       ), //i
     .io_dataOut                                                                (pushToPopGray_buffercc_io_dataOut[6:0]                                   ), //o
     .io_systemClk                                                              (io_systemClk                                                             ), //i
@@ -34263,7 +34589,7 @@ module StreamFifoCC_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifoCC_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifoCC_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire          io_push_payload_last,
@@ -34380,19 +34706,19 @@ module StreamFifoCC_0fcd0c0c96bc427ea2ace798f1e5af52 (
     end
   end
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_1_0fcd0c0c96bc427ea2ace798f1e5af52 popToPushGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_1_167b86f2be1e4c3893cb341d43fbef53 popToPushGray_buffercc (
     .io_dataIn                  (popToPushGray[6:0]                    ), //i
     .io_dataOut                 (popToPushGray_buffercc_io_dataOut[6:0]), //o
     .io_systemClk               (io_systemClk                          ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset            )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_2_0fcd0c0c96bc427ea2ace798f1e5af52 system_ddr_ddrLogic_cc_fifo_toplevel_systemCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_2_167b86f2be1e4c3893cb341d43fbef53 system_ddr_ddrLogic_cc_fifo_toplevel_systemCd_logic_outputReset_asyncAssertSyncDeassert_buffercc (
     .io_dataIn                  (system_ddr_ddrLogic_cc_fifo_toplevel_systemCd_logic_outputReset_asyncAssertSyncDeassert                    ), //i
     .io_dataOut                 (system_ddr_ddrLogic_cc_fifo_toplevel_systemCd_logic_outputReset_asyncAssertSyncDeassert_buffercc_io_dataOut), //o
     .io_memoryClk               (io_memoryClk                                                                                               ), //i
     .systemCd_logic_outputReset (systemCd_logic_outputReset                                                                                 )  //i
   );
-  (* keep_hierarchy = "TRUE" *) BufferCC_3_0fcd0c0c96bc427ea2ace798f1e5af52 pushToPopGray_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_3_167b86f2be1e4c3893cb341d43fbef53 pushToPopGray_buffercc (
     .io_dataIn                                                                    (pushToPopGray[6:0]                                                          ), //i
     .io_dataOut                                                                   (pushToPopGray_buffercc_io_dataOut[6:0]                                      ), //o
     .io_memoryClk                                                                 (io_memoryClk                                                                ), //i
@@ -34523,9 +34849,9 @@ module StreamFifoCC_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//StreamFifo_1 replaced by StreamFifo_0fcd0c0c96bc427ea2ace798f1e5af52
+//StreamFifo_1 replaced by StreamFifo_167b86f2be1e4c3893cb341d43fbef53
 
-module StreamFifo_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifo_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [0:0]    io_push_payload_source,
@@ -34692,7 +35018,7 @@ module StreamFifo_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamArbiter_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamArbiter_2_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_inputs_0_valid,
   output wire          io_inputs_0_ready,
   input  wire          io_inputs_0_payload_last,
@@ -34796,7 +35122,7 @@ module StreamArbiter_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module FlowCCUnsafeByToggle_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module FlowCCUnsafeByToggle_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_valid,
   input  wire          io_input_payload_last,
   input  wire [0:0]    io_input_payload_fragment,
@@ -34821,7 +35147,7 @@ module FlowCCUnsafeByToggle_0fcd0c0c96bc427ea2ace798f1e5af52 (
   (* async_reg = "true" *) reg                 outputArea_flow_m2sPipe_payload_last;
   (* async_reg = "true" *) reg        [0:0]    outputArea_flow_m2sPipe_payload_fragment;
 
-  (* keep_hierarchy = "TRUE" *) BufferCC_0fcd0c0c96bc427ea2ace798f1e5af52 inputArea_target_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_167b86f2be1e4c3893cb341d43fbef53 inputArea_target_buffercc (
     .io_dataIn                 (inputArea_target                    ), //i
     .io_dataOut                (inputArea_target_buffercc_io_dataOut), //o
     .io_systemClk              (io_systemClk                        ), //i
@@ -34868,7 +35194,7 @@ module FlowCCUnsafeByToggle_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module DataCache_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module DataCache_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_cpu_execute_isValid,
   input  wire [31:0]   io_cpu_execute_address,
   output reg           io_cpu_execute_haltIt,
@@ -35717,10 +36043,10 @@ module DataCache_0fcd0c0c96bc427ea2ace798f1e5af52 (
       end
       `ifndef SYNTHESIS
         `ifdef FORMAL
-          assert((! ((io_cpu_writeBack_isValid && (! io_cpu_writeBack_haltIt)) && io_cpu_writeBack_isStuck))); // DataCache_0fcd0c0c96bc427ea2ace798f1e5af52.scala:L1084
+          assert((! ((io_cpu_writeBack_isValid && (! io_cpu_writeBack_haltIt)) && io_cpu_writeBack_isStuck))); // DataCache_167b86f2be1e4c3893cb341d43fbef53.scala:L1084
         `else
           if(!(! ((io_cpu_writeBack_isValid && (! io_cpu_writeBack_haltIt)) && io_cpu_writeBack_isStuck))) begin
-            $display("ERROR writeBack stuck by another plugin is not allowed"); // DataCache_0fcd0c0c96bc427ea2ace798f1e5af52.scala:L1084
+            $display("ERROR writeBack stuck by another plugin is not allowed"); // DataCache_167b86f2be1e4c3893cb341d43fbef53.scala:L1084
           end
         `endif
       `endif
@@ -35748,7 +36074,7 @@ module DataCache_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module InstructionCache_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module InstructionCache_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_flush,
   input  wire          io_cpu_prefetch_isValid,
   output reg           io_cpu_prefetch_haltIt,
@@ -36395,7 +36721,7 @@ module InstructionCache_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamArbiter_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamArbiter_1_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_inputs_0_valid,
   output wire          io_inputs_0_ready,
   input  wire [4:0]    io_inputs_0_payload_rd,
@@ -36832,7 +37158,7 @@ module StreamArbiter_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module FpuSqrt_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module FpuSqrt_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_valid,
   output wire          io_input_ready,
   input  wire [53:0]   io_input_payload_a,
@@ -36925,7 +37251,7 @@ module FpuSqrt_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module FpuDiv_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module FpuDiv_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_valid,
   output wire          io_input_ready,
   input  wire [51:0]   io_input_payload_a,
@@ -37042,7 +37368,7 @@ module FpuDiv_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamArbiter_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_inputs_0_valid,
   output wire          io_inputs_0_ready,
   input  wire [3:0]    io_inputs_0_payload_opcode,
@@ -37272,7 +37598,7 @@ module StreamArbiter_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFork_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFork_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_input_valid,
   output wire          io_input_ready,
   input  wire [3:0]    io_input_payload_opcode,
@@ -37396,9 +37722,9 @@ module StreamFork_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//BufferCC_21 replaced by BufferCC_20_0fcd0c0c96bc427ea2ace798f1e5af52
+//BufferCC_21 replaced by BufferCC_20_167b86f2be1e4c3893cb341d43fbef53
 
-module BufferCC_20_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_20_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_systemClk,
@@ -37422,7 +37748,7 @@ module BufferCC_20_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module UartCtrlRx_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module UartCtrlRx_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [2:0]    io_configFrame_dataLength,
   input  wire [0:0]    io_configFrame_stop,
   input  wire [1:0]    io_configFrame_parity,
@@ -37501,7 +37827,7 @@ module UartCtrlRx_0fcd0c0c96bc427ea2ace798f1e5af52 (
   assign _zz_sampler_value_6 = 1'b1;
   assign _zz_sampler_value_1 = (1'b1 && sampler_samples_0);
   assign _zz_sampler_value_2 = 1'b1;
-  (* keep_hierarchy = "TRUE" *) BufferCC_19_0fcd0c0c96bc427ea2ace798f1e5af52 io_rxd_buffercc (
+  (* keep_hierarchy = "TRUE" *) BufferCC_19_167b86f2be1e4c3893cb341d43fbef53 io_rxd_buffercc (
     .io_dataIn                  (io_rxd                    ), //i
     .io_dataOut                 (io_rxd_buffercc_io_dataOut), //o
     .io_systemClk               (io_systemClk              ), //i
@@ -37716,7 +38042,7 @@ module UartCtrlRx_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module UartCtrlTx_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module UartCtrlTx_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [2:0]    io_configFrame_dataLength,
   input  wire [0:0]    io_configFrame_stop,
   input  wire [1:0]    io_configFrame_parity,
@@ -37956,7 +38282,7 @@ module UartCtrlTx_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_18_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_18_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [4:0]    io_dataIn,
   output wire [4:0]    io_dataOut,
   input  wire          io_ddrMasters_0_clk,
@@ -37980,13 +38306,13 @@ module BufferCC_18_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//BufferCC_17 replaced by BufferCC_10_0fcd0c0c96bc427ea2ace798f1e5af52
+//BufferCC_17 replaced by BufferCC_10_167b86f2be1e4c3893cb341d43fbef53
 
-//BufferCC_16 replaced by BufferCC_14_0fcd0c0c96bc427ea2ace798f1e5af52
+//BufferCC_16 replaced by BufferCC_14_167b86f2be1e4c3893cb341d43fbef53
 
-//BufferCC_15 replaced by BufferCC_7_0fcd0c0c96bc427ea2ace798f1e5af52
+//BufferCC_15 replaced by BufferCC_7_167b86f2be1e4c3893cb341d43fbef53
 
-module BufferCC_14_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_14_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [4:0]    io_dataIn,
   output wire [4:0]    io_dataOut,
   input  wire          io_memoryClk,
@@ -38010,9 +38336,9 @@ module BufferCC_14_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-//BufferCC_13 replaced by BufferCC_7_0fcd0c0c96bc427ea2ace798f1e5af52
+//BufferCC_13 replaced by BufferCC_7_167b86f2be1e4c3893cb341d43fbef53
 
-module BufferCC_12_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_12_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [4:0]    io_dataIn,
   output wire [4:0]    io_dataOut,
   input  wire          io_ddrMasters_0_clk,
@@ -38036,7 +38362,7 @@ module BufferCC_12_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_11_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_11_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_ddrMasters_0_clk,
@@ -38060,7 +38386,7 @@ module BufferCC_11_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_10_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_10_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [4:0]    io_dataIn,
   output wire [4:0]    io_dataOut,
   input  wire          io_memoryClk,
@@ -38084,7 +38410,7 @@ module BufferCC_10_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_9_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_9_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [4:0]    io_dataIn,
   output wire [4:0]    io_dataOut,
   input  wire          io_memoryClk,
@@ -38108,7 +38434,7 @@ module BufferCC_9_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_8_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_8_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_memoryClk,
@@ -38132,7 +38458,7 @@ module BufferCC_8_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_7_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_7_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [4:0]    io_dataIn,
   output wire [4:0]    io_dataOut,
   input  wire          io_ddrMasters_0_clk,
@@ -38156,7 +38482,7 @@ module BufferCC_7_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module StreamFifo_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module StreamFifo_2_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_push_valid,
   output wire          io_push_ready,
   input  wire [0:0]    io_push_payload,
@@ -38284,7 +38610,7 @@ module StreamFifo_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_6_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_6_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [6:0]    io_dataIn,
   output wire [6:0]    io_dataOut,
   input  wire          io_systemClk,
@@ -38308,7 +38634,7 @@ module BufferCC_6_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_5_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_systemClk,
@@ -38332,7 +38658,7 @@ module BufferCC_5_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_4_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_4_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [6:0]    io_dataIn,
   output wire [6:0]    io_dataOut,
   input  wire          io_memoryClk,
@@ -38356,7 +38682,7 @@ module BufferCC_4_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_3_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [6:0]    io_dataIn,
   output wire [6:0]    io_dataOut,
   input  wire          io_memoryClk,
@@ -38380,7 +38706,7 @@ module BufferCC_3_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_2_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_memoryClk,
@@ -38404,7 +38730,7 @@ module BufferCC_2_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_1_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire [6:0]    io_dataIn,
   output wire [6:0]    io_dataOut,
   input  wire          io_systemClk,
@@ -38428,7 +38754,7 @@ module BufferCC_1_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_systemClk,
@@ -38454,7 +38780,7 @@ module BufferCC_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module BufferCC_19_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module BufferCC_19_167b86f2be1e4c3893cb341d43fbef53 (
   input  wire          io_dataIn,
   output wire          io_dataOut,
   input  wire          io_systemClk,
@@ -38478,7 +38804,7 @@ module BufferCC_19_0fcd0c0c96bc427ea2ace798f1e5af52 (
 
 endmodule
 
-module EfxCPUSp1_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module EfxCPUSp1_167b86f2be1e4c3893cb341d43fbef53 (
   input      [31:0]   src1,
   input      [31:0]   src2,
   input      [1:0]    bitCtrl,
@@ -38549,7 +38875,7 @@ wj5Z+1pfyeE98GN28kBwNw==
 
 //pragma protect end
 
-module EfxCPUSp2_0fcd0c0c96bc427ea2ace798f1e5af52 (
+module EfxCPUSp2_167b86f2be1e4c3893cb341d43fbef53 (
   input      [1:0]    ctrl,
   input      [31:0]   src1,
   input      [31:0]   src2,

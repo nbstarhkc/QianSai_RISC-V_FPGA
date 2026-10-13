@@ -436,6 +436,7 @@ void free(void* p) {
 /* Called from the game's init() through VDP_init(): bring up the display path,
    upload the art, and expand the stage into the CPU-only index plane. */
 void qbPlatformInit(void) {
+  frame_pipeline_stats_reset();
   puts_("\r\nGC play qb: loading quantum-burst (MIT)\r\n");
   /* The launcher may have left FB2 on the scanout; park it on FB0 before the
      stage ring starts overwriting FB2. present() here uses the two-buffer

@@ -699,13 +699,194 @@ static void emit_cell_rs(const char* name, float sx, float sy, float rot_deg, fl
  * 全程整数（矩阵 s16.16）：正变换查表 × scale，反变换有解析解
  * （M = R(θ)·s 时 det = s²、M⁻¹ = R(θ)/s），所以只需要 1 次浮点除法算 1/s、
  * 几次 float→int；不再有每命令 ~35 次的软浮点库调用。 */
+
+/* ---------------- SPC1 sprite geometry constructor ----------------
+ * emit_cell_ang's integer half (6 mul16 matrix terms, four-corner bbox, frame
+ * and clip-window clipping, u0/v0) runs on the CPU's CFU port when the bitstream
+ * provides it. The float half stays here.
+ *
+ * geom_sw() is the software reference AND the body of the software path, so the
+ * self-test compares the hardware against the very code that would otherwise
+ * run -- not against a second transcription that could drift. */
+typedef struct { int32_t ia, ib, ic, id, u0, v0; int x0, y0, bw, bh; } SpriteGeom;
+
+static int geom_sw(const D2Cell* c, int cx, int cy, int32_t cs, int32_t sn,
+                   int32_t sc_fix, int32_t inv_fix, SpriteGeom* g)
+{
+    int32_t a, b, cc, d;
+    int x0f, y0f, x1f, y1f, x0, y0, bw, bh, px, py;
+    a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
+    cc =  mul16(sn, sc_fix); d  =  mul16(cs, sc_fix);
+    g->ia = mul16(cs, inv_fix); g->ib = mul16(sn, inv_fix);
+    g->ic = -g->ib;             g->id = g->ia;
+    px = cx + ((a * (-c->ax) + b * (-c->ay)) >> 16);
+    py = cy + ((cc * (-c->ax) + d * (-c->ay)) >> 16);
+    x0f = x1f = px; y0f = y1f = py;
+    px = cx + ((a * (c->w - c->ax) + b * (-c->ay)) >> 16);
+    py = cy + ((cc * (c->w - c->ax) + d * (-c->ay)) >> 16);
+    if (px < x0f) x0f = px; if (px > x1f) x1f = px;
+    if (py < y0f) y0f = py; if (py > y1f) y1f = py;
+    px = cx + ((a * (c->w - c->ax) + b * (c->h - c->ay)) >> 16);
+    py = cy + ((cc * (c->w - c->ax) + d * (c->h - c->ay)) >> 16);
+    if (px < x0f) x0f = px; if (px > x1f) x1f = px;
+    if (py < y0f) y0f = py; if (py > y1f) y1f = py;
+    px = cx + ((a * (-c->ax) + b * (c->h - c->ay)) >> 16);
+    py = cy + ((cc * (-c->ax) + d * (c->h - c->ay)) >> 16);
+    if (px < x0f) x0f = px; if (px > x1f) x1f = px;
+    if (py < y0f) y0f = py; if (py > y1f) y1f = py;
+    x0 = x0f - 1; y0 = y0f - 1; bw = x1f + 2 - x0; bh = y1f + 2 - y0;
+    if (x0 < 0) { bw += x0; x0 = 0; }
+    if (y0 < 0) { bh += y0; y0 = 0; }
+    if (x0 + bw > FB_W) bw = FB_W - x0;
+    if (y0 + bh > FB_H) bh = FB_H - y0;
+    if (g_cli0 > 0 || g_cli1 < FB_W) {
+        if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
+        if (x0 + bw > g_cli1) bw = g_cli1 - x0;
+    }
+    if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return 0;
+    g->x0 = x0; g->y0 = y0; g->bw = bw; g->bh = bh;
+    g->u0 = (int32_t)(g->ia * (x0 - cx) + g->ib * (y0 - cy) + (c->ax * 65536) + 32768);
+    g->v0 = (int32_t)(g->ic * (x0 - cx) + g->id * (y0 - cy) + (c->ay * 65536) + 32768);
+    return 1;
+}
+
+#ifdef RR_BOARD
+/* funct3 = op, funct7 = index; the netlist builds function_id as
+   {INSTRUCTION[31:25], INSTRUCTION[14:12]} = {funct7, funct3}. */
+#define CFU(f3, f7, a, b) ({ uint32_t _rd; \
+    __asm__ volatile(".insn r 0x0b, " #f3 ", " #f7 ", %0, %1, %2" \
+                     : "=r"(_rd) : "r"((uint32_t)(a)), "r"((uint32_t)(b))); _rd; })
+
+int spc1_state = -1;            /* -1 untested, 0 unusable, 1 usable */
+/* RRBP 微剖析累加器（CLINT ticks，遥测每 60 帧打印均值并清零）。 */
+uint32_t g_bp_total, g_bp_geom, g_bp_submit, g_bp_n;
+/* 2026-09-28：强制走 geom_sw。实测满池 1013 弹 bullet 段 ~22ms（~22µs/弹），
+ * 主因 geom_hw 每弹 12 次 CFU 往返（5 SET + COMPUTE + 6 读，逐次握手停顿）
+ * ——接口税现行犯。geom_sw 是它的逐位一致参考实现（spc1_probe 专验 bit-exact），
+ * 纯整数路径。置 0 切回 SPC1 对照。 */
+int g_geom_sw_force = 1;
+static int spc1_cli0 = -0x7fffffff, spc1_cli1 = -0x7fffffff;
+
+static int geom_hw(const D2Cell* c, int cx, int cy, int32_t cs, int32_t sn,
+                   int32_t sc_fix, int32_t inv_fix, SpriteGeom* g)
+{
+    uint32_t p;
+    if (g_cli0 != spc1_cli0 || g_cli1 != spc1_cli1) {
+        CFU(1, 0, g_cli0, g_cli1);           /* SETCLIP */
+        spc1_cli0 = g_cli0; spc1_cli1 = g_cli1;
+    }
+    CFU(0, 0, cs, sn);                       /* SET cs, sn          */
+    CFU(0, 1, sc_fix, inv_fix);              /* SET sc_fix, inv_fix */
+    CFU(0, 2, cx, cy);                       /* SET cx, cy          */
+    CFU(0, 3, c->w, c->h);                   /* SET w, h            */
+    CFU(0, 4, c->ax, c->ay);                 /* SET ax, ay          */
+    CFU(2, 0, 0, 0);                         /* COMPUTE             */
+    g->ia = (int32_t)CFU(3, 0, 0, 0);
+    g->ib = (int32_t)CFU(3, 1, 0, 0);
+    g->ic = (int32_t)CFU(3, 2, 0, 0);
+    g->id = (int32_t)CFU(3, 3, 0, 0);
+    g->u0 = (int32_t)CFU(3, 4, 0, 0);
+    g->v0 = (int32_t)CFU(3, 5, 0, 0);
+    p = CFU(3, 6, 0, 0); g->x0 = (int16_t)p; g->y0 = (int16_t)(p >> 16);
+    p = CFU(3, 7, 0, 0); g->bw = (int16_t)p; g->bh = (int16_t)(p >> 16);
+    return (g->bw > 0 && g->bh > 0 && g->bw <= 4096 && g->bh <= 4096);
+}
+
+/* One raw dump of the register file, so a mismatch can be read index by index
+   instead of inferred from the ten compared fields. The reads are assigned to
+   locals in order: a function call's arguments have unspecified evaluation
+   order, and the CFU is stateful, so nesting them would corrupt the dump. */
+static void spc1_raw(const D2Cell* c, int cx, int cy, int32_t cs, int32_t sn,
+                     int32_t sc_fix, int32_t inv_fix)
+{
+    int32_t r0, r1, r2, r3, r4, r5, r6, r7, c0, c1, c2, s1ia, s1v, busy;
+    SpriteGeom sw;
+    /* Handshake accounting: dbg_accept increments once per accepted command, and
+       a READ samples it before its own increment lands, so two back-to-back
+       reads must differ by exactly 1 and the 18-command sequence by 18. */
+    c0 = (int32_t)CFU(3, 10, 0, 0);
+    c1 = (int32_t)CFU(3, 10, 0, 0);
+    CFU(0, 0, cs, sn);
+    CFU(0, 1, sc_fix, inv_fix);
+    CFU(0, 2, cx, cy);
+    CFU(0, 3, c->w, c->h);
+    CFU(0, 4, c->ax, c->ay);
+    CFU(2, 0, 0, 0);
+    r0 = (int32_t)CFU(3, 0, 0, 0); r1 = (int32_t)CFU(3, 1, 0, 0);
+    r2 = (int32_t)CFU(3, 2, 0, 0); r3 = (int32_t)CFU(3, 3, 0, 0);
+    r4 = (int32_t)CFU(3, 4, 0, 0); r5 = (int32_t)CFU(3, 5, 0, 0);
+    r6 = (int32_t)CFU(3, 6, 0, 0); r7 = (int32_t)CFU(3, 7, 0, 0);
+    c2 = (int32_t)CFU(3, 10, 0, 0);
+    s1ia = (int32_t)CFU(3, 8, 0, 0);
+    s1v = (int32_t)CFU(3, 9, 0, 0);
+    busy = (int32_t)CFU(3, 11, 0, 0);
+    rr_printf("[rr] spc1 raw cs=%d sn=%d hw=%d,%d,%d,%d,%d,%d,%d,%d\n",
+              (int)cs, (int)sn, (int)r0, (int)r1, (int)r2, (int)r3,
+              (int)r4, (int)r5, (int)(int16_t)r6, (int)(int16_t)r7);
+    rr_printf("[rr] spc1 raw2 cs=%d sn=%d ia=%d id=%d acc1=%d acc2=%d s1ia=%d s1v=%d busy=%d\n",
+              (int)cs, (int)sn, (int)r0, (int)r3,
+              (int)(c1 - c0), (int)(c2 - c1), (int)s1ia, (int)s1v, (int)busy);
+    if (geom_sw(c, cx, cy, cs, sn, sc_fix, inv_fix, &sw))
+        rr_printf("[rr] spc1 raw sw=(%d,%d,%d,%d,%d,%d,%d,%d)\n",
+                  (int)sw.ia, (int)sw.ib, (int)sw.ic, (int)sw.id,
+                  (int)sw.u0, (int)sw.v0, sw.x0, sw.y0);
+}
+
+/* Signature probe + bit-exact comparison against geom_sw over a spread of
+   angles, scales and centres. Runs once; a mismatch disables the fast path.
+
+   Every case prints both sides whether or not it matches, and a rejected
+   geometry is reported as such instead of being silently folded into "no
+   fast path" -- the first version of this probe returned 0 without saying
+   why, which is indistinguishable from a failed signature read. */
+static int spc1_probe(void)
+{
+    static const struct { int ang, scf, inv, cxi, cyi; } t[] = {
+        {0,65536,65536,0,0}, {256,65536,65536,37,-19}, {512,98304,43690,320,240},
+        {768,32768,131072,320,240}, {1023,65536,65536,600,470}, {128,131072,32768,5,5},
+    };
+    static const D2Cell cell = { {0}, 0, 24, 17, 3, 11, 1.0f };
+    unsigned i;
+    int bad = 0;
+    rr_printf("[rr] spc1 sig=%08x\n", (unsigned)CFU(3, 15, 0, 0));
+    spc1_raw(&cell, 37, -19, d2_cosi(256), d2_sini(256), 65536, 65536);
+    spc1_raw(&cell, 37, -19, d2_cosi(0), d2_sini(0), 65536, 65536);
+    if (CFU(3, 15, 0, 0) != 0x31504353u) {
+        rr_printf("[rr] spc1 sig2 bad\n");
+        return 0;
+    }
+    for (i = 0; i < sizeof(t)/sizeof(t[0]); i++) {
+        int32_t cs = d2_cosi(t[i].ang), sn = d2_sini(t[i].ang);
+        SpriteGeom hw, sw;
+        int okh = geom_hw(&cell, t[i].cxi, t[i].cyi, cs, sn, t[i].scf, t[i].inv, &hw);
+        int oks = geom_sw(&cell, t[i].cxi, t[i].cyi, cs, sn, t[i].scf, t[i].inv, &sw);
+        /* Both rejecting the same geometry is agreement, not a failure: a
+           sprite that lands entirely outside the frame is legitimately
+           rejected, and a vector that does so must not disable the fast path. */
+        int same = (okh == oks) &&
+                   (!okh || (hw.ia == sw.ia && hw.ib == sw.ib && hw.ic == sw.ic &&
+                             hw.id == sw.id && hw.u0 == sw.u0 && hw.v0 == sw.v0 &&
+                             hw.x0 == sw.x0 && hw.y0 == sw.y0 &&
+                             hw.bw == sw.bw && hw.bh == sw.bh));
+        rr_printf("[rr] spc1 c%u ang=%d okh=%d oks=%d same=%d\n"
+                  "[rr] spc1 c%u hw=(%d,%d,%d,%d,%d,%d,%d,%d,%d,%d)\n"
+                  "[rr] spc1 c%u sw=(%d,%d,%d,%d,%d,%d,%d,%d,%d,%d)\n", i, t[i].ang,
+                  okh, oks, same, i,
+                  (int)hw.ia,(int)hw.ib,(int)hw.ic,(int)hw.id,(int)hw.u0,(int)hw.v0,
+                  hw.x0,hw.y0,hw.bw,hw.bh, i,
+                  (int)sw.ia,(int)sw.ib,(int)sw.ic,(int)sw.id,(int)sw.u0,(int)sw.v0,
+                  sw.x0,sw.y0,sw.bw,sw.bh);
+        if (!same) bad = 1;
+    }
+    return !bad;
+}
+#endif
+
 static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float scale,
                           int alpha, int afop)
 {
     int cx, cy, sc_fix, inv_fix;
-    int32_t cs, sn, a, b, cc, d, ia, ib, ic, id;
-    /* scalar corners — arrays spill into a 128 B frame and cost more than the math */
-    int x0f, y0f, x1f, y1f, x0, y0, bw, bh;
+    int32_t cs, sn;
 #ifdef RR_BULLET_PROF
     uint32_t _ta = d2_tick();
 #endif
@@ -720,55 +901,42 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
     cs = d2_cosi(ang); sn = d2_sini(ang);
     sc_fix  = (int)(scale * 65536.0f);
     inv_fix = (int)(65536.0f / scale);
-    a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
-    cc =  mul16(sn, sc_fix); d  =  mul16(cs, sc_fix);
-    ia =  mul16(cs, inv_fix); ib =  mul16(sn, inv_fix);   /* M⁻¹ = [[c, s],[−s, c]]/s */
-    ic = -ib;                 id = ia;
     cx = (int)(sx + (sx < 0 ? -0.5f : 0.5f));
     cy = (int)(sy + (sy < 0 ? -0.5f : 0.5f));
-    {   int px, py;
-        px = cx + ((a * (-c->ax) + b * (-c->ay)) >> 16);
-        py = cy + ((cc * (-c->ax) + d * (-c->ay)) >> 16);
-        x0f = x1f = px; y0f = y1f = py;
-        px = cx + ((a * (c->w - c->ax) + b * (-c->ay)) >> 16);
-        py = cy + ((cc * (c->w - c->ax) + d * (-c->ay)) >> 16);
-        if (px < x0f) x0f = px; if (px > x1f) x1f = px;
-        if (py < y0f) y0f = py; if (py > y1f) y1f = py;
-        px = cx + ((a * (c->w - c->ax) + b * (c->h - c->ay)) >> 16);
-        py = cy + ((cc * (c->w - c->ax) + d * (c->h - c->ay)) >> 16);
-        if (px < x0f) x0f = px; if (px > x1f) x1f = px;
-        if (py < y0f) y0f = py; if (py > y1f) y1f = py;
-        px = cx + ((a * (-c->ax) + b * (c->h - c->ay)) >> 16);
-        py = cy + ((cc * (-c->ax) + d * (c->h - c->ay)) >> 16);
-        if (px < x0f) x0f = px; if (px > x1f) x1f = px;
-        if (py < y0f) y0f = py; if (py > y1f) y1f = py;
-    }
-    x0 = x0f - 1; y0 = y0f - 1; bw = x1f + 2 - x0; bh = y1f + 2 - y0;
-    if (x0 < 0) { bw += x0; x0 = 0; }
-    if (y0 < 0) { bh += y0; y0 = 0; }
-    if (x0 + bw > FB_W) bw = FB_W - x0;
-    if (y0 + bh > FB_H) bh = FB_H - y0;
-    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
-    if (g_cli0 > 0 || g_cli1 < FB_W) {
-        if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
-        if (x0 + bw > g_cli1) bw = g_cli1 - x0;
-        if (bw <= 0) return;
-    }
-    if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
-#ifdef RR_BULLET_PROF
-    g_t_angmath += d2_tick() - _ta;
+    {   SpriteGeom g;
+        int ok;
+        /* RRBP 微剖析（2026-09-28）：total = 几何 + 提交 + 前置（裁剪/查表/浮点）。
+         * 满池实测 bullet 段 ~22-28µs/弹而列表+SW 几何都无效——用三分量定位。 */
+        uint32_t bp0 = blit2_hal_tick();
+#ifdef RR_BOARD
+        if (spc1_state < 0) {
+            spc1_state = spc1_probe();
+            rr_printf("[rr] spc1=%d geom_sw_force=%d\n", spc1_state, g_geom_sw_force);
+        }
+        ok = (spc1_state && !g_geom_sw_force)
+             ? geom_hw(c, cx, cy, cs, sn, sc_fix, inv_fix, &g)
+             : geom_sw(c, cx, cy, cs, sn, sc_fix, inv_fix, &g);
+#else
+        ok = geom_sw(c, cx, cy, cs, sn, sc_fix, inv_fix, &g);
 #endif
-    {   /* 直接提交：省掉 20 字描述符的写内存再读回 */
-        int32_t u0f=(int32_t)(ia * (x0 - cx) + ib * (y0 - cy) + (c->ax * 65536) + 32768);
-        int32_t v0f=(int32_t)(ic * (x0 - cx) + id * (y0 - cy) + (c->ay * 65536) + 32768);
-        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
-                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
-                            ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
-                            ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)afop<<24))){
-            g_cmds++;
-            d2_stats.cmds++;
-            d2_stats.cmds_affine++;
-            d2_stats.px_bbox += (long)bw * bh;
+        {
+            uint32_t bp1 = blit2_hal_tick();
+            if (!ok) return;
+            /* 直接提交：省掉 20 字描述符的写内存再读回 */
+            if(rr_submit_affine(c->addr,g_fb+(uint32_t)g.y0*FB_STRIDE+(uint32_t)g.x0*4u,
+                                (uint32_t)g.bw,(uint32_t)g.bh,FB_STRIDE,
+                                g.ia,g.ib,g.ic,g.id,g.u0,g.v0,(uint32_t)c->w,(uint32_t)c->h,
+                                ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)afop<<24))){
+                g_cmds++;
+                d2_stats.cmds++;
+                d2_stats.cmds_affine++;
+                d2_stats.px_bbox += (long)g.bw * g.bh;
+            }
+            {
+                uint32_t bp2 = blit2_hal_tick();
+                g_bp_total += bp2 - bp0; g_bp_geom += bp1 - bp0;
+                g_bp_submit += bp2 - bp1; g_bp_n++;
+            }
         }
     }
 }

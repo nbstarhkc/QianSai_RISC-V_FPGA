@@ -147,6 +147,10 @@ static uint32_t r_reclaimed;  /* abs completed (rel r_base) */
 static uint32_t r_cleaned;    /* abs cleaned+pushed tail */
 static uint32_t r_base;
 static void ring_flush_all(void);     /* forward: used by blit_fence above */
+/* Absolute command count for the legacy APB submit path.  The frame scheduler
+   uses the same completion counter as the ring, so a frame ticket remains
+   meaningful when a diagnostic switches between the two paths. */
+static uint32_t queue_submitted;
 /* Command count only (no per-command timing: mtime reads perturbed the hot
    submit path by several ms). */
 uint32_t blit_cmds;
@@ -154,6 +158,13 @@ uint32_t blit_cmds;
    often a producer stalls because all 16 slots were still executing. */
 uint32_t ring_flushes,ring_stalls;
 uint32_t ring_flush_ticks;   /* CLINT ticks spent in the whole-D-cache publish */
+/* RRFG（2026-09-28）：上一帧 ticket 等待累计（ticks）/次数——telemetry 打均值后清零。 */
+uint32_t g_bfw_ticks, g_bfw_n;
+uint32_t frame_sched_publish_ticks;
+uint32_t frame_sched_wait_ticks;
+uint32_t frame_sched_frames;
+uint32_t frame_sched_stalls;
+static uint32_t frame_ticket_last;
 static void config(unsigned address,uint32_t value){
  unsigned i=address>>2,bit=1u<<(i&31u);
  if(!queue_present || !(cfg_valid[i>>5]&bit) || cfg_shadow[i]!=value){
@@ -205,8 +216,9 @@ __attribute__((section(".text.ddr"))) void blit_queue_init(void) {
  row_pipeline=B(0x9c)==0x50495034u;
  affine_present=B(0x4c)==0x41464631u;affine_dirty=1;cfg_valid[0]=cfg_valid[1]=0;
  queue_present=B(0x50)==0x51424c31u;
- if(queue_present){
+  if(queue_present){
   B(0x54)=1;queue_cycles=B(0x60);
+  queue_submitted=B(0x64);
   ring_present=B(0xbc)==0x46455431u;     /* "FET1": DDR command fetch available */
   ring_on=ring_present;                  /* default to ring; ';' toggles A/B at runtime */
   if(ring_present){
@@ -227,6 +239,70 @@ __attribute__((section(".text.ddr"))) void blit_queue_init(void) {
 }
 void blit_batch_begin(void){queue_batch=1;}
 void blit_batch_end(void){blit_fence();queue_batch=0;}
+
+/* -------------------------------------------------------------------------
+ * Explicit frame submission.
+ *
+ * The historical blit_batch_end() is intentionally a blocking compatibility
+ * call: several ports use it between batches whose ordering is observable.
+ * A frame boundary has different semantics.  It publishes the final cached
+ * descriptors and returns a monotonically increasing completion ticket while
+ * allowing the CPU to continue recording another frame.  The caller waits
+ * only when it needs to reuse a target buffer or hand that buffer to scanout.
+ * The high bit identifies the DDR-fetch ring; APB completion counts occupy the
+ * remaining range.  This keeps the ticket self-contained across the two paths.
+ * ------------------------------------------------------------------------- */
+#define FRAME_TICKET_RING 0x80000000u
+uint32_t blit_frame_submit(void){
+ if(tile_recording || !queue_present){ queue_batch=0; frame_ticket_last=0; return 0; }
+ queue_batch=0;
+ if(ring_present&&ring_on){
+  if(r_cleaned!=r_submitted){
+   uint32_t t=tick();
+   sync_cache(); barrier(); B(0xb4)=r_submitted; barrier();
+   r_cleaned=r_submitted; ring_flushes++; ring_flush_ticks+=tick()-t;
+   frame_sched_publish_ticks+=tick()-t;
+  }
+  frame_ticket_last=FRAME_TICKET_RING | (r_base+r_submitted);
+ } else {
+  /* APB descriptors are visible as soon as the last submit handshake returns.
+     queue_submitted is seeded from B(0x64), so the ticket is comparable with
+     the hardware's cumulative completion counter after a warm reboot. */
+  barrier();
+  frame_ticket_last=queue_submitted;
+ }
+ frame_sched_frames++;
+ return frame_ticket_last;
+}
+uint32_t blit_frame_ticket(void){ return frame_ticket_last; }
+void blit_frame_wait(uint32_t ticket){
+ if(!ticket || !queue_present) return;
+ uint32_t t=tick();
+ if(ticket&FRAME_TICKET_RING){
+  uint32_t target=ticket&~FRAME_TICKET_RING;
+  if((int32_t)(B(0x64)-target)<0) frame_sched_stalls++;
+  while((int32_t)(B(0x64)-target)<0){
+   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
+   if(tick()-t>200000000u) fail(10);
+  }
+  { uint32_t done=B(0x64)-r_base; if(done>r_reclaimed) r_reclaimed=done; }
+ } else {
+  if((int32_t)(B(0x64)-ticket)<0) frame_sched_stalls++;
+  while((int32_t)(B(0x64)-ticket)<0){
+   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
+   if(tick()-t>200000000u) fail(11);
+  }
+ }
+ frame_sched_wait_ticks+=tick()-t;
+ uint32_t c=B(0x60); eng_cycles+=c-queue_cycles; queue_cycles=c;
+}
+/* Correctness-first helper for callers that have no spare point between frame
+   submission and display. It makes the dependency explicit and is the place
+   to replace with a hardware completion/vblank handshake in the next stage. */
+uint32_t present_after(uint32_t fb,uint32_t ticket){
+ blit_frame_wait(ticket);
+ return present(fb);
+}
 
 /* ============================ DDR command ring ============================
    The Sapphire CPU exposes the blit engine over a single non-bursting APB slave,
@@ -366,7 +442,7 @@ void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
   while(((qs=B(0x58))&31u)==16u){ if(qs&0x200u) fail(0x200u|B(0x68)); }
   if(qs&0x200u) fail(0x200u|B(0x68));
   B(0x5c)=1;
-  blit_cmds++;
+  blit_cmds++; queue_submitted++;
   if(!queue_batch)blit_fence();
   return;
  }
@@ -398,7 +474,23 @@ void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t 
  blit(OP_FILL,TILES,fb+y*STRIDE+x*4,w,h,4,STRIDE,c,0,0);
 }
 uint32_t triple_buffer;
+/* Counts returns that handed back a buffer the video module is scanning. Must
+   stay 0; it is the objective check for the deferred-confirmation path. */
+uint32_t frame_pipe_bad_target;
+/* Counts submits that ran with a flip still outstanding and no
+   frame_pipeline_begin() in between, i.e. the caller rendered into the returned
+   buffer before the previous latch was confirmed. Must stay 0. badtgt does NOT
+   catch this case: the returned buffer is the old front, which is only unsafe
+   because the flip that frees it has not latched yet. */
+uint32_t frame_pipe_unconfirmed;
+static uint32_t frame_pipe_confirmed;
+/* 1 (default): confirm the previous flip at frame start instead of at submit,
+   so the vblank latch hides behind the next frame's logic phase. 0 restores the
+   original "wait at submit" order for a same-boot A/B ('z' key). */
+uint32_t frame_defer_flip=1u;
 static uint32_t present_target,present_active;
+static uint32_t frame_pipe_pending_fb,frame_pipe_pending_ticket;
+static uint32_t frame_pipe_pending;
 void present_wait(void){
  uint32_t t=tick();uart_service();uint32_t rearmed=0;
  while(V(4)&2){
@@ -421,8 +513,7 @@ void present_wait(void){
    buffer is owned solely by the renderer, even if this flip occurs immediately.
    Older bitstreams keep the blocking, two-buffer protocol. */
 __attribute__((section(".text.ddr")))
-uint32_t present(uint32_t fb) {
- blit_fence();
+static uint32_t present_issue(uint32_t fb) {
  present_wait();
  uint32_t front=V(0x10),next=FB0;
  if(triple_buffer){
@@ -434,6 +525,97 @@ uint32_t present(uint32_t fb) {
  V(8)=fb; barrier(); V(0x0c)=1;
  if(!triple_buffer){present_wait();next=fb==FB0?FB1:FB0;}
  return next;
+}
+__attribute__((section(".text.ddr")))
+uint32_t present(uint32_t fb) {
+ blit_fence();
+ return present_issue(fb);
+}
+
+void frame_pipeline_reset(void){
+ frame_pipe_pending=0; frame_pipe_pending_fb=0; frame_pipe_pending_ticket=0;
+}
+/* Confirm the flip issued at the previous submit.
+ *
+ * The main loop runs its logic steps (in heavy rRootage scenes foe_move_all
+ * alone is 20-27 ms) BEFORE rr_frame_begin, so by the time we get here the
+ * vblank latch of the previous flip has long completed and this returns
+ * immediately. Waiting at the end of the submit instead would expose the full
+ * 0..16.7 ms latch latency on the CPU's critical path -- measured as the
+ * "drain" bucket (6.6-16.5 ms/frame, median ~14 ms at ~1000 bullets).
+ *
+ * The returned buffer is only rendered into after this call, so confirming the
+ * latch here is what makes the old front safe to reuse. */
+__attribute__((section(".text.ddr")))
+void frame_pipeline_begin(void){
+ if(!triple_buffer || !queue_present) return;
+ if(frame_defer_flip){ present_wait(); frame_pipe_confirmed=1u; }
+}
+void frame_pipeline_stats_reset(void){
+ frame_sched_publish_ticks=0; frame_sched_wait_ticks=0;
+ frame_sched_frames=0; frame_sched_stalls=0;
+}
+/* Submit one rendered buffer and return a buffer that is safe for the next
+   recording pass. With triple buffering, the previous pending frame is waited
+   and latched only after the CPU has finished recording the current frame.
+   Thus the GPU can execute frame N while the CPU records frame N+1. The
+   one-frame pending limit bounds input latency and keeps scanout ownership
+   explicit. Unsupported/dual-buffer bitstreams fall back to present(). */
+__attribute__((section(".text.ddr")))
+uint32_t frame_pipeline_submit(uint32_t rendered_fb){
+ if(!triple_buffer || !queue_present){
+  frame_pipeline_reset();
+  return present(rendered_fb);
+ }
+ uint32_t ticket=blit_frame_submit();
+ if(!ticket){
+  frame_pipeline_reset();
+  return present(rendered_fb);
+ }
+ /* The buffer handed back must be one the video module is NOT scanning.
+    With the deferred confirmation V(0x10) still reads the OLD front, so the
+    known new front is the frame being flipped here. Reading the stale register
+    instead picks the buffer that is about to be displayed, and the CPU then
+    draws into the visible image -- that showed up as intermittent black
+    flashes. flipped==0 only on the very first submit after a reset, where no
+    flip has been issued yet and V(0x10) is current. */
+ uint32_t flipped=0;
+ if(frame_pipe_pending){
+  if(frame_defer_flip && !frame_pipe_confirmed) frame_pipe_unconfirmed++;
+  {   /* RRFG（2026-09-28）：等上一帧 ticket（引擎消费）的耗时——定责渲染段
+         隐藏等待是否就是引擎吞吐墙。 */
+      extern uint32_t g_bfw_ticks, g_bfw_n;
+      uint32_t t0=tick();
+      blit_frame_wait(frame_pipe_pending_ticket);
+      g_bfw_ticks += tick()-t0; g_bfw_n++;
+  }
+  flipped=frame_pipe_pending_fb;
+  (void)present_issue(frame_pipe_pending_fb);
+  /* With frame_defer_flip the latch is confirmed in frame_pipeline_begin(),
+     after the next frame's logic phase has covered the vblank latency. The
+     buffer this returns is the old front, which is only rendered into after
+     that confirmation. */
+  if(!frame_defer_flip) present_wait();
+ }
+ frame_pipe_pending=1;
+ frame_pipe_pending_fb=rendered_fb;
+ frame_pipe_pending_ticket=ticket;
+ uint32_t front=(frame_defer_flip && flipped)?flipped:V(0x10);
+ uint32_t next=0;
+ const uint32_t buffers[3]={FB0,FB1,FB2};
+ for(unsigned i=0;i<3;i++)
+  if(buffers[i]!=front && buffers[i]!=rendered_fb){next=buffers[i];break;}
+ if(!next)fail(0x502);
+ if(next==front)frame_pipe_bad_target++;
+ frame_pipe_confirmed=0u;   /* the next frame must call frame_pipeline_begin() again */
+ return next;
+}
+void frame_pipeline_finish(void){
+ if(!frame_pipe_pending)return;
+ blit_frame_wait(frame_pipe_pending_ticket);
+ (void)present_issue(frame_pipe_pending_fb);
+ present_wait();
+ frame_pipeline_reset();
 }
 
 void blit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t add){
@@ -492,7 +674,7 @@ void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t
 __attribute__((section(".text.ddr")))
 void ring_toggle(void){
  if(!ring_present)return;
- if(ring_on){ ring_flush_all(); ring_on=0; }
+ if(ring_on){ ring_flush_all(); queue_submitted=B(0x64); ring_on=0; }
  else{
   ring_on=0; blit_fence();          /* drain any APB-path commands */
   /* Realign absolute counters with the continuous fetcher (tail/got are

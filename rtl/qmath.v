@@ -4,6 +4,13 @@
  * Bit-exact vs rr_fix_mul / rr_fix_div (round-half-away-from-zero).
  * Signed int64 in/out; abs+sign done here.
  *
+ * MUL 两拍（2026-09-29）：原单拍 MUL（abs -> DSP 级联 -> 舍入加法链 -> r_s）
+ * 是 80 级组合路径，P&R 在 10ns 边缘反复抽签（三个 seed -0.06/-0.41/-0.12ns）。
+ * 改成与 qmath_cf.v 同形的 S1（部分积寄存）/ S2（折叠+舍入+符号）两拍；
+ * 算术与顺序不变 -> 逐位等价；APB 驱动 rr_qmth_op 本就轮询 busy（0x18），
+ * 多一拍无协议影响。游戏热路径走 CFU（qmath_cf，本来就是两拍），本叶子
+ * 只服务三方自检与 'l' 键诊断。
+ *
  * APB page 0x05:
  *   0x00 "QMT1"   0x04 op (1=mul,2=div, write starts)
  *   0x08 a_lo     0x0c a_hi
@@ -38,13 +45,11 @@ module qmath (
     wire        r_neg = a_s[63] ^ b_s[63];
     wire [63:0] r_wrap = (~r_s + 64'd1);
 
-    /* ---- 64x64 -> 128 unsigned, +2^47, >>48 ---- */
+    /* ---- 64x64 -> 128 unsigned, +2^47, >>48（S1 寄存部分积，S2 折叠） ---- */
     wire [31:0] a0 = a_abs[31:0], a1 = a_abs[63:32];
     wire [31:0] b0 = b_abs[31:0], b1 = b_abs[63:32];
-    wire [63:0] p00 = a0 * b0;
-    wire [63:0] p01 = a0 * b1;
-    wire [63:0] p10 = a1 * b0;
-    wire [63:0] p11 = a1 * b1;
+    reg  [63:0] p00, p01, p10, p11;
+    reg         mul_s1;
     wire [63:0] mid  = (p00 >> 32) + (p01 & 64'hffffffff) + (p10 & 64'hffffffff);
     wire [63:0] prod_lo = {mid[31:0], p00[31:0]};
     wire [63:0] prod_hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
@@ -67,6 +72,7 @@ module qmath (
     always @(posedge clk) begin
         if (reset) begin
             a_s <= 0; b_s <= 0; op <= 0; busy <= 0; r_s <= 0;
+            p00 <= 0; p01 <= 0; p10 <= 0; p11 <= 0; mul_s1 <= 0;
             drem <= 0; dql <= 0; dqh <= 0; dstep <= 0;
             pready <= 1; pslverr <= 0;
         end else begin
@@ -86,8 +92,13 @@ module qmath (
                         dql   <= 64'b0;
                         dqh   <= 64'b0;
                         if (pwdata[1:0] == OP_MUL) begin
-                            r_s  <= r_neg ? (~mul_q + 64'd1) : mul_q;
-                            busy <= 1'b0;
+                            /* S1：部分积进寄存器；S2 下一拍折叠舍入后落 r_s */
+                            p00 <= a0 * b0;
+                            p01 <= a0 * b1;
+                            p10 <= a1 * b0;
+                            p11 <= a1 * b1;
+                            mul_s1 <= 1'b1;
+                            busy   <= 1'b1;
                         end else if (b_abs == 0) begin
                             r_s  <= 64'b0;
                             busy <= 1'b0;
@@ -97,6 +108,11 @@ module qmath (
                     end
                     default: ;
                 endcase
+            end else if (mul_s1) begin
+                /* S2：折叠+舍入+符号（对已寄存的部分积组合） */
+                r_s    <= r_neg ? (~mul_q + 64'd1) : mul_q;
+                mul_s1 <= 1'b0;
+                busy   <= 1'b0;
             end else if (busy && op == OP_DIV) begin
                 if (dstep == 8'd127) begin
                     /* last bit consumed this cycle via dql/dqh update below */

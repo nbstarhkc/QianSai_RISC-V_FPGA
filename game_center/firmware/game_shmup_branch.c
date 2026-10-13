@@ -441,6 +441,7 @@ static void draw(void) {
 }
 
 void gc_run_shmup(uint32_t *fbin) {
+  frame_pipeline_stats_reset();
   if (B(0) != 0x424c5431u || V(0) != 0x56494431u) fail(1);
   uint32_t t0 = tick_();
   while (!(B(4) & 8) || !(V(4) & 4))

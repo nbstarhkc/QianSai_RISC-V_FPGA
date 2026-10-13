@@ -239,6 +239,8 @@ void gc_run_kit(uint32_t *fbin) {
  uint32_t logic_ticks=0,logic_clamps=0;
  kit_return_hub=0;
  kit_demo_mode=0;
+ frame_pipeline_reset();
+ frame_pipeline_stats_reset();
  god_mode=auto_dodge_on=0;
  reset_game_input();
  kit_upload(); /* rRootage and the launcher reuse the Kit atlas DDR window. */
@@ -246,11 +248,18 @@ void gc_run_kit(uint32_t *fbin) {
  gc_uart_report("play","kit");
  for(;;) {
   uint32_t work_start=tick();
+  /* Confirm the flip issued by the previous frame_pipeline_submit before this
+     frame renders into the buffer it returned. Without this call the deferred
+     confirmation never happens, so the CPU draws into the buffer the video
+     module is still scanning and the display shows partially drawn (blank)
+     content. rRootage does the same in rr_frame_begin(); shmup/QB clear
+     triple_buffer and take the blocking present() path, where this is a no-op. */
+  frame_pipeline_begin();
   uint8_t scene_before_input=kg.scene;
   uint32_t frame_before_input=kg.frame;
   handle_input();
-  if(gc_hold_request){gc_hold_request=0;gc_hold_for_capture(back);logic_last=tick();realtime.remainder=0;}
-  if(kit_return_hub){ *fbin=back; gc_uart_report("exit","kit"); return; }
+  if(gc_hold_request){gc_hold_request=0;frame_pipeline_finish();gc_hold_for_capture(back);logic_last=tick();realtime.remainder=0;}
+  if(kit_return_hub){ frame_pipeline_finish(); *fbin=back; gc_uart_report("exit","kit"); return; }
   uint32_t logic_now=tick();
   uint32_t elapsed=logic_now-logic_last;
   if(logic_rebase||kg.scene!=scene_before_input||kg.frame!=frame_before_input){
@@ -287,14 +296,14 @@ void gc_run_kit(uint32_t *fbin) {
   { uint32_t work=tick()-work_start;
    if(work>work_peak) work_peak=work; else work_peak=(work_peak*7u+work)/8u;
   }
-  stage=tick();back=present(back);wait_ticks+=tick()-stage;
+  stage=tick();back=frame_pipeline_submit(back);wait_ticks+=tick()-stage;
   /* Count all missed VBlanks, including telemetry overhead. No excluded frame. */
   { uint32_t sc=V(0x14), d=sc-scan_prev; scan_prev=sc;
     if(d>1u && d<1000u) drops+=d-1u; }
   frames++; phase++;
   if(grab_req) {
    grab_req=0;
-   present_wait(); /* audit/capture must match the most recently drawn state */
+   frame_pipeline_finish(); /* audit/capture must match the most recently drawn state */
    /* read true DDR: a fence alone does NOT clean the D-cache, so the flush is
       what actually makes these reads see the engine's writes. */
    sync_cache(); barrier();

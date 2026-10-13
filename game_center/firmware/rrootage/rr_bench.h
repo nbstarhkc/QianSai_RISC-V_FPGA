@@ -19,7 +19,9 @@ void rr_bench_start(void);     /* 清场并生成固定风暴；置 rr_bench_on 
 int  rr_bench_active(void);
 void rr_bench_stop(void);
 /* 每逻辑步一次：记录 nf（存活弹）与 foe 段 ticks；n_cmd 为本步 bml_impl_run 次数 */
-void rr_bench_step(uint32_t foe_ticks, int nf, int n_impl);
+/* step_idx is the logic step's position within the display frame: the bml spike
+   is only attributable to a cold D-cache if it lives at index 0. */
+void rr_bench_step(uint32_t foe_ticks, int nf, int n_impl, unsigned step_idx);
 /* 固定逻辑步数（默认 600）。到数自动 report；再按 'y' 也可。 */
 #define RR_BENCH_STEPS 600
 void rr_bench_report(void);    /* 打 RRBN 最差 3 帧均值 + 分位 */

@@ -4,6 +4,10 @@
 #ifdef RR_HOST_TEST
 void rr_test_stage(int stage,int md){rr_begin_stage(stage,md);g_status=ST_INGAME;}
 #endif
+int g_det_sched = 0;   /* 'g' 键切换：1 = 确定性重放调度（每帧恰 1 步） */
+/* RRG（2026-09-28）：渲染分相累计（ticks）——begin=frame_begin、rf=render_frame、
+ * end=frame_end(含 submit/发布)。telemetry 打均值后清零。 */
+uint32_t g_rrg_begin, g_rrg_rf, g_rrg_end;
 int rr_game_main(void)
 {
     blit2_init();
@@ -42,18 +46,27 @@ int rr_game_main(void)
         }
         else player_set_input(g_in_dx,g_in_dy,(in.pad&16)!=0);
         uint32_t now=blit2_hal_tick(),delta=now-previous;previous=now;
-        /* Original foe.cc: interval is 16 ms, raised to 32 when the bullet
-           count exceeds processSpeedDownBulletsNum (slow-mo under load).
-           Hardcoding 16 ms ignored that and ran up to 5 full foe_move_all
-           steps per display frame -- the death-spiral behind 'only a few FPS'.
+        /* 逻辑步长恒 16 ms。原 foe.cc 的 >600 弹幕半速慢动作（interval
+           16→32 的弹数门控）已按用户要求删除：弹多不再降速，逻辑步率恒
+           62.5 步/s 上限。硬件真跟不上时不再靠门控保护管道，而是靠下面的
+           每显示帧 1 步钳制整帧平滑掉步——旧版靠累积曾连补 5 步打爆
+           foe_pipe/渲染环（fail(8)，hw.c:345 ring-slot 超时），而"每帧恰
+           1 步"的节奏已在满池 nf≈1000 下板上验证稳定（det 模式）。
            CLINT is 10 ns/tick so 1 ms = 100000 ticks. */
-        uint32_t step_ticks=(uint32_t)interval*100000u;
-        if(step_ticks<160000u)step_ticks=160000u;
-        if(step_ticks>3200000u)step_ticks=3200000u;
+        uint32_t step_ticks=1600000u;
         if(delta>8000000u)delta=8000000u;
+        if (g_det_sched) {
+            /* 确定性重放：每显示帧**恰 1 逻辑步**（轨迹由步数决定，与墙钟脱钩）。 */
+            delta=step_ticks; remainder=0;
+        }
         remainder+=delta;
         unsigned steps=remainder/step_ticks;
         remainder%=step_ticks;
+        /* 每显示帧最多 3 个逻辑步：帧超支时世界仍以 min(100%, 48ms/帧时耗) 推进
+         * ——20fps 满池 ≈96% 世界速度（钳 1 只有 32%，用户实测"全变慢"）。
+         * 3 步连跑的上限防的是旧版 5 步爆管道（fail(8)）；2026-09-26 uncapped
+         * 5 步实测可存活，QSC1 后单步更便宜，3 步留一倍余量。 */
+        if(steps>3)steps=3;
         for(unsigned step=0;step<steps;step++,logic++){
         g_sec_t=sec_clock();
         switch (g_status) {
@@ -142,17 +155,22 @@ int rr_game_main(void)
 #else
                 uint32_t ft1=0;
 #endif
+                /* nimpl 全池扫 + 逐弹 foe_cmd_live（DDR 随机访问）只服务 bench
+                 * 报告——2026-09-28 RRFT 量出它常年在 foe 段里白吃 ~6ms/步，
+                 * 加护栏：仅 bench 激活时才扫。正常游玩零开销。 */
                 int nimpl=0;
-                for(int bi=0;bi<FOE_MAX;bi++){
-                    /* 只数“还在跑命令”的 impl：ACTIVE_BULLET 在 BML end 后不会改 spc，
-                     * 数 spc 会把僵尸 VM 算进去（实测 334/步 vs 真活跃 ~5）。 */
-                    if(!foe_live_flag[bi]||foes[bi].spc!=ACTIVE_BULLET)continue;
-                    /* g_cmd_used 是 foe_sim 私有；用 bml 侧无法直接探，退回
-                     * “活着的 ACTIVE 且 cntTotal 还在涨”意义不大。这里改数
-                     * foe_cmd_live()（见 foe_sim），见下。 */
-                    nimpl+=foe_cmd_live(bi);
+                if(rr_bench_active()){
+                    for(int bi=0;bi<FOE_MAX;bi++){
+                        /* 只数“还在跑命令”的 impl：ACTIVE_BULLET 在 BML end 后不会改 spc，
+                         * 数 spc 会把僵尸 VM 算进去（实测 334/步 vs 真活跃 ~5）。 */
+                        if(!foe_live_flag[bi]||foes[bi].spc!=ACTIVE_BULLET)continue;
+                        /* g_cmd_used 是 foe_sim 私有；用 bml 侧无法直接探，退回
+                         * “活着的 ACTIVE 且 cntTotal 还在涨”意义不大。这里改数
+                         * foe_cmd_live()（见 foe_sim），见下。 */
+                        nimpl+=foe_cmd_live(bi);
+                    }
                 }
-                if(rr_bench_active())rr_bench_step(ft1-ft0,nf,nimpl);
+                if(rr_bench_active())rr_bench_step(ft1-ft0,nf,nimpl,step);
             }
             SECU(3);
             frag_move();SECU(4);
@@ -160,9 +178,13 @@ int rr_game_main(void)
         }
         uint32_t l2=blit2_hal_tick();
         rr_frame_begin();
+        uint32_t l2b=blit2_hal_tick();
         g_back_fb=0; /* blit2_fb() names the safe back buffer selected by main. */
-        render_frame();rr_frame_end();
+        render_frame();
+        uint32_t l2r=blit2_hal_tick();
+        rr_frame_end();
         uint32_t l3=blit2_hal_tick();
+        g_rrg_begin+=l2b-l2; g_rrg_rf+=l2r-l2b; g_rrg_end+=l3-l2r;
         g_loop[0]+=l1-l0;              /* rr_poll (UART + gamepad) */
         g_loop[1]+=l2-l1;              /* input handling + logic steps */
         g_loop[2]+=l3-l2;              /* render + handoff + pacing loop */

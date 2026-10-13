@@ -13,6 +13,13 @@
 `include "ddr3_controller/ddr3_parameter.vh"
 `include "rtl/perf_monitor.v"
 `include "rtl/qmath.v"
+/* sprite_ctor (SPC1) 已移除（2026-09-29）：其接口每弹 12 次 CFU 往返，
+ * 实测比软件慢（0.3µs/弹），固件一直强制走 geom_sw。它占 4,783 LE + 52 DSP
+ * （设备 7.9%）——删掉以恢复布线余量（当时设备已 98.9% LE / 95.3% BRAM）。 */
+`include "rtl/qmath_cf.v"
+`include "rtl/foe_pipe_axi.v"   /* FEP2: foe mover, AXI-fed record planes (P2) */
+`include "rtl/axi_write_arb.v"  /* FEP2 结果写回与渲染写主共享 ddrMasters_0 (2026-09-29) */
+`include "rtl/qscript.v"
 
 `define Efinity_Debug
 `timescale 1ps/1ps
@@ -413,6 +420,8 @@ wire dma_rlast;
 wire dma_rvalid;
 wire dma_rready;
 // bridge AXI (full-width, SIZE=4 for the 16-byte DDR port)
+// 2026-09-29: br_aw*/br_w*/br_b* 不再直连渲染桥 —— 写仲裁器把 FEP2 的结果
+// 写回合并进来（axi_write_arb：渲染优先直通，FEP2 事务级借用）；读侧不变。
 wire [31:0] br_awaddr;
 wire [7:0] br_awlen;
 wire [2:0] br_awsize;
@@ -426,6 +435,27 @@ wire br_wready;
 wire [1:0] br_bresp;
 wire br_bvalid;
 wire br_bready;
+/* 写仲裁器客户端 A = 渲染桥（axi_render_target s_*），客户端 B = FEP2 写回 */
+wire [31:0] rt_awaddr;
+wire [7:0]  rt_awlen;
+wire [2:0]  rt_awsize;
+wire        rt_awvalid;
+wire        rt_awready;
+wire [127:0] rt_wdata;
+wire [15:0]  rt_wstrb;
+wire         rt_wlast;
+wire         rt_wvalid;
+wire         rt_wready;
+wire [1:0]   rt_bresp;
+wire         rt_bvalid;
+wire         rt_bready;
+wire [31:0] fp2_w_awaddr;
+wire fp2_w_awvalid, fp2_w_awready;
+wire [127:0] fp2_w_wdata;
+wire fp2_w_wvalid, fp2_w_wready;
+wire [1:0] fp2_w_bresp;
+wire fp2_w_bvalid;
+wire fp2_w_bready;
 wire [31:0] br_araddr;
 wire [7:0] br_arlen;
 wire [2:0] br_arsize;
@@ -458,6 +488,9 @@ wire video_select=apb_paddr[15:8]==8'h01;
 wire perf_select=apb_paddr[15:8]==8'h02;
 wire math_select=apb_paddr[15:8]==8'h03;
 wire foe_select=apb_paddr[15:8]==8'h05;
+wire qscr_select=apb_paddr[15:8]==8'h06;
+wire fp2_select=apb_paddr[15:8]==8'h07;   /* FEP2 foe mover (P2, 2026-09-28) */
+wire [31:0] fp2_prdata; wire fp2_ready, fp2_error;   /* QSC1 弹幕执行器（第二期） */
 wire [31:0] foe_prdata; wire foe_ready, foe_error;
 // The standalone USB experiment used page 8'h02; here 8'h02 is PER1 and 8'h03
 // is the math accelerator, so the autonomous gamepad host lives on 8'h04.
@@ -466,10 +499,10 @@ wire [31:0] usb_prdata;
 wire usb_ready, usb_error, usb_oe;
 wire [31:0] math_prdata;
 wire math_ready, math_error;
-assign apb_prdata=foe_select ? foe_prdata : usb_select ? usb_prdata : math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
-assign apb_pslverror=foe_select ? foe_error : usb_select ? usb_error : math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
+assign apb_prdata=fp2_select ? fp2_prdata : qscr_select ? qscr_prdata : foe_select ? foe_prdata : usb_select ? usb_prdata : math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
+assign apb_pslverror=qscr_select ? qscr_error : foe_select ? foe_error : usb_select ? usb_error : math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
 wire blit_ready;
-assign apb_pready=foe_select ? foe_ready : usb_select ? usb_ready : math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
+assign apb_pready=qscr_select ? qscr_ready : foe_select ? foe_ready : usb_select ? usb_ready : math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
 assign usb_dp_oe=usb_oe;
 assign usb_dm_oe=usb_oe;
 usb_gamepad_host usb_host (
@@ -528,11 +561,141 @@ qmath u_qmath(
  .paddr(apb_paddr[7:0]),.psel(apb_psel&&foe_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(foe_prdata),.pready(foe_ready),.pslverr(foe_error));
 
+/* Page 0x07: FEP2 foe mover -- AXI-fed record planes (P2, 2026-09-28). */
+wire [31:0] fp2_araddr;  wire [7:0] fp2_arlen;  wire [2:0] fp2_arsize;
+wire fp2_arvalid, fp2_arready;
+wire [127:0] fp2_rdata;  wire [1:0] fp2_rresp;   /* 2026-09-29 根因：原声明 [31:0] 把 read mux 的 128 位拍静默截成首字 —— 旧版 FEP2 装载垃圾的最终根源 */
+wire fp2_rlast, fp2_rvalid, fp2_rready;
+foe_pipe_axi u_fep2(
+ .clk(user_clk),.reset(soc_reset),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel&&fp2_select),.penable(apb_penable),.pwrite(apb_pwrite),
+ .pwdata(apb_pwdata),.prdata(fp2_prdata),.pready(fp2_ready),.pslverr(fp2_error),
+ .d_addr(fp2_araddr),.d_len(fp2_arlen),.d_size(fp2_arsize),.d_valid(fp2_arvalid),.d_ready(fp2_arready),
+ .d_data(fp2_rdata),.d_resp(fp2_rresp),.d_rvalid(fp2_rvalid),.d_last(fp2_rlast),.d_rready(fp2_rready),
+ .w_awaddr(fp2_w_awaddr),.w_awvalid(fp2_w_awvalid),.w_awready(fp2_w_awready),
+ .w_wdata(fp2_w_wdata),.w_wvalid(fp2_w_wvalid),.w_wready(fp2_w_wready),
+ .w_bresp(fp2_w_bresp),.w_bvalid(fp2_w_bvalid),.w_bready(fp2_w_bready)
+);
+
+/* 写仲裁（2026-09-29）：A=渲染桥直通优先，B=FEP2 结果写回事务级借用。
+ * io_ddrMasters_0 只有一个写端口，此前被 blit 独占；APB 逐字回读已弃。 */
+axi_write_arb u_write_arb(
+ .clk(user_clk),.reset(soc_reset),
+ .a_awaddr(rt_awaddr),.a_awlen(rt_awlen),.a_awsize(rt_awsize),
+ .a_awvalid(rt_awvalid),.a_awready(rt_awready),
+ .a_wdata(rt_wdata),.a_wstrb(rt_wstrb),.a_wlast(rt_wlast),
+ .a_wvalid(rt_wvalid),.a_wready(rt_wready),
+ .a_bresp(rt_bresp),.a_bvalid(rt_bvalid),.a_bready(rt_bready),
+ .b_awaddr(fp2_w_awaddr),.b_awlen(8'd0),.b_awsize(3'd4),
+ .b_awvalid(fp2_w_awvalid),.b_awready(fp2_w_awready),
+ .b_wdata(fp2_w_wdata),.b_wstrb(16'hffff),.b_wlast(1'b1),
+ .b_wvalid(fp2_w_wvalid),.b_wready(fp2_w_wready),
+ .b_bresp(fp2_w_bresp),.b_bvalid(fp2_w_bvalid),.b_bready(1'b1),
+ .m_awaddr(br_awaddr),.m_awlen(br_awlen),.m_awsize(br_awsize),
+ .m_awvalid(br_awvalid),.m_awready(br_awready),
+ .m_wdata(br_wdata),.m_wstrb(br_wstrb),.m_wlast(br_wlast),
+ .m_wvalid(br_wvalid),.m_wready(br_wready),
+ .m_bresp(br_bresp),.m_bvalid(br_bvalid),.m_bready(br_bready)
+);
+
+/* SPC1 sprite geometry constructor on the CPU's CFU (custom instruction) port.
+   The firmware probes READ index 15 for the "SPC1" signature and falls back to
+   the software emit_cell_ang path when it is absent or the self-test fails. */
+wire        soc_cfu_cmd_valid;
+wire [9:0]  soc_cfu_function_id;
+wire [31:0] soc_cfu_inputs_0;
+wire [31:0] soc_cfu_inputs_1;
+wire        soc_cfu_rsp_ready;
+wire        cfu_cmd_ready;
+wire        cfu_rsp_valid;
+wire [31:0] cfu_outputs_0;
+/* CFU front-end: one CPU custom-instruction port, two units.
+ * funct3 0..3 -> SPC1 已移除（哑响应）, funct3 4..7 -> qmath_cf (QMC1).
+ * The selected unit is latched at the command beat and its response is
+ * muxed back; a unit's cmd_ready is only meaningful while it is being
+ * addressed, so the combinational mux on cmd_ready is safe. */
+wire [2:0]  cfu_f3   = soc_cfu_function_id[2:0];
+wire [6:0]  cfu_f7 = soc_cfu_function_id[9:3];
+wire        cfu_to_qmc = soc_cfu_cmd_valid && (cfu_f3 >= 3'd4) && (cfu_f7 < 7'd8);
+wire        cfu_to_qsc = soc_cfu_cmd_valid && (cfu_f3 >= 3'd4) && (cfu_f7 >= 7'd8);
+wire        qmc_cmd_ready;
+wire        qmc_rsp_valid;
+wire [31:0] qmc_outputs_0;
+wire        qscr_cmd_ready;
+wire        qscr_rsp_valid;
+wire [31:0] qscr_cfu_out;
+/* 选择寄存器：2 位（0=SPC1, 1=QMC1, 2=QSC1） */
+reg [1:0]   cfu_sel;
+always @(posedge user_clk) begin
+    if (soc_reset)              cfu_sel <= 2'd0;
+    else if (soc_cfu_cmd_valid) cfu_sel <= cfu_to_qsc ? 2'd2 : cfu_to_qmc ? 2'd1 : 2'd0;
+end
+wire cfu0_cmd_ready  = cfu_to_qsc ? qscr_cmd_ready :
+                       cfu_to_qmc ? qmc_cmd_ready : cfu_cmd_ready;
+wire cfu0_rsp_valid  = (cfu_sel == 2'd2) ? qscr_rsp_valid :
+                       (cfu_sel == 2'd1) ? qmc_rsp_valid : cfu_rsp_valid;
+wire [31:0] cfu0_outputs_0 = (cfu_sel == 2'd2) ? qscr_cfu_out :
+                             (cfu_sel == 2'd1) ? qmc_outputs_0 : cfu_outputs_0;
+/* SPC1 哑响应：funct3 0..3 的访问返回 0（无 "SPC1" 签名）→ 固件探针失败即
+ * 回落软件路径（本来就是这样）。握手形状与真实单元一致：cmd_ready 恒 1，
+ * rsp_valid 保持到 rsp_ready 拉高，避免 CPU 停在等待响应的状态。 */
+wire spc1_dummy_sel = soc_cfu_cmd_valid && !cfu_to_qmc && !cfu_to_qsc;
+reg spc1_dummy_rsp;
+always @(posedge user_clk) begin
+    if (soc_reset) spc1_dummy_rsp <= 1'b0;
+    else if (spc1_dummy_sel && cfu_cmd_ready) spc1_dummy_rsp <= 1'b1;
+    else if (spc1_dummy_rsp && soc_cfu_rsp_ready) spc1_dummy_rsp <= 1'b0;
+end
+/* 与真实单元同形：cmd_ready = !rsp_valid（一次一条）。恒 1 会让 CPU 挂死
+ * （2026-09-29 实测：首版恒 1 -> 板子无任何 UART 输出）。 */
+assign cfu_cmd_ready = !spc1_dummy_rsp;
+assign cfu_rsp_valid = spc1_dummy_rsp;
+assign cfu_outputs_0  = 32'h0;
+
+/* QSC1 弹幕执行器（第二期）：APB 页 0x06 —— 硬件执行 QSCR 指令流，
+ * 输出"建弹描述"到 FIFO，CPU 读回建弹。 */
+wire [31:0] qscr_prdata;
+wire        qscr_error;
+wire        qscr_ready;
+qscript u_qscript(
+ .clk(user_clk),.reset(soc_reset),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel&&qscr_select),.penable(apb_penable),
+ .pwrite(apb_pwrite),.pwdata(apb_pwdata),
+ .prdata(qscr_prdata),.pready(qscr_ready),.pslverr(qscr_error),
+ .cmd_valid(cfu_to_qsc),
+ .cmd_ready(qscr_cmd_ready),
+ .function_id(soc_cfu_function_id),
+ .inputs_0(soc_cfu_inputs_0),
+ .inputs_1(soc_cfu_inputs_1),
+ .rsp_valid(qscr_rsp_valid),
+ .rsp_ready(soc_cfu_rsp_ready),
+ .outputs_0(qscr_cfu_out));
+
+qmath_cf u_qmath_cf(
+ .clk(user_clk),.reset(soc_reset),
+ .cmd_valid(cfu_to_qmc),
+ .cmd_ready(qmc_cmd_ready),
+ .function_id(soc_cfu_function_id),
+ .inputs_0(soc_cfu_inputs_0),
+ .inputs_1(soc_cfu_inputs_1),
+ .rsp_valid(qmc_rsp_valid),
+ .rsp_ready(soc_cfu_rsp_ready),
+ .outputs_0(qmc_outputs_0));
+
 soc u_sapphire_soc(
     .userInterruptA(dma_irq),
     .axiA_awready(1'b0), .axiA_wready(1'b0), .axiA_bvalid(1'b0), .axiA_bid(8'b0), .axiA_bresp(2'b0),
     .axiA_arready(1'b0), .axiA_rvalid(1'b0), .axiA_rdata(32'b0), .axiA_rid(8'b0), .axiA_rresp(2'b0), .axiA_rlast(1'b0), .axiAInterrupt(1'b0),
     .system_i2c_0_io_scl_read(1'b1), .system_i2c_0_io_sda_read(1'b1),
+    /* CFU (custom instruction) port -> SPC1 sprite geometry constructor. */
+    .cpu0_customInstruction_cmd_valid(soc_cfu_cmd_valid),
+    .cpu0_customInstruction_cmd_ready(cfu0_cmd_ready),
+    .cpu0_customInstruction_function_id(soc_cfu_function_id),
+    .cpu0_customInstruction_inputs_0(soc_cfu_inputs_0),
+    .cpu0_customInstruction_inputs_1(soc_cfu_inputs_1),
+    .cpu0_customInstruction_rsp_valid(cfu0_rsp_valid),
+    .cpu0_customInstruction_rsp_ready(soc_cfu_rsp_ready),
+    .cpu0_customInstruction_outputs_0(cfu0_outputs_0),
     .io_ddrMasters_0_clk(user_clk),
     .io_ddrMasters_0_aw_payload_prot(3'b0),
     .io_ddrMasters_0_aw_payload_qos(4'b0),
@@ -710,9 +873,9 @@ axi_render_target #(.FAST_FILL(1),.TILE_BUFFER(0)) u_axi_bridge(
  .e_bresp(dma_bresp), .e_bvalid(dma_bvalid), .e_bready(dma_bready),
  .e_araddr(dma_araddr), .e_arlen(dma_arlen), .e_arvalid(dma_arvalid), .e_arready(dma_arready),
  .e_rdata(dma_rdata), .e_rresp(dma_rresp), .e_rlast(dma_rlast), .e_rvalid(dma_rvalid), .e_rready(dma_rready),
- .s_awaddr(br_awaddr), .s_awlen(br_awlen), .s_awsize(br_awsize), .s_awvalid(br_awvalid), .s_awready(br_awready),
- .s_wdata(br_wdata), .s_wstrb(br_wstrb), .s_wlast(br_wlast), .s_wvalid(br_wvalid), .s_wready(br_wready),
- .s_bresp(br_bresp), .s_bvalid(br_bvalid), .s_bready(br_bready),
+ .s_awaddr(rt_awaddr), .s_awlen(rt_awlen), .s_awsize(rt_awsize), .s_awvalid(rt_awvalid), .s_awready(rt_awready),
+ .s_wdata(rt_wdata), .s_wstrb(rt_wstrb), .s_wlast(rt_wlast), .s_wvalid(rt_wvalid), .s_wready(rt_wready),
+ .s_bresp(rt_bresp), .s_bvalid(rt_bvalid), .s_bready(rt_bready),
  .s_araddr(br_araddr), .s_arlen(br_arlen), .s_arsize(br_arsize), .s_arvalid(br_arvalid), .s_arready(br_arready),
  .s_rdata(br_rdata), .s_rresp(br_rresp), .s_rlast(br_rlast), .s_rvalid(br_rvalid), .s_rready(br_rready)
 );
@@ -725,6 +888,8 @@ axi_read_mux u_read_mux(
  .b_data(video_rdata),.b_resp(video_rresp),.b_last(video_rlast),.b_rvalid(video_rvalid),.b_rready(video_rready),
  .c_addr(fq_araddr),.c_len(fq_arlen),.c_size(fq_arsize),.c_valid(fq_arvalid),.c_ready(fq_arready),
  .c_data(fq_rdata),.c_resp(fq_rresp),.c_last(fq_rlast),.c_rvalid(fq_rvalid),.c_rready(fq_rready),
+ .d_addr(fp2_araddr),.d_len(fp2_arlen),.d_size(fp2_arsize),.d_valid(fp2_arvalid),.d_ready(fp2_arready),
+ .d_data(fp2_rdata),.d_resp(fp2_rresp),.d_last(fp2_rlast),.d_rvalid(fp2_rvalid),.d_rready(fp2_rready),
  .m_addr(shared_araddr),.m_len(shared_arlen),.m_size(shared_arsize),.m_valid(shared_arvalid),.m_ready(shared_arready),
  .m_data(shared_rdata),.m_resp(shared_rresp),.m_last(shared_rlast),.m_rvalid(shared_rvalid),.m_rready(shared_rready)
 );

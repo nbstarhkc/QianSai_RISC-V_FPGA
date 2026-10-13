@@ -188,6 +188,18 @@ void gc_uart_report(const char *tag,const char *game) {
     puts_(" ax=");hex((uint32_t)(uint16_t)gc_pad_ax);
     puts_(" ay=");hex((uint32_t)(uint16_t)gc_pad_ay);
   }
+  puts_(" sched_frames=");hex(frame_sched_frames);
+  puts_(" sched_stalls=");hex(frame_sched_stalls);
+  puts_(" sched_pub=");hex(frame_sched_publish_ticks/100u);
+  puts_(" sched_wait=");hex(frame_sched_wait_ticks/100u);
+  /* Both must stay 0. badtgt: handed back a buffer the scanout was scanning.
+     unconf: submitted with a flip outstanding and no frame_pipeline_begin()
+     in between, i.e. the caller drew into the returned buffer before the
+     previous latch was confirmed (dirty-region games flicker only their
+     overlays in that case, because the untouched background stays correct). */
+  puts_(" badtgt=");hex(frame_pipe_bad_target);
+  puts_(" unconf=");hex(frame_pipe_unconfirmed);
+  puts_(" defer=");hex(frame_defer_flip);
   puts_(" underflow="); hex(V(0x18));
   puts_(" axi="); hex(V(0x1c));
   puts_("\r\n");
@@ -207,6 +219,9 @@ void gc_uart_report(const char *tag,const char *game) {
    presented frame. */
 void gc_hold_for_capture(uint32_t fb) {
   (void)fb;
+  /* A frame may still be pending in the common three-buffer scheduler. Make
+     that frame the displayed one before freezing DDR for the host capture. */
+  frame_pipeline_finish();
   blit_fence();
   present_wait();
   sync_cache();
