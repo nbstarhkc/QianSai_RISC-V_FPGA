@@ -494,7 +494,7 @@ static void stage_sample(unsigned idx){
 }
 void draw_world(uint32_t fb,int sw){
  ui_text=0;software=(unsigned)sw||force_software;tile_begin(fb,software);blit_batch_begin();blit_sample();unsigned start=eng_cycles;stage_ep=eng_cycles;unsigned ct=tick();
- /* Cached 256x256 terrain, macro-modulated (v3c): the 100x100 packed world
+ /* Cached 256x256 terrain, macro-modulated (v3c) - v3d tile-grouped: the 100x100 packed world
     map (kit_ground_macro: gain byte + warm byte per 32px world block, derived
     from art/kit/ground/map_world.png by repack_kit.py) shades each 64px
     world-anchored block through the affine sampler, breaking the 256-tile
@@ -512,6 +512,7 @@ void draw_world(uint32_t fb,int sw){
   int tx0=camx>>6,ty0=camy>>6;
   if(tx0<0)tx0=0;
   if(ty0<0)ty0=0;
+  for(unsigned want=0;want<16;want++)
   for(int ty=ty0;;ty++){
    int Y=ty*64-camy;
    if(Y>=H)break;
@@ -527,6 +528,7 @@ void draw_world(uint32_t fb,int sw){
     if(X+bw>W)bw=W-X;
     if(bw<=0)continue;
     unsigned tile=((unsigned)tx&3u)+(((unsigned)ty&3u)<<2);
+    if(tile!=want)continue;
     unsigned mx=(unsigned)tx*2,my=(unsigned)ty*2,gs=0,wm=0;
     for(unsigned j=0;j<2;j++)for(unsigned i=0;i<2;i++){
      unsigned cx2=mx+i,cy2=my+j;
@@ -607,7 +609,13 @@ cpu_terrain+=tick()-ct;ct=tick();
     ring back-pressure instead of overlapping the sort). */
  {extern void rr_perf_snap1(void)__attribute__((weak));if(rr_perf_snap1)rr_perf_snap1();}
  unsigned t_marker=tick();
- for(unsigned k=0;k<n;k++)enemy_marker(fb,order[k]);
+ /* v3e shadow type-grouped: 按敌人类型分组绘制阴影（纹理缓存小槽 28 类轮踢）。
+    同型内保持深度序；阴影暗叠暗的混合次序变化肉眼不可辨，软硬参考同序。 */
+ for(unsigned kt=0;kt<28;kt++)for(unsigned k=0;k<n;k++){
+  unsigned i=order[k];
+  unsigned ty=(i<KE_MAX)?kenemies[i].type:kdeaths[i-KE_MAX].type;
+  if(ty==kt)enemy_marker(fb,i);
+ }
  diag_enemy_marker_us+=tick()-t_marker;
  visual_identity(fb,kit_player_shadows[kg.character],kg.x-kg.cam_x*KQ,kg.y-kg.cam_y*KQ,0xc4000000u);
  for(unsigned i=0;i<KPROP_MAX;i++)if(kprops[i].alive||kprops[i].fade){

@@ -4,6 +4,6 @@
     .section .text
     .globl _start
 _start:
-    li      sp, 0xF900F000
+    li      sp, 0xF9007000
     call    main
 1:  j       1b

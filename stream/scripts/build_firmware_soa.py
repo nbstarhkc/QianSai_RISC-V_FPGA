@@ -404,6 +404,16 @@ if 'bg_eager^=1' not in gc_src:
         "\n if(ch=='4'){blit_fence();{extern uint32_t bg_eager;bg_eager^=1;}continue;}", 1)
     gc.write_text(gc_src, encoding='utf-8')
     print('patched game.c bg_eager key (4)')
+if "burst_cap==32?128" not in (ROOT / 'firmware/game.c').read_text(encoding='utf-8'):
+    gc_src = gc.read_text(encoding='utf-8')
+    _bc_old = "burst_cap=burst_cap==128?32:128;B(0x48)=burst_cap;"
+    _bc_new = ("burst_cap=burst_cap==32?128:(burst_cap==128?256:32);"
+               "B(0x48)=burst_cap;report(\" cap=\",burst_cap);")
+    if _bc_old not in gc_src:
+        raise SystemExit('game.c burst_cap cycle: anchor not found')
+    gc_src = gc_src.replace(_bc_old, _bc_new, 1)
+    gc.write_text(gc_src, encoding='utf-8')
+    print('patched game.c burst_cap cycle 32/128/256')
 _V3C_EXPAND = r'''/* ground 256x256 -> 16 contiguous 64x64 tiles (tile-major):
     the affine texture cache only accepts contiguous <=64x64
     sources (tex_shape_ok/tex_source_ok), and per-block tint needs
@@ -497,5 +507,52 @@ if 'wm4_map' in (ROOT / 'firmware/render.c').read_text(encoding='utf-8'):
     rt.write_text(rt_src, encoding='utf-8')
     print('patched render.c ground restored to v3c')
 
+# 【地面 tile 分组装载 v3d】纹理缓存大槽只有 1 个（4096px=64x64），v3c 按世界块
+# 顺序画 66 块会让 16 个 tile 轮流踢出重载（~66 次 16KB 装载/帧）。地面块不透明
+# 且不重叠、绘制顺序不可见——按 tile 分组后每 tile 每帧只装载一次（66->16）。
+# 区间替换幂等（v3d 标记）。
+if 'v3d tile-grouped' not in (ROOT / 'firmware/render.c').read_text(encoding='utf-8'):
+    rt_src = rt.read_text(encoding='utf-8')
+    _v3d_i = rt_src.find(' /* Cached 256x256 terrain, macro-modulated (v3c)')
+    _v3d_j = rt_src.find('cpu_terrain+=tick()-ct;')
+    if _v3d_i < 0 or _v3d_j < 0 or _v3d_j < _v3d_i:
+        raise SystemExit('render.c v3d: terrain anchors not found')
+    _v3d_new = rt_src[_v3d_i:_v3d_j]
+    _loop_old = ' for(int ty=ty0;;ty++){'
+    if _loop_old not in _v3d_new:
+        raise SystemExit('render.c v3d: loop header not found')
+    _v3d_new = _v3d_new.replace(
+        ' /* Cached 256x256 terrain, macro-modulated (v3c):',
+        ' /* Cached 256x256 terrain, macro-modulated (v3c) - v3d tile-grouped:', 1)
+    _v3d_new = _v3d_new.replace(
+        _loop_old,
+        ' for(unsigned want=0;want<16;want++)\n  for(int ty=ty0;;ty++){', 1)
+    _v3d_new = _v3d_new.replace(
+        '    unsigned tile=((unsigned)tx&3u)+(((unsigned)ty&3u)<<2);',
+        '    unsigned tile=((unsigned)tx&3u)+(((unsigned)ty&3u)<<2);\n'
+        '    if(tile!=want)continue;', 1)
+    rt_src = rt_src[:_v3d_i] + _v3d_new + rt_src[_v3d_j:]
+    rt.write_text(rt_src, encoding='utf-8')
+    print('patched render.c terrain tile-grouped (v3d)')
+# 【阴影按类型分组 v3e】纹理缓存 8 个小槽（1024px）对 28 类阴影纹理轮踢，
+# 深度序绘制=每帧数百次全 miss（RREV 阴影窗 cache=1.7M）。阴影是暗叠暗、
+# 组内相对顺序保留（同型内仍按深度）——按类型分组后每类每帧只装载一次。
+# 区间替换幂等（v3e shadow type-grouped 标记）。
+if 'v3e shadow type-grouped' not in (ROOT / 'firmware/render.c').read_text(encoding='utf-8'):
+    rt_src = rt.read_text(encoding='utf-8')
+    _v3e_old = ' for(unsigned k=0;k<n;k++)enemy_marker(fb,order[k]);'
+    if _v3e_old not in rt_src:
+        raise SystemExit('render.c v3e: shadow loop anchor not found')
+    _v3e_new = (
+        ' /* v3e shadow type-grouped: 按敌人类型分组绘制阴影（纹理缓存小槽 28 类轮踢）。\n'
+        '    同型内保持深度序；阴影暗叠暗的混合次序变化肉眼不可辨，软硬参考同序。 */\n'
+        ' for(unsigned kt=0;kt<28;kt++)for(unsigned k=0;k<n;k++){\n'
+        '  unsigned i=order[k];\n'
+        '  unsigned ty=(i<KE_MAX)?kenemies[i].type:kdeaths[i-KE_MAX].type;\n'
+        '  if(ty==kt)enemy_marker(fb,i);\n'
+        ' }')
+    rt_src = rt_src.replace(_v3e_old, _v3e_new, 1)
+    rt.write_text(rt_src, encoding='utf-8')
+    print('patched render.c shadow type-grouped (v3e)')
 subprocess.run([sys.executable, str(IMPL), *sys.argv[1:]], cwd=ROOT, check=True)
 print('firmware SOA ok (foe_sim_soa linked as rr_foe_sim.o)')

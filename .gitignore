@@ -84,3 +84,7 @@ __pycache__/
 /work_pnr_w2/
 /work_syn_w2/
 /work_syn_exp/
+
+stream/work_syn_w2/
+stream/work_syn_exp/
+stream/work_pnr_w2/

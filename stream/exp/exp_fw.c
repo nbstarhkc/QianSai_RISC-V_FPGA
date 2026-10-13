@@ -9,7 +9,7 @@
 #define UART_CTRL 0xF8010000u
 #define UART_TX   (*(volatile uint8_t  *)(UART_CTRL + 0x0u))
 #define UART_STAT (*(volatile uint32_t *)(UART_CTRL + 0x4u))
-#define CLINT_TIME (*(volatile uint32_t *)(0xF8100000u + 0xbff8u))
+#define CLINT_TIME (*(volatile uint32_t *)(0xF8B00000u + 0xbff8u))
 #define PER1(a) (*(volatile uint32_t *)(0xF8100200u + (a)))
 #define QMT(a)  (*(volatile uint32_t *)(0xF8100500u + (a)))
 #define KVEC(a) (*(volatile uint32_t *)(0xF8100300u + (a)))
@@ -100,12 +100,23 @@ static void kvec_lat(void) {
 }
 
 void main(void) {
+ *(volatile uint32_t *)0xF8100008u = 54u;   /* UART divider: works even if the boot never ran */
+ *(volatile uint32_t *)0xF810000cu = 7u;
  puts_("[EXP] OCR latency firmware up\r\n");
- sweep("cpu_apb",      0xF8100200u, 0x100u,  64);
- sweep("cpu_ocr",      0xF9002000u, 0x400u,  64);
+ sweep("cpu_apb",      0xF8100200u, 4u,      64);
+ sweep("cpu_ocr",      0xF9002000u, 0x400u,  23); /* OCR 32K: 0x2000+22*0x400=0x7800 边界内 */
  sweep("cpu_ddr_hit",  0x00900000u, 0x400u,  64);
  sweep("cpu_ddr_miss", 0x00800000u, 0x1000u, 64);
  sweep("cpu_ddr_far",  0x02000000u, 0x1000u, 64);
+ { /* D-cache hit: re-read one warm line 64 times (first touch warms it) */
+  static volatile uint32_t *warm = (volatile uint32_t *)0x01000000u;
+  uint32_t v2[64]; uint32_t ovl2 = tick_overhead();
+  warm[0] = 1u;
+  for(unsigned i = 0; i < 64; i++) { uint32_t a = tick(); volatile uint32_t r = warm[0]; (void)r; v2[i] = tick() - a; }
+  puts_("[LAT] cpu_cache_hit min="); puthex(median_of(v2, 64) - ovl2);
+  puts_(" med="); puthex(median_of(v2, 64) - ovl2);
+  puts_(" raw_med="); puthex(median_of(v2, 64)); puts_("\r\n");
+ }
  qmath_lat();
  kvec_lat();
  puts_("[EXP] CPU-side done; probe_gen running, PER1 0x94/98/9C via JTAG\r\n");

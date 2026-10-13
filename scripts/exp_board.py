@@ -54,10 +54,11 @@ def jtag_vals(script, name, tags):
 def load_fw():
     print('[load] halting and loading exp_fw ...', flush=True)
     bin_path = str((ROOT / 'firmware/build/exp_fw.bin').as_posix())
-    script = ('load_image {' + bin_path + '} 0x00800000 bin' + chr(10)
+    script = ('load_image {' + bin_path + '} 0x00F9002000 bin' + chr(10)
               + 'reg pc 0xF9002000' + chr(10)
-              + 'resume' + chr(10))
-    jtag(script, 'load', expect='cfgloaded')
+              + 'resume' + chr(10)
+              + 'echo "CFGLOADED"' + chr(10))
+    jtag(script, 'load', expect='CFGLOADED')
     time.sleep(3.0)
 
 

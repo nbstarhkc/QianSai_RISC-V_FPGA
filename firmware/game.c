@@ -102,7 +102,7 @@ void handle_input(void){
   if(ch=='t'){sw_mode=!sw_mode;continue;}
   if(ch=='o'){auto_dodge_on=!auto_dodge_on;continue;}
   if(ch=='g'){god_mode=!god_mode;continue;}
-  if(ch=='c'){burst_cap=burst_cap==128?32:128;B(0x48)=burst_cap;continue;}
+  if(ch=='c'){burst_cap=burst_cap==32?128:(burst_cap==128?256:32);B(0x48)=burst_cap;report(" cap=",burst_cap);continue;}
   if(ch==';'){ring_toggle();continue;}
   if(ch=='r'){kit_demo_mode=0;kit_start(kg.character,kg.stage);continue;}
   if(kg.scene==K_RUN){if(ch=='a')pulse|=1;if(ch=='d')pulse|=2;if(ch=='w')pulse|=4;if(ch=='s'||ch=='x')pulse|=8;}

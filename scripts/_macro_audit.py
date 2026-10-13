@@ -17,8 +17,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from jtag_reload import execute
 
 ROOT = Path(__file__).resolve().parent.parent
-FS = 0xF9004728  # force_software（每次重链后用 nm 重取！）
-SW_VAR = 0xF900472C  # software（draw_world 入口写）
+def _elf_addr(sym):
+    import subprocess
+    nm = 'E:/RISCV/toolchain/bin/riscv-none-elf-nm.exe'
+    out = subprocess.run([nm, '-n', str(ROOT / 'firmware/build/blit.elf')],
+                         capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 3 and p[2] == sym:
+            return int(p[0], 16)
+    raise SystemExit('symbol %s not found (relink churn?)' % sym)
+
+
+FS = _elf_addr('force_software')      # 每次运行从 ELF 解析（重链后地址漂移）
+SW_VAR = _elf_addr('software')
 
 
 def jtag_echo(script, tag, want):
