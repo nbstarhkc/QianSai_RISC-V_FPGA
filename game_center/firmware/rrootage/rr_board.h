@@ -57,6 +57,10 @@ extern int rr_diag_stage;
 extern int rr_diag_ab;
 extern int rr_diag_mode;
 void rr_diag_key(char c);
+/* 演示模式（手柄 Y / 串口 'i' 切换）：自机无敌 + 关掉"活弹超阈值就降速"的原版机制，
+   用于展示真实性能；屏幕右上角叠加 FPS/DEMO。默认关，不影响正常玩法。 */
+extern uint32_t g_demo;
+void demo_overlay(void);
 uint32_t blit2_hal_tick(void);
 int rr_assets_load(void);
 int rr_barrage_count(void);

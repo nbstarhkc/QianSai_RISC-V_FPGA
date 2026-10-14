@@ -150,7 +150,9 @@ void sp_frame_setup(void)
     REG(SB_BASE+0x48) = burst_cap;
     REG(SB_BASE+0x4c) = ((uint32_t)g_cli1 << 16) | (uint32_t)g_cli0;
 }
-void sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx)
+/* 返回 1 = 已由硬件 sprite_batch 处理；0 = 超出硬件契约（cell>64px / 缩放越界 / 地址未对齐），
+   调用方必须退回 d2_shape 用 CPU 画，否则这些弹会被丢掉（原版一律能画）。 */
+int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx)
 {
     float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);
     const D2Cell* c;
@@ -165,17 +167,17 @@ void sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int 
     case 4: ang = (cnt * 53) & 1023; break;
     default: ang = (cnt * 13) & 1023; break;
     }
-    if (type < 0 || type > 7) return;
+    if (type < 0 || type > 7) return 1;   /* AoS 同样跳过 */
     c = g_bullet_c[type][ci];
-    if (!c) return;
-    if (size == 0.0f) return;
+    if (!c) return 1;
+    if (size == 0.0f) return 1;
     sc = size / c->nominal;
-    if (sc == 0.0f) return;
+    if (sc == 0.0f) return 1;
     /* 上限与 emit_cell_ang 同；下限 1/8 是窄化乘法的位宽契约（sprite_batch
      * 的 a21/udx 等），更小的弹在屏上不到 1-2 像素，丢弃无视觉差异 */
-    if (sc > 8.0f || sc < -8.0f || (sc > -0.125f && sc < 0.125f)) return;
-    if (c->w < 1 || c->w > 64 || c->h < 1 || c->h > 64) return;
-    if (c->addr & 3u) return;
+    if (sc > 8.0f || sc < -8.0f || (sc > -0.125f && sc < 0.125f)) return 0;   /* 超契约 → CPU 画 */
+    if (c->w < 1 || c->w > 64 || c->h < 1 || c->h > 64) return 0;
+    if (c->addr & 3u) return 0;
     sc_fix = (int32_t)(sc * 65536.0f);
     inv_fix = (int32_t)(65536.0f / sc);
     cx = (int)(sx + (sx < 0 ? -0.5f : 0.5f));
@@ -189,10 +191,15 @@ void sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int 
         w[0] = ((uint32_t)(uint16_t)cy << 16) | (uint32_t)(uint16_t)cx;
         w[1] = (uint32_t)sc_fix;
         w[2] = (uint32_t)inv_fix;
+        /* bit25=raw 必须为 0：raw=1 是 kit 的紧凑约定（盒=crop 矩形、锚点=(w/2,h/2)、
+           屏幕 640x360 不做 3/4 重映射，且 w1/w2 被当成 tint/add 用），rRootage 的弹
+           走 raw=1 会被硬件强制 sc=1.0（丢 bsize_f 缩放）、tint 取成 sc 字（alpha=0 →
+           整颗隐形）、盒取到没写过的 crop 寄存器 —— 就是"隐形/大小不对/形式不对"。 */
         w[3] = (255u << 15) | ((uint32_t)((type * 4 + ci) & 31) << 10)
              | (uint32_t)(ang & 1023);
     }
     if (++sp_cnt == 4u) { blit_ring_commit_raw(); sp_cnt = 0; }
+    return 1;   /* 已交给硬件 */
 }
 void sp_flush(void)
 {

@@ -2,10 +2,10 @@
 #pragma once
 #include <stdint.h>
 
-#define GC_SH_ATLAS_Z 19566u
-#define GC_ECS_ATLAS_Z 3983u
-#define GC_ECS_TILES_Z 4051u
-#define GC_ASCII8_Z 879u
+#define GC_SH_ATLAS_Z 19608u
+#define GC_ECS_ATLAS_Z 4142u
+#define GC_ECS_TILES_Z 4046u
+#define GC_ASCII8_Z 885u
 
 /* objcopy symbols for the compressed streams. */
 extern const unsigned char _binary_gc_sh_atlas_z_bin_start[];

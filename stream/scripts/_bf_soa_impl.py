@@ -12,7 +12,7 @@ import sys
 import time
 import zlib
 
-ROOT = Path(r'C:/Users/31212/Desktop/riscv_hdmi/riscv_hdmi')
+ROOT = Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')
 BUILD = ROOT / 'firmware/build'
 APP_BASE = 0x00800000
 APP_MAX = 0x00500000
@@ -127,13 +127,14 @@ def build(init=False, rr_prof=False):
     # build the instrumented image used to attribute per-frame cost on board.
     if os.environ.get('RR_PERF'):
         rr_prof_opts += ['-DRR_PERF_REPLAY']
+    rr_prof_opts += ['-DRR_SOA=1']
     rr_opts += rr_prof_opts
     for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format','rr_bench']:
-        soa = __import__('pathlib').Path(r'C:/Users/31212/Desktop/riscv_hdmi/riscv_hdmi')/'stream'/'firmware'
+        soa = __import__('pathlib').Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')/'stream'/'firmware'
         src_path = str(soa/'foe_sim_soa.c') if n=='foe_sim' else (str(soa/'frame_sim_soa.c') if n=='frame_sim' else (str(soa/'draw2_sim_soa.c') if n=='draw2_sim' else (str(soa/'rr_port_soa.c') if n=='rr_port' else rr+'/'+n+'.c')))
         game_center_sources.append((src_path,rr_opts,'rr_'+n+'.o'))
-    game_center_sources.append((str(__import__('pathlib').Path(r'C:/Users/31212/Desktop/riscv_hdmi/riscv_hdmi')/'stream'/'firmware'/'rr_port_soa.c'), [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))
-    game_center_sources.append((str(__import__('pathlib').Path(r'C:/Users/31212/Desktop/riscv_hdmi/riscv_hdmi')/'stream'/'firmware'/'rr_perf.c'), [*opts,'-I',rr], 'rr_perf.o'))
+    game_center_sources.append((str(__import__('pathlib').Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')/'stream'/'firmware'/'rr_port_soa.c'), [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))
+    game_center_sources.append((str(__import__('pathlib').Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')/'stream'/'firmware'/'rr_perf.c'), [*opts,'-I',rr], 'rr_perf.o'))
     objs=[]
     for source in ['firmware/'+s for s in sources]:
         obj=BUILD/(Path(source).stem+'.o')

@@ -108,8 +108,6 @@ module sprite_batch #(
   assign pready = 1'b1;
   assign pslverr = access && (paddr[1:0] != 0);
 
-  d2_trig_rom u_trig(.clk(clk), .idx(q_ang), .cs(cs_r), .sn(sn_r));
-
   /* 槽位数组一律寄存器实现（见文件头注释）。同步读会被推断成 EFX_RAM10 +
    * 写旁路，产生 s_sx→s_ang 86 级组合链（实测 core slack −3.5ns@100MHz）；
    * 显式异步读线（c_wh/c_axay 同款）让综合走逻辑映射。 */
@@ -122,6 +120,10 @@ module sprite_batch #(
   wire [7:0]  q_alpha= s_alpha[rd_i];
   wire        q_flip = s_flip[rd_i];
   wire        q_raw  = s_raw[rd_i];
+  /* u_trig 必须在这几条 q_* 声明【之后】：Verilog 里先用后声明会隐式建 1 位网，
+     Verific 给 ROM 的 idx 接的就是那条无驱动的隐式网（map 日志 VERI-2561）→ 片上
+     idx 恒 0 → cs=1,sn=0 → 弹幕永远不转（仿真把两条网并成一条，所以只在板上错）。*/
+  d2_trig_rom u_trig(.clk(clk), .idx(q_ang), .cs(cs_r), .sn(sn_r));
 
   /* raw=1 的 crop 盒参数 {ch_c,cw_c,sy0,sx0}（与 kit EnemyHot.crop 同布局）。
    * 32×32 存 BRAM：寄存器阵列 +1024 FF 会把 XLR 顶出容量（实测 61041/60800）。

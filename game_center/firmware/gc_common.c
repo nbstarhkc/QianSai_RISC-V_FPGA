@@ -49,6 +49,7 @@ GcPad gc_gamepad(void) {
   if(state&USB_GAMEPAD_DOWN)  out.pad|=GC_DOWN;
   if(state&USB_GAMEPAD_A_HELD) out.pad|=GC_A;
   if(buttons&(USB_GAMEPAD_BTN_B|USB_GAMEPAD_BTN_X)) out.pad|=GC_B;
+  if(buttons&USB_GAMEPAD_BTN_Y) out.pad|=GC_Y;   /* rRootage 演示模式切换 */
   /* Analogue left stick. The hardware already applies hysteresis for the
      digital direction bits; the vector needs its own dead zone so a resting
      stick cannot creep. LY is positive upwards, screen y grows downwards. */

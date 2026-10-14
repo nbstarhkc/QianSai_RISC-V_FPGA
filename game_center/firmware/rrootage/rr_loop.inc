@@ -42,6 +42,10 @@ int rr_game_main(void)
         }
         else player_set_input(g_in_dx,g_in_dy,(in.pad&16)!=0);
         uint32_t now=blit2_hal_tick(),delta=now-previous;previous=now;
+        /* 演示模式：关掉上面这条"活弹超阈值就降速"的原版机制（nowait=1 让
+           foe_sim 的 interval 恒为 16 ms），这样满屏弹幕也按真速跑 —— 显示的是
+           真实性能，而不是游戏自我降速后的好看数字。默认关，不动正常玩法。 */
+        nowait = g_demo ? 1 : 0;
         /* Original foe.cc: interval is 16 ms, raised to 32 when the bullet
            count exceeds processSpeedDownBulletsNum (slow-mo under load).
            Hardcoding 16 ms ignored that and ran up to 5 full foe_move_all
@@ -55,6 +59,7 @@ int rr_game_main(void)
         unsigned steps=remainder/step_ticks;
         remainder%=step_ticks;
         for(unsigned step=0;step<steps;step++,logic++){
+            { extern uint32_t g_logic_no; g_logic_no=(uint32_t)logic; }
         g_sec_t=sec_clock();
         switch (g_status) {
         case ST_TITLE:
@@ -125,6 +130,9 @@ int rr_game_main(void)
             SECU(0);
             g_shell_status=g_status;
             g_foe_ship_hit=(g_status==ST_INGAME)?player_foe_hit:0;
+            /* 演示模式：自机无敌（和风暴 bench 同手法，每步重钉是因为 player_move
+               里会 invCnt--）。碰撞判定照旧走 player_foe_hit，只是不掉命。 */
+            if(g_demo)ship.invCnt=1000;
             if(g_status==ST_INGAME||g_status==ST_CLEAR){
                 player_move(1);player_move_lasers();moveShots();
             }
@@ -161,7 +169,7 @@ int rr_game_main(void)
         uint32_t l2=blit2_hal_tick();
         rr_frame_begin();
         g_back_fb=0; /* blit2_fb() names the safe back buffer selected by main. */
-        render_frame();rr_frame_end();
+        render_frame();demo_overlay();rr_frame_end();
         uint32_t l3=blit2_hal_tick();
         g_loop[0]+=l1-l0;              /* rr_poll (UART + gamepad) */
         g_loop[1]+=l2-l1;              /* input handling + logic steps */

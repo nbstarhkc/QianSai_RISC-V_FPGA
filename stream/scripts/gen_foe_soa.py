@@ -75,8 +75,13 @@ static inline void hot_to_foe(int i){
     fe->mx=p->mx; fe->my=p->my; fe->vx=p->vx; fe->vy=p->vy;
     fe->d=p->d; fe->spd=p->spd; fe->xReverse=p->xr;
     fe->cnt=p->cnt; fe->cntTotal=p->cntT; fe->slowMvCnt=p->slow;
-    fe->speedRank=p->rank; fe->color=p->col; fe->bshape=p->bshape;
-    fe->bsize_f=p->bsize_f;
+    fe->speedRank=p->rank;
+    /* 【2026-10-14 修·关键】回写【只写运动/状态】，绝不写外观（color/bshape/bsize_f）：
+       出生顺序是 foe_mark()（此时把池刷进热视图，而 bshape/bsize_f 还没算=0）→ 才
+       foe_sync_appearance()（把正确形状写进池）。若这里把热视图的外观回写，第一颗弹
+       消费 BML 命令的那一刻就会用 0 覆盖掉池里正确的弹型 ⇒ 之后全部按 type0 解码
+       （表现为"大小/形式不对、按 cnt 转的弹型不转"，而位置完全正确）。
+       外观由引擎（池）单方所有；热视图只负责运动。 */
 }
 ''', 'live_flag')
 
@@ -93,7 +98,7 @@ rep('''    fe->spc = v;
     }''', 'foe_mark')
 
 rep('    for (i = 0; i < FOE_MAX; i++) {\n        Foe* fe = &foes[i];\n        if (!foe_live_flag[i]) continue;\n        if (g_cmd_used[i]) {',
-    '    {\n    int16_t _li;\n    for (_li = foe_n_live - 1; _li >= 0; _li--) {\n        i = foe_live_idx[_li];\n        Foe* fe = &foes[i];\n        if (!foe_live_flag[i]) continue;\n        if (g_cmd_used[i]) {\n            hot_to_foe(i);', 'loop')
+    '    /* 【2026-10-14 修·语义】步进必须与原版同序：按槽位号 0..FOE_MAX-1 正序扫描\n       （原版就是 for i<FOE_MAX + foe_live_flag）。原来倒序遍历活体列表会让"当步新生\n       的弹"推迟一步才动（新弹追加在列表尾、遍历从尾开始且长度在循环开始时就取定），\n       实测 ~30% 的弹位置差一步、cnt 差 1 —— 环形/甜甜圈类弹幕会歪。热视图只决定\n       "状态放哪"，不改变处理顺序。 */\n    {\n    for (i = 0; i < FOE_MAX; i++) {\n        Foe* fe = &foes[i];\n        if (!foe_live_flag[i]) continue;\n        if (g_cmd_used[i]) {\n            hot_to_foe(i);', 'loop')
 
 rep('            if (fe->spc == NOT_EXIST_TMP) { foe_remove_forced(fe); continue; }',
     '            if (fe->spc == NOT_EXIST_TMP) { foe_remove_forced(fe); continue; }\n            foe_to_hot(i);', 'bml_sync')
@@ -203,7 +208,14 @@ _NOPROBE = _os.environ.get('RR_NO_RREV')   # A/B: set to strip the [RREV] probe 
 _SNAP = '' if _NOPROBE else ' rr_perf_snap();'
 _ACCUM = '' if _NOPROBE else ' rr_perf_accum();'
 text += r'''
-void sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx);
+int  sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx);
+uint32_t g_mm_n,g_mm_dx,g_mm_dy,g_mm_ds,g_mm_dsh,g_mm_dc;
+uint32_t g_mm_hx,g_mm_fx,g_mm_hy,g_mm_fy,g_mm_hpx,g_mm_fpx,g_mm_hpy,g_mm_fpy;
+uint32_t g_mm_hc,g_mm_fc,g_mm_hs,g_mm_fs,g_mm_hsh,g_mm_fsh,g_mm_hco,g_mm_fco;
+static uint32_t mm_hx[FOE_MAX],mm_fx[FOE_MAX],mm_hy[FOE_MAX],mm_fy[FOE_MAX];
+static uint32_t mm_hpx[FOE_MAX],mm_fpx[FOE_MAX],mm_hpy[FOE_MAX],mm_fpy[FOE_MAX];
+static uint32_t mm_hc[FOE_MAX],mm_fc[FOE_MAX],mm_hs[FOE_MAX],mm_fs[FOE_MAX];
+static uint32_t mm_hsh[FOE_MAX],mm_fsh[FOE_MAX],mm_hco[FOE_MAX],mm_fco[FOE_MAX];  /* 1=硬件已处理，0=超契约→调用方回退 CPU */
 void sp_frame_setup(void);
 void sp_flush(void);
 void rr_perf_snap(void);
@@ -216,17 +228,70 @@ void foe_draw_bullets(void)
     if (g_sp_bullets) { sp_frame_setup();''' + _SNAP + r''' }   /* 每帧一次 + 测量起点 */
     for (li = foe_n_live - 1; li >= 0; li--) {
         int i = foe_live_idx[li];
-        if (!foe_live_flag[i] || h[i].kind == BATTERY) continue;
-        if (g_sp_bullets) {
-            sp_draw_bullet((float)h[i].x / (float)FIELD_SCREEN_RATIO,
-                           -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                           h[i].bsize_f, h[i].d, h[i].cnt,
-                           h[i].bshape, h[i].col % BULLET_COLOR_NUM);
-        } else {
-            d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
-                     -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                     h[i].bsize_f, h[i].d, h[i].cnt,
-                     h[i].bshape, h[i].col % BULLET_COLOR_NUM);
+        {   Foe* chk = &foes[i];
+            /* spc（电池/存活）由引擎写池，热视图的 kind 是滞后副本 —— 用热视图会把
+               电池也画出来（实测比原版多画 ~2.7% 的块）。与外观同理：引擎侧字段读池。 */
+            if (!foe_live_flag[i] || chk->spc == BATTERY) continue;
+        }
+        /* 【2026-10-13 修·第三轮】绘制输入一律取**权威的 Foe 池**（foes[i]），
+           不取热视图 h[i]：h[] 只是布局加速缓存，若某字段的同步时机不对（morph/
+           换型/停驻等）画面就会与纯原版不一致。池是 BML/spawn/morph 直接写的地方，
+           取它即与 frame_sim.c:452 的 AoS 绘制逐字段同源。热视图仅留给运动加速。 */
+        /* 【2026-10-13 修·第二轮】绘制角**照原版现算**：1023 - get_deg(x-px, y-py)
+           （frame_sim.c:454 / boss_sim.c:1195 同式）。第一轮改成用缓存的 h[i].ang，
+           板上取数发现它大量停在 511（=get_deg(0,0) 的值）—— 生成器给那份缓存加了
+           "只有运动增量变化才重算"的优化，静止/停驻弹的角就被冻住了；原版每帧现算所以
+           永远对。这里现算，与 AoS 逐字一致（两条分支都用它：硬件 op9 与 CPU 环）。 */
+        {   Foe* dfe = &foes[i];
+            int a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
+            int handled = 0;
+            /* 【2026-10-14 修·混合取数】绘制字段分两类：
+               · 运动/帧计数（x,y,px,py,cnt）—— 每逻辑步写在热视图 h[] 上，池是滞后副本
+                 （实测 99% 的绘制两者不同，池的 x 常停在 px），必须取热视图；
+               · 外观/形态（bshape,bsize_f,color）—— morph/换型/spawn 直接写权威池 foes[]，
+                 热视图只在同步点刷新，取热视图会画出"上一形态"（实测 ~0.5% 的绘制不一致，
+                 即每 ~350 颗有 1 颗形状/尺寸错 —— 正是"某些弹幕形式/大小不对"）。
+               两条路（op9 硬件 / CPU 环）都用这套字段，保证与纯原版逐像素可比。 */
+            float dsz = dfe->bsize_f;
+            int dshp = dfe->bshape;
+            int dcol = dfe->color % BULLET_COLOR_NUM;
+            if (g_sp_bullets) {
+                handled = sp_draw_bullet((float)h[i].x / (float)FIELD_SCREEN_RATIO,
+                                         -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
+                                         dsz, a, h[i].cnt, dshp, dcol);
+            }
+#ifdef RR_MM_DIAG   /* 诊断用，默认关：逐字段测"哪一侧在变"（谁在变谁新鲜） */
+            {   Foe* fe=&foes[i];
+                g_mm_n++;
+                {   uint32_t _hx=(uint32_t)(int32_t)h[i].x,  _fx=(uint32_t)(int32_t)fe->x;
+                    uint32_t _hy=(uint32_t)(int32_t)h[i].y,  _fy=(uint32_t)(int32_t)fe->y;
+                    uint32_t _hpx=(uint32_t)(int32_t)h[i].px,_fpx=(uint32_t)(int32_t)fe->px;
+                    uint32_t _hpy=(uint32_t)(int32_t)h[i].py,_fpy=(uint32_t)(int32_t)fe->py;
+                    uint32_t _hc=(uint32_t)h[i].cnt,         _fc=(uint32_t)fe->cnt;
+                    uint32_t _hs=(uint32_t)(h[i].bsize_f*1024.0f), _fs=(uint32_t)(fe->bsize_f*1024.0f);
+                    uint32_t _hsh=(uint32_t)h[i].bshape,     _fsh=(uint32_t)fe->bshape;
+                    uint32_t _hco=(uint32_t)h[i].col,        _fco=(uint32_t)fe->color;
+                    if (mm_hx[i]!=_hx){g_mm_hx++;mm_hx[i]=_hx;} if (mm_fx[i]!=_fx){g_mm_fx++;mm_fx[i]=_fx;}
+                    if (mm_hy[i]!=_hy){g_mm_hy++;mm_hy[i]=_hy;} if (mm_fy[i]!=_fy){g_mm_fy++;mm_fy[i]=_fy;}
+                    if (mm_hpx[i]!=_hpx){g_mm_hpx++;mm_hpx[i]=_hpx;} if (mm_fpx[i]!=_fpx){g_mm_fpx++;mm_fpx[i]=_fpx;}
+                    if (mm_hpy[i]!=_hpy){g_mm_hpy++;mm_hpy[i]=_hpy;} if (mm_fpy[i]!=_fpy){g_mm_fpy++;mm_fpy[i]=_fpy;}
+                    if (mm_hc[i]!=_hc){g_mm_hc++;mm_hc[i]=_hc;} if (mm_fc[i]!=_fc){g_mm_fc++;mm_fc[i]=_fc;}
+                    if (mm_hs[i]!=_hs){g_mm_hs++;mm_hs[i]=_hs;} if (mm_fs[i]!=_fs){g_mm_fs++;mm_fs[i]=_fs;}
+                    if (mm_hsh[i]!=_hsh){g_mm_hsh++;mm_hsh[i]=_hsh;} if (mm_fsh[i]!=_fsh){g_mm_fsh++;mm_fsh[i]=_fsh;}
+                    if (mm_hco[i]!=_hco){g_mm_hco++;mm_hco[i]=_hco;} if (mm_fco[i]!=_fco){g_mm_fco++;mm_fco[i]=_fco;}
+                    if (_hx!=_fx) g_mm_dx++;
+                    if (_hy!=_fy) g_mm_dy++;
+                    if (_hs!=_fs) g_mm_ds++;
+                    if (_hsh!=_fsh) g_mm_dsh++;
+                    if (_hc!=_fc) g_mm_dc++;
+                }
+            }
+#endif
+            if (!handled) {   /* CPU 路；同时是"超出硬件契约"的弹的回退路（原版不丢弹） */
+                d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
+                         -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
+                         dsz, a, h[i].cnt, dshp, dcol);
+            }
         }
     }
     if (g_sp_bullets) { sp_flush();''' + _ACCUM + r''' }   /* 尾批 + 测量终点；[RREV] 每报告周期在 RRS 前打 */

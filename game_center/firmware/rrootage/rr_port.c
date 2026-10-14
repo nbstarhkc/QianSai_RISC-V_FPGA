@@ -6,7 +6,17 @@
 #include "atlas_table.h"
 #include "barrage_table.h"
 #include "rr_fastmath.h"   /* 诊断：量 fsqrt.d 与整数开方的实际周期 */
+#include "letter_sim.h"    /* 演示模式叠加：FPS/DEMO 点阵字 */
 #include <string.h>
+
+/* 演示模式：手柄 Y 或串口 'i' 切换。开着时 rr_loop 每帧钉自机无敌、把
+   nowait 置 1（关掉"活弹 >180 就把逻辑间隔爬向 32ms"的原版降速），
+   并在屏幕右上角叠加 FPS/DEMO。默认 0，不动正常玩法。 */
+uint32_t g_demo = 0u;
+/* dump 调试：g_frame_no 每帧自增（确定性，用于两条构建按帧号对齐）；'z' 置 g_dump_req 让下一次绘制打印全部弹的字段 */
+uint32_t g_frame_no = 0u; uint32_t g_dump_req = 0u;uint32_t g_agg_n = 0u; int32_t g_agg[8] = {0,0,0,0,0,0,0,0};
+uint32_t g_logic_no = 0u;
+static uint32_t demo_fps = 0u, demo_frames = 0u, demo_t0 = 0u;   /* 叠加用的自算帧率 */
 
 Blit2 blit2;
 uint32_t blit2_ext_features=1;
@@ -139,7 +149,13 @@ void rr_diag_key(char c){
     case 'o': rr_diag_nosplit^=1; rr_printf("[rr] nosplit=%d\n",rr_diag_nosplit); break;
     /* 't' A/Bs the RTL dual sampler (flag13) inside one boot. */
     case 't': dual_sample^=1u; rr_printf("[rr] dual_sample=%u\n",dual_sample); break;
+    /* 'i' 演示模式（和手柄 Y 同一个开关；串口入口便于无手柄时切换与自测）。 */
+    case 'i': g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); break;
+    case 'z': { extern uint32_t g_dump_req; g_dump_req=1u; } break;   /* dump 本帧所有已绘制弹 */
     case 'y': rr_bench_stop(); break;
+#ifdef RR_SOA
+    case 'u': { extern uint32_t g_selftest; g_selftest = (g_selftest + 1u) % 3u; rr_printf("[rr] selftest=%u\n", g_selftest); } break;
+#endif
     case 'b':
         rr_diag_ab++;
         if(rr_diag_ab>=(int)(sizeof(ab_pairs)/sizeof(ab_pairs[0])))rr_diag_ab=-1;
@@ -552,6 +568,9 @@ RrInput rr_poll(void){
     for(unsigned i=0;i<16;i++)rr_frame_sec0[i]=g_sec[i];
     rr_nfrag0=g_n_fragdraw2;
     GcInput in=gc_poll();RrInput r={in.pad,in.rise,in.back,0,in.ch};
+    /* 演示模式切换：手柄 Y（硬件掩码 bit15，gc_common 已映射成 GC_Y）。
+       注意别和 gc_poll 的映射字符冲突——手柄位不走 ASCII 通路，安全。 */
+    if(in.rise&GC_Y){ g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); }
     if(in.hold){gc_hold_for_capture(rr_fb);r.rebase=1;}
     if(in.grab){present_wait();gc_capture(V(0x10));r.rebase=1;}
     return r;
@@ -743,4 +762,120 @@ void gc_run_rrootage(uint32_t* fb){
     burst_cap=saved_cap;B(0x48)=saved_cap;
     if(code)report("rr_failed=",(uint32_t)code);
     gc_reset_input();gc_uart_report("exit","rrootage");
+
+}
+
+/* 演示模式叠加：屏幕右上角（顶着游戏画面角）两行——
+   上行 "FPS nn"，数字按帧率变色（≥55 淡绿 / 40~54 琥珀 / <40 红；普通游玩暗灰）；
+   下行 "DEMO"，只在演示模式出现。
+   位置：游戏坐标 (640x480) 右对齐到 x≈568，映射到屏幕 80+0.75x ≈ 506，落在
+   背景每帧重画的范围 [128,512) 内 → 会被擦掉重画，不留残影、不越界。
+   帧率自己算（0.5 s 窗口），不依赖遥测节奏；与 rr_fps 同源口径（1e8 ticks/s）。 */
+/* 演示模式叠加：画在**游戏画面之外**的右侧黑边里（游戏坐标 x 512..636 → 屏幕
+   464..557，即场地裁剪带 [128,512) 之外、640 映射范围之内），所以不占任何游戏
+   元素、也不压 boss 计时器。
+   写法：先临时解除场地裁剪（不解除就画不出去），用黑底把上一帧的字擦掉（这块
+   本来就是背景黑边），再写两行字，最后恢复裁剪。
+   两行都是纯白：上行 "FPS nn"，下行 "DEMO"（仅演示模式）。帧率自己算（0.5 s 窗口），
+   与 rr_fps 同口径（1e8 ticks/s）。字形用游戏自己的 letter_draw（d=0 时字形在锚点
+   左侧，所以 demo_text 像 num_draw_center 那样从右往左排）。 */
+extern int g_cli0, g_cli1;      /* draw2_sim.c 的绘制裁剪边界（游戏坐标） */
+/* draw2_sim.c 的绘制原语（本文件不包含那个头，按最小改动就地声明） */
+extern void d2_box(float x, float y, float width, float height, int r, int g, int b);
+extern void d2_set_clip_x(int x0, int x1);
+static void demo_text(const char* s, int x_right, int y, int sz, int r, int g, int b)
+{
+    int n = 0, i, x = x_right;
+    while (s[n]) n++;
+    for (i = n - 1; i >= 0; i--) {          /* 最右字符先画，往左走 */
+        int c = (unsigned char)s[i];
+        if (c != ' ') {
+            int idx;
+            if (c >= '0' && c <= '9') idx = c - '0';
+            else if (c >= 'A' && c <= 'Z') idx = c - 'A' + 10;
+            else if (c >= 'a' && c <= 'z') idx = c - 'a' + 10;
+            else if (c == '.') idx = 36;
+            else if (c == '-') idx = 38;
+            else if (c == '+') idx = 39;
+            else idx = 37;
+            letter_draw(idx, x, y, sz, 0, r, g, b);
+        }
+        x -= (int)((float)sz * 1.7f);
+    }
+}
+#ifdef RR_SOA
+/* 【隔离自检】按 'u' 开关：同参数精灵分别走 CPU 路（d2_shape）与 op9 硬件路
+   （sp_draw_bullet），4 行 x 8 列（行=尺寸/路径，列=弹型）。抓帧后逐列比包围盒与主轴角，
+   可直接查出某个弹型或某档缩放在两条路之间的几何差异。 */
+extern void sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx);
+extern void sp_frame_setup(void);
+extern void sp_flush(void);
+extern void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx);
+extern void d2_clear(int r, int g, int b);
+uint32_t g_selftest = 0u;
+void selftest_draw(void){
+    /* g_selftest: 0=关 1=只画 CPU 路(d2_shape) 2=只画 op9 路(sp_draw_bullet)。
+       两条路用**完全相同的坐标/尺寸/弹型**：分两次抓帧后逐像素 diff，
+       任何差异都只可能来自两条路的绘制行为不同（几何/采样/混合）。
+       布局：8 列(弹型 0..7) x 2 行(尺寸 0.6 / 1.4)，都在场地内、不触裁剪边。 */
+    static const float sizes[2] = { 0.6f, 1.4f };
+    int t, row;
+    if (!g_selftest) return;
+    d2_clear(0, 0, 0);
+    for (row = 0; row < 2; row++) {
+        int py = row ? 320 : 120;                     /* 预 3/4 空间 y → 屏 240 / 90 */
+        for (t = 0; t < 8; t++) {
+            float sx = 100.0f + t * 60.0f;            /* 预空间 x → 屏 155..470 */
+            float wx = (sx - 320.0f) / 38.6274f;
+            float wy = (240.0f - (float)py) / 38.6274f;
+            if (g_selftest == 2) sp_draw_bullet(wx, wy, sizes[row], 0, 0, t, 1);
+            else                 d2_shape(wx, wy, sizes[row], 0, 0, t, 1);
+        }
+    }
+    sp_flush();
+}
+#endif
+void demo_overlay(void){
+    uint32_t now=tick();
+#ifdef RR_SOA
+    selftest_draw();          /* 画在场地带内（此时裁剪未解除） */
+#endif
+    int s0, s1, n=0, k=0;
+    char buf[16],t[5];
+    uint32_t v;
+    if(demo_t0==0u){ demo_t0=now; demo_frames=0u; }
+    demo_frames++;
+#ifdef RR_MM_DIAG
+    {   extern uint32_t g_mm_n,g_mm_dx,g_mm_dy,g_mm_ds,g_mm_dsh,g_mm_dc;
+        extern uint32_t g_mm_hx,g_mm_fx,g_mm_hy,g_mm_fy,g_mm_hpx,g_mm_fpx,g_mm_hpy,g_mm_fpy;
+        extern uint32_t g_mm_hc,g_mm_fc,g_mm_hs,g_mm_fs,g_mm_hsh,g_mm_fsh,g_mm_hco,g_mm_fco;
+        static uint32_t t_last=0u;
+        if(now-t_last>=50000000u){
+            t_last=now;
+            rr_printf("[MM] n=%u | diff x=%u y=%u size=%u shape=%u col=%u cnt=%u\n"
+                      "[MM] chg hot  x=%u y=%u px=%u py=%u cnt=%u size=%u shape=%u col=%u\n"
+                      "[MM] chg pool x=%u y=%u px=%u py=%u cnt=%u size=%u shape=%u col=%u\n",
+                g_mm_n,g_mm_dx,g_mm_dy,g_mm_ds,g_mm_dsh,g_mm_dc,g_mm_dc,
+                g_mm_hx,g_mm_hy,g_mm_hpx,g_mm_hpy,g_mm_hc,g_mm_hs,g_mm_hsh,g_mm_hco,
+                g_mm_fx,g_mm_fy,g_mm_fpx,g_mm_fpy,g_mm_fc,g_mm_fs,g_mm_fsh,g_mm_fco);
+        }
+    }
+#endif
+    if(now-demo_t0>=50000000u){                 /* 0.5 s */
+        demo_fps=(uint32_t)((uint64_t)demo_frames*100000000u/(uint64_t)(now-demo_t0));
+        demo_frames=0u; demo_t0=now;
+    }
+    v=demo_fps;
+    buf[n++]='F'; buf[n++]='P'; buf[n++]='S'; buf[n++]=' ';
+    if(v==0u) buf[n++]='0';
+    while(v){ t[k++]=(char)('0'+v%10u); v/=10u; }
+    while(k) buf[n++]=t[--k];
+    buf[n]=0;
+    s0=g_cli0; s1=g_cli1;
+    d2_set_clip_x(0, FB_W);                     /* 右边距在场地裁剪带之外 */
+    /* 黑底：擦掉上一帧的字（这块在游戏里就是背景黑边，擦完看不出痕迹） */
+    d2_box(576.0f, 40.0f, 64.0f, 32.0f, 0, 0, 0);
+    demo_text(buf, 636, 20, 11, 255, 255, 255);          /* 上行：帧率（纯白） */
+    if(g_demo) demo_text("DEMO", 636, 52, 11, 255, 255, 255);  /* 下行：徽标 */
+    d2_set_clip_x(s0, s1);
 }

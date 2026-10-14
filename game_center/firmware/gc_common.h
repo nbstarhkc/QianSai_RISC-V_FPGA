@@ -25,6 +25,9 @@ enum { GC_KIT=0, GC_SHMUP=1, GC_QB=2, GC_ECS=3, GC_RROOTAGE=4 };
 #define GC_DOWN  8u
 #define GC_A     16u  /* confirm / fire */
 #define GC_B     32u  /* secondary / skill */
+/* 演示模式切换（rRootage 用）：手柄 Y。硬件掩码本来就有 BTN_Y(bit15)，
+   以前没往游戏层传；走和其它键同一条 held/rise 通路，边沿自动生成。 */
+#define GC_Y     64u
 
 /* Analogue stick dead zone in raw 16-bit units (~18%): the hardware's own
    hysteresis covers the digital bits, this one keeps a resting stick from

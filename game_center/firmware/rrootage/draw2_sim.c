@@ -1153,6 +1153,8 @@ void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorI
         sc = size / c->nominal;
         pad = (float)((c->w > c->h ? c->w : c->h) * (sc < 0 ? -sc : sc)) * 0.75f + 2.0f;
         if (sx < -pad || sx > (float)FB_W + pad || sy < -pad || sy > (float)FB_H + pad) return;
+#ifdef RR_MM_DIAG   /* dump 诊断（默认关） */
+#endif
         emit_cell_ang(c, sx, sy, ang, sc, 255, D2_BULLET_AFOP);
     }
 }

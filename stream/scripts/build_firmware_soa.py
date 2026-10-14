@@ -35,6 +35,10 @@ if old not in src:
     raise SystemExit('build_firmware_soa: pattern not found')
 src = src.replace(old, new, 1)
 # op9 测量模块 rr_perf.c（引擎 14 根 perf 事件快照）
+# 外部叠加：给 SoA 树加 -DRR_SOA=1 宏（自检代码只在 SoA 树编译）
+src = src.replace("    rr_opts += rr_prof_opts",
+                  """    rr_prof_opts += ['-DRR_SOA=1']
+    rr_opts += rr_prof_opts""", 1)
 _RRPORT = "game_center_sources.append((str(__import__('pathlib').Path(r'{root}')/'stream'/'firmware'/'rr_port_soa.c'), [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))"
 _RRPERF = "    game_center_sources.append((str(__import__('pathlib').Path(r'{root}')/'stream'/'firmware'/'rr_perf.c'), [*opts,'-I',rr], 'rr_perf.o'))"
 src = src.replace(
