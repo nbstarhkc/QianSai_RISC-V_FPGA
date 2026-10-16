@@ -36,6 +36,7 @@
         <efx:design_file name="../rtl/usb_gamepad_auto.v" version="default" library="default" />
         <efx:design_file name="../rtl/usb_host_reg_io.v" version="default" library="default" />
         <efx:design_file name="../rtl/usb_gamepad_snapshot.v" version="default" library="default" />
+        <efx:design_file name="../rtl/usb_gamepad_outbox.v" version="default" library="default" />
         <efx:design_file name="../rtl/apb_usb_cdc.v" version="default" library="default" />
         <efx:design_file name="../vendor/core_usb_host/src_v/usbh_host.v" version="default" library="default" />
         <efx:design_file name="../vendor/core_usb_host/src_v/usbh_sie.v" version="default" library="default" />

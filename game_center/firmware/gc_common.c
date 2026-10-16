@@ -19,6 +19,166 @@ static uint8_t  gc_pad_prev_pad GC_DDR;
 static uint32_t gc_pad_reports GC_DDR;
 static uint32_t gc_pad_errors GC_DDR;
 static int16_t  gc_pad_ax GC_DDR, gc_pad_ay GC_DDR;
+/* Right stick, kept raw: it is the motion channel on a Flydigi pad (the pad
+   fuses its six-axis and drives this axis), so a dead zone here would hide a
+   configured-but-quiet motion map from the host. */
+static int16_t  gc_pad_rx GC_DDR, gc_pad_ry GC_DDR;
+static uint8_t  gc_pad_rt GC_DDR, gc_pad_lt GC_DDR;
+/* Conditioned motion vector and the settings behind it, one set per axis. They
+   live in the high DDR scratch region like every other game-center global, and
+   are what the hub's motion page edits. */
+static int16_t  gc_mot_x GC_DDR, gc_mot_y GC_DDR;
+static uint16_t gc_mot_dz[GC_MOTION_AXES] GC_DDR, gc_mot_gain[GC_MOTION_AXES] GC_DDR;
+static uint8_t  gc_mot_expo[GC_MOTION_AXES] GC_DDR, gc_mot_inv[GC_MOTION_AXES] GC_DDR;
+
+/* --- rumble ---------------------------------------------------------------- */
+#define GC_RUMBLE_FRAMES 7u       /* re-armed by every hit, so a burst buzzes */
+/* The stop is repeated rather than sent once: a single output packet that comes
+   back NAK and is retired leaves the motors latched at the last level, which is
+   exactly how a short test buzz turned into "it will not stop". */
+#define GC_RUMBLE_RELEASE 24u
+/* A hit saturates here and the launcher's test key uses GC_RUMBLE_TEST: the
+   player asked for a low, continuous feel, and nothing may ask for more. */
+#define GC_RUMBLE_MAX     120u
+static uint8_t  gc_rum_l GC_DDR, gc_rum_r GC_DDR;
+static uint16_t gc_rum_frames GC_DDR, gc_rum_release GC_DDR;
+
+/* {type, length, request, left, right, 0, 0, 0} - the same shape the receiver's
+   own input reports use, so the length field sits where the wire expects it. */
+/* Which endpoint and PID this receiver accepts is not documented. The wired 360
+   pad uses an OUT token on endpoint 2 with DATA0; a different guess is an
+   application reflash, not a bitstream rebuild. */
+#define GC_RUMBLE_PID   0xe1u
+/* The receiver's configuration descriptor (read on the PC through the hub, the
+   same way USBView does) shows one FF/5D/01 interface with an IN endpoint at
+   0x81 and an OUT endpoint at 0x05 - not the wired pad's endpoint 2, which is
+   why the first sweep found nothing. */
+#define GC_RUMBLE_EP    5u
+#define GC_RUMBLE_DATA1 0u
+static void gc_rumble_send(uint8_t left,uint8_t right) {
+  /* Command first, then the level: the level write is what arms the transfer. */
+  usb_gamepad_write(USB_GAMEPAD_RUMBLE_CMD,
+      USB_GAMEPAD_RUMBLE_CMD_PACK(GC_RUMBLE_PID,GC_RUMBLE_EP,GC_RUMBLE_DATA1));
+  usb_gamepad_write(USB_GAMEPAD_RUMBLE,USB_GAMEPAD_RUMBLE_LEVEL(right,left));
+}
+void gc_rumble(uint8_t left,uint8_t right) {
+  if(!usb_gamepad_present()) return;
+  if(left>GC_RUMBLE_MAX) left=GC_RUMBLE_MAX;
+  if(right>GC_RUMBLE_MAX) right=GC_RUMBLE_MAX;
+  gc_rum_l=left; gc_rum_r=right; gc_rum_frames=GC_RUMBLE_FRAMES;
+  gc_rumble_send(left,right);
+}
+/* Immediate silence: for the panic key, and for anything that must not leave the
+   pad buzzing. */
+void gc_rumble_stop(void) {
+  if(!usb_gamepad_present()) return;
+  gc_rum_frames=0; gc_rum_l=0; gc_rum_r=0; gc_rum_release=GC_RUMBLE_RELEASE;
+}
+void gc_rumble_poll(void) {
+  if(!usb_gamepad_present()) { gc_rum_frames=0; gc_rum_release=0; return; }
+  if(gc_rum_frames) {
+    gc_rum_frames--;
+    gc_rumble_send(gc_rum_l,gc_rum_r);
+    if(!gc_rum_frames) gc_rum_release=GC_RUMBLE_RELEASE;
+  } else if(gc_rum_release) {
+    gc_rum_release--;
+    gc_rumble_send(0,0);          /* keep saying it until one gets through */
+  }
+}
+uint8_t gc_rumble_ok(void)   { return USB_GAMEPAD_OUT_OK(usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS)); }
+uint8_t gc_rumble_fail(void) { return 0; }   /* the counter moved out; see out_ok */
+
+void gc_motion_defaults(void) {
+  for(int a=0;a<GC_MOTION_AXES;a++) {
+    gc_mot_dz[a]=GC_MOTION_DZ_DEFAULT; gc_mot_gain[a]=GC_MOTION_GAIN_DEFAULT;
+    gc_mot_expo[a]=GC_MOTION_EXPO_DEFAULT; gc_mot_inv[a]=0;
+  }
+}
+unsigned gc_motion_value(int row,int axis) {
+  if(axis<0||axis>=GC_MOTION_AXES) return 0;
+  switch(row) {
+    case GC_MOT_ROW_DZ:   return gc_mot_dz[axis];
+    case GC_MOT_ROW_GAIN: return gc_mot_gain[axis];
+    case GC_MOT_ROW_EXPO: return gc_mot_expo[axis];
+    case GC_MOT_ROW_INV:  return gc_mot_inv[axis];
+    default: return 0;
+  }
+}
+void gc_motion_adjust(int row,int axis,int dir) {
+  if(axis<0||axis>=GC_MOTION_AXES) return;
+  /* Values wrap at both ends. A dead zone that has been dialled to 8000 would
+     otherwise take eighty presses to clear, and the wrap needs no extra key -
+     which is what frees A to switch columns instead. */
+  int lo,hi,step;
+  switch(row) {
+    case GC_MOT_ROW_DZ:   lo=0; hi=(int)GC_MOTION_DZ_MAX;   step=(int)GC_MOTION_DZ_STEP;   break;
+    case GC_MOT_ROW_GAIN: lo=(int)GC_MOTION_GAIN_MIN; hi=(int)GC_MOTION_GAIN_MAX; step=(int)GC_MOTION_GAIN_STEP; break;
+    case GC_MOT_ROW_EXPO: lo=0; hi=(int)GC_MOTION_EXPO_MAX; step=1; break;
+    default: gc_mot_inv[axis]^=1u; return;
+  }
+  int v=(int)((row==GC_MOT_ROW_DZ)?gc_mot_dz[axis]:(row==GC_MOT_ROW_GAIN)?gc_mot_gain[axis]:gc_mot_expo[axis]);
+  v+=dir*step;
+  int span=hi-lo+step;                 /* wrap by one step past the far end */
+  while(v<lo)v+=span;
+  while(v>hi)v-=span;
+  if(row==GC_MOT_ROW_DZ) gc_mot_dz[axis]=(uint16_t)v;
+  else if(row==GC_MOT_ROW_GAIN) gc_mot_gain[axis]=(uint16_t)v;
+  else gc_mot_expo[axis]=(uint8_t)v;
+}
+unsigned gc_motion_row_max(int row) {
+  switch(row) {
+    case GC_MOT_ROW_DZ:   return GC_MOTION_DZ_MAX;
+    case GC_MOT_ROW_GAIN: return GC_MOTION_GAIN_MAX;
+    case GC_MOT_ROW_EXPO: return GC_MOTION_EXPO_MAX;
+    default: return 0;                 /* INVERT is a flag, not a scale */
+  }
+}
+const char *gc_motion_row_name(int row) {
+  static const char *const names[GC_MOT_ROWS]={"DEAD ZONE","SENSITIVITY","EXPO CURVE","INVERT"};
+  return (row>=0&&row<GC_MOT_ROWS)?names[row]:"";
+}
+int16_t gc_motion_x(void) { return gc_mot_x; }
+int16_t gc_motion_y(void) { return gc_mot_y; }
+
+/* The kit save record's unused tail: two 6-byte axis blocks, then a layout byte
+   and a marker, so a record written before this page existed (all zeros) is
+   rejected rather than read as a deliberate setting. */
+#define GC_MOTION_TAIL_MARK   0x4du  /* 'M' */
+#define GC_MOTION_TAIL_LAYOUT 2u     /* per-axis blocks; 1 was the single-axis one */
+void gc_motion_encode(uint8_t out[GC_MOTION_TAIL]) {
+  for(int a=0;a<GC_MOTION_AXES;a++) {
+    uint8_t *p=&out[a*6];
+    p[0]=(uint8_t)(gc_mot_dz[a]&255u);   p[1]=(uint8_t)(gc_mot_dz[a]>>8);
+    p[2]=(uint8_t)(gc_mot_gain[a]&255u); p[3]=(uint8_t)(gc_mot_gain[a]>>8);
+    p[4]=gc_mot_expo[a];                 p[5]=(uint8_t)(gc_mot_inv[a]?1u:0u);
+  }
+  out[12]=GC_MOTION_TAIL_LAYOUT;
+  out[13]=GC_MOTION_TAIL_MARK;
+}
+int gc_motion_decode(const uint8_t in[GC_MOTION_TAIL]) {
+  /* An unset tail and an out-of-range one both mean "this build cannot trust
+     what is there", and both fall back to the transparent defaults. Returning
+     with the fields still zero would be worse than useless: zeros read as "no
+     dead zone at minimum gain", which is a setting no player would choose and
+     which the boot log could not tell apart from a successful load. */
+  int ok=(in[13]==GC_MOTION_TAIL_MARK)&&(in[12]==GC_MOTION_TAIL_LAYOUT);
+  uint16_t dz[GC_MOTION_AXES],gain[GC_MOTION_AXES];
+  uint8_t expo[GC_MOTION_AXES],inv[GC_MOTION_AXES];
+  for(int a=0;a<GC_MOTION_AXES;a++) {
+    const uint8_t *p=&in[a*6];
+    dz[a]=(uint16_t)(p[0]|((uint16_t)p[1]<<8));
+    gain[a]=(uint16_t)(p[2]|((uint16_t)p[3]<<8));
+    expo[a]=p[4]; inv[a]=(uint8_t)(p[5]?1u:0u);
+    if(gain[a]<GC_MOTION_GAIN_MIN||gain[a]>GC_MOTION_GAIN_MAX) ok=0;
+    if(dz[a]>GC_MOTION_DZ_MAX||expo[a]>GC_MOTION_EXPO_MAX) ok=0;
+  }
+  if(!ok) { gc_motion_defaults(); return 0; }
+  for(int a=0;a<GC_MOTION_AXES;a++) {
+    gc_mot_dz[a]=dz[a]; gc_mot_gain[a]=gain[a];
+    gc_mot_expo[a]=expo[a]; gc_mot_inv[a]=inv[a];
+  }
+  return 1;
+}
 
 /* One APB snapshot read per rendered frame. Maps the receiver onto the same
    bit language the keyboard uses:
@@ -30,13 +190,13 @@ static int16_t  gc_pad_ax GC_DDR, gc_pad_ay GC_DDR;
    down because re-enumeration resets it in hardware, and a stale latch would
    turn that reset into a phantom confirmation. */
 GcPad gc_gamepad(void) {
-  GcPad out={0,0,0,0,0};
+  GcPad out={0,0,0,0,0,0,0};
   if(!usb_gamepad_present()) { gc_pad_seen=0; gc_pad_prev_pad=0; return out; }
   uint32_t state=usb_gamepad_state();
   uint16_t buttons=(uint16_t)usb_gamepad_read(USB_GAMEPAD_BUTTONS);
   uint32_t axes=usb_gamepad_read(USB_GAMEPAD_LEFT_AXIS);
-  gc_pad_reports=usb_gamepad_read(USB_GAMEPAD_REPORTS);
-  gc_pad_errors=usb_gamepad_read(USB_GAMEPAD_ERRORS);
+  gc_pad_reports=USB_GAMEPAD_STATE_REPORTS(state);
+  gc_pad_errors=USB_GAMEPAD_AXIS_ERRORS(usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS));
   if(!(state&USB_GAMEPAD_VALID)) { gc_pad_seen=0; gc_pad_prev_pad=0; return out; }
   uint8_t had=gc_pad_seen;
   uint16_t count=USB_GAMEPAD_A_COUNT(state);
@@ -54,12 +214,38 @@ GcPad gc_gamepad(void) {
      digital direction bits; the vector needs its own dead zone so a resting
      stick cannot creep. LY is positive upwards, screen y grows downwards. */
   {
-    int32_t lx=(int16_t)(axes&0xffffu), ly=(int16_t)(axes>>16);
-    if(lx>-GC_STICK_DEADZONE&&lx<GC_STICK_DEADZONE)lx=0;
-    if(ly>-GC_STICK_DEADZONE&&ly<GC_STICK_DEADZONE)ly=0;
-    out.ax=(int16_t)(lx*256/32767);
-    out.ay=(int16_t)(-ly*256/32767);
+    /* The wire carries the top byte of each axis, i.e. already Q8, so this is a
+       sign-extend rather than a rescale; the dead zone is in the same units. */
+    int32_t lx=USB_GAMEPAD_LX8(axes), ly=USB_GAMEPAD_LY8(axes);
+    if(lx>-GC_STICK_DEADZONE8&&lx<GC_STICK_DEADZONE8)lx=0;
+    if(ly>-GC_STICK_DEADZONE8&&ly<GC_STICK_DEADZONE8)ly=0;
+    out.ax=(int16_t)lx;
+    out.ay=(int16_t)(-ly);
     gc_pad_ax=out.ax; gc_pad_ay=out.ay;
+    /* One more APB word per rendered frame. Raw counts stay available for the
+       hub's readout and for diagnostics; the conditioned pair is what games and
+       the settings page consume. */
+    {
+      /* RX shares its word with the transfer counters, so RY rides in the low
+         half of the left-axis word instead (see the four-word map in
+         rtl/usb_gamepad_host.v). Reading RY from the right-axis word - which is
+         where it used to live - silently yields the counters, i.e. zero. */
+      uint32_t raxes=usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS);
+      gc_pad_rx=(int16_t)(raxes&0xffffu);
+      gc_pad_ry=(int16_t)(axes&0xffffu);
+      /* Triggers ride the same snapshot read: RT in the low byte, LT in the
+         high one. A second APB word, so it can land one snapshot later than the
+         axes - irrelevant for a trigger that is held for many frames. */
+      gc_pad_rt=USB_GAMEPAD_RT(usb_gamepad_read(USB_GAMEPAD_TRIGGERS));
+      gc_pad_lt=0;                    /* the board does not read the left trigger */
+      out.rt=gc_pad_rt; out.lt=gc_pad_lt;
+      /* Self-healing default: also covers a power-up where nothing has loaded a
+         saved setting yet, and a save tail that failed its range check. */
+      if(gc_mot_gain[0]<GC_MOTION_GAIN_MIN||gc_mot_gain[0]>GC_MOTION_GAIN_MAX||
+         gc_mot_gain[1]<GC_MOTION_GAIN_MIN||gc_mot_gain[1]>GC_MOTION_GAIN_MAX) gc_motion_defaults();
+      gc_mot_x=(int16_t)gc_motion_shape(gc_pad_rx,gc_mot_dz[0],gc_mot_gain[0],gc_mot_expo[0],gc_mot_inv[0]);
+      gc_mot_y=(int16_t)gc_motion_shape(gc_pad_ry,gc_mot_dz[1],gc_mot_gain[1],gc_mot_expo[1],gc_mot_inv[1]);
+    }
   }
   /* Direction/secondary edges come from the held bits, so menus can navigate
      with either the D-pad or the left stick. A fresh link latches without
@@ -74,6 +260,8 @@ uint32_t gc_gamepad_reports(void) { return gc_pad_reports; }
 uint32_t gc_gamepad_errors(void)  { return gc_pad_errors; }
 int16_t gc_gamepad_axis_x(void)   { return gc_pad_ax; }
 int16_t gc_gamepad_axis_y(void)   { return gc_pad_ay; }
+int16_t gc_gamepad_rx(void)       { return gc_pad_rx; }
+int16_t gc_gamepad_ry(void)       { return gc_pad_ry; }
 
 /* Forget the edge latches. Called whenever a screen takes over the input, so a
    button that was already held when the game started cannot fire immediately
@@ -97,7 +285,8 @@ void gc_reset_input(void) {
 GcInput gc_poll(void) {
   GcInput in;
   uint8_t pad=0; char ch=0;
-  in.ch=0; in.back=0; in.grab=0; in.hold=0; in.quit=0; in.ax=0; in.ay=0;
+  in.ch=0; in.back=0; in.grab=0; in.hold=0; in.quit=0; in.ax=0; in.ay=0; in.mx=0; in.my=0;
+  in.rt=0; in.lt=0;
 
   while((U(4)>>24)!=0u) {
     char c=(char)(U(0)&255u);
@@ -127,6 +316,12 @@ GcInput gc_poll(void) {
   pad|=gp.pad;
   in.back|=(uint8_t)gp.back;
   in.ax=gp.ax; in.ay=gp.ay;
+  /* Motion rides along with the pad snapshot: same poll, same fall-off rules,
+     so a pad that stops reporting drops the vector to zero with everything
+     else instead of leaving the ship drifting on a stale tilt. */
+  in.mx=gc_mot_x; in.my=gc_mot_y;
+  in.rt=gp.rt; in.lt=gp.lt;
+  gc_rumble_poll();
   in.pad=pad;
   in.rise=(uint8_t)((pad&~gc_prev_pad)|gp.rise);
   gc_prev_pad=pad;
@@ -188,6 +383,25 @@ void gc_uart_report(const char *tag,const char *game) {
     puts_(" pst=");hex(usb_gamepad_state());
     puts_(" ax=");hex((uint32_t)(uint16_t)gc_pad_ax);
     puts_(" ay=");hex((uint32_t)(uint16_t)gc_pad_ay);
+    /* Raw right stick. A Flydigi pad drives this axis from its own six-axis
+       fusion, so with the motion map configured these two move while the pad is
+       tilted and the rest of the receiver protocol stays untouched. */
+    puts_(" rt=");hex(gc_pad_rt);
+    /* Host-to-device transfers: ok counts packets that left the port. */
+    puts_(" rmb=");hex(gc_rumble_ok());
+    puts_(" rx=");hex((uint32_t)(uint16_t)gc_pad_rx);
+    puts_(" ry=");hex((uint32_t)(uint16_t)gc_pad_ry);
+    /* Motion settings and what the conditioning chain produced from the same
+       snapshot, so a host can check the arithmetic against the raw pair without
+       looking at the screen: dz,gain,expo,invert per axis, then the output. */
+    puts_(" mo=");
+    for(int a=0;a<GC_MOTION_AXES;a++) {
+      if(a)puts_(";");
+      hex(gc_mot_dz[a]);puts_(",");hex(gc_mot_gain[a]);puts_(",");
+      hex(gc_mot_expo[a]);puts_(",");hex(gc_mot_inv[a]);
+    }
+    puts_("|");
+    hex((uint32_t)(uint16_t)gc_mot_x);puts_(",");hex((uint32_t)(uint16_t)gc_mot_y);
   }
   puts_(" underflow="); hex(V(0x18));
   puts_(" axi="); hex(V(0x1c));

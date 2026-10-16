@@ -8,15 +8,41 @@
    SoC that page is the PER1 performance monitor, so this build decodes the
    gamepad on page 8'h04. Keep this in step with rtl/ddr3_example_top.v. */
 #define USB_GAMEPAD_BASE       0xf8100400u
-#define USB_GAMEPAD_STATE      (USB_GAMEPAD_BASE + 0x80u)
-#define USB_GAMEPAD_REPORTS    (USB_GAMEPAD_BASE + 0x84u)
-#define USB_GAMEPAD_ERRORS     (USB_GAMEPAD_BASE + 0x88u)
-#define USB_GAMEPAD_BUTTONS    (USB_GAMEPAD_BASE + 0x8cu)
-#define USB_GAMEPAD_LEFT_AXIS  (USB_GAMEPAD_BASE + 0x90u)
-#define USB_GAMEPAD_RIGHT_AXIS (USB_GAMEPAD_BASE + 0x94u)
-#define USB_GAMEPAD_TRIGGERS   (USB_GAMEPAD_BASE + 0x98u)
+/* Five words, not seven: the device runs at 100% of its logic cells and the
+   mailbox costs two flip-flops per bit. The left stick travels as its top byte
+   - already the Q8 scale the games want - and the right stick keeps all 16 bits
+   because the motion page needs that resolution. */
+#define USB_GAMEPAD_STATE      (USB_GAMEPAD_BASE + 0x80u)  /* reports, a_count, state, flags */
+#define USB_GAMEPAD_BUTTONS    (USB_GAMEPAD_BASE + 0x84u)  /* buttons, then RT */
+#define USB_GAMEPAD_LEFT_AXIS  (USB_GAMEPAD_BASE + 0x88u)  /* LY, LX (signed Q8), then RY */
+#define USB_GAMEPAD_RIGHT_AXIS (USB_GAMEPAD_BASE + 0x8cu)  /* RX, then errors, then out_ok */
+#define USB_GAMEPAD_RUMBLE     (USB_GAMEPAD_BASE + 0xb0u)  /* write {right,left} */
+#define USB_GAMEPAD_RUMBLE_CMD (USB_GAMEPAD_BASE + 0xb4u)  /* write {pid,ep,data1} */
+#define USB_GAMEPAD_TRIGGERS   USB_GAMEPAD_BUTTONS         /* same word */
 #define USB_GAMEPAD_ID         (USB_GAMEPAD_BASE + 0xfcu)
 #define USB_GAMEPAD_ID_VALUE   0x50414432u /* PAD2 */
+
+/* Host-to-device path. A single store to RUMBLE arms one transfer: the engine
+   owns the endpoint, the PID and the eight-byte report template, so the write
+   carries only the two motor strengths. At most one packet goes out between
+   polls, and only while the link is up. */
+#define USB_GAMEPAD_RUMBLE_CMD_PACK(pid,ep,data1) \
+  ((uint32_t)(pid)|(((uint32_t)(ep)&0xfu)<<8)|(((uint32_t)(data1)&1u)<<12))
+#define USB_GAMEPAD_RUMBLE_LEVEL(right,left) \
+  ((uint32_t)(uint8_t)(left)|(((uint32_t)(uint8_t)(right))<<8))
+
+/* Field helpers. The left stick travels as its top byte, which is already the Q8
+   scale the games use. There is no LT field: nothing on the board reads the left
+   trigger, and every bit of this mailbox costs two flip-flops on a device that
+   has run out of cells. */
+#define USB_GAMEPAD_RT(v)    ((uint8_t)(((v) >> 24) & 0xffu))
+#define USB_GAMEPAD_LX8(v)   ((int8_t)(((v) >> 16) & 0xffu))   /* signed, Q8 */
+#define USB_GAMEPAD_LY8(v)   ((int8_t)(((v) >> 24) & 0xffu))
+#define USB_GAMEPAD_STATE_REPORTS(v) ((uint8_t)(((v) >> 24) & 0xffu))
+#define USB_GAMEPAD_AXIS_ERRORS(v)   ((uint8_t)(((v) >> 16) & 0xffu))
+/* Completed host-to-device transfers, top byte of the right-axis word: non-zero
+   is proof that a packet actually left the port. */
+#define USB_GAMEPAD_OUT_OK(v)   ((uint8_t)(((v) >> 24) & 0xffu))
 
 #define USB_GAMEPAD_VALID      (1u << 0)
 #define USB_GAMEPAD_LEFT       (1u << 1)
@@ -38,9 +64,9 @@
 #define USB_GAMEPAD_BTN_Y      (1u << 15)
 
 /* The upper half of STATE increments on every A rising edge. */
-#define USB_GAMEPAD_A_COUNT(s)  ((uint16_t)((s) >> 16))
+#define USB_GAMEPAD_A_COUNT(s)  ((uint8_t)(((s) >> 16) & 0xffu))
+/* The right-axis word carries a single 16-bit axis, so only X has a macro. */
 #define USB_GAMEPAD_AXIS_X(v)   ((int16_t)((v) & 0xffffu))
-#define USB_GAMEPAD_AXIS_Y(v)   ((int16_t)((v) >> 16))
 
 /* Use the platform's register accessor when one is already in scope (the
    firmware and its host test models both define REG): on the board it is the
@@ -51,6 +77,17 @@ static inline uint32_t usb_gamepad_read(uint32_t address) { return REG(address);
 static inline uint32_t usb_gamepad_read(uint32_t address)
 {
     return *(volatile uint32_t *)(uintptr_t)address;
+}
+#endif
+
+/* Only the rumble registers in this window accept a store; every other offset
+   is read-only and returns the snapshot. */
+#ifdef REG
+static inline void usb_gamepad_write(uint32_t address, uint32_t value) { REG(address) = value; }
+#else
+static inline void usb_gamepad_write(uint32_t address, uint32_t value)
+{
+    *(volatile uint32_t *)(uintptr_t)address = value;
 }
 #endif
 

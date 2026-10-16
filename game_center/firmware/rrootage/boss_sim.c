@@ -719,11 +719,16 @@ static void destroyBoss(void)
     ship.absEng = 0;
 }
 
+/* 上一帧实际扣掉的血量（0=没打到）。板端主循环每步清零、步进后读一次，
+   用来驱动震动反馈；放在这里而不是回调，是为了让 boss_sim 不依赖游戏中心。 */
+int bossLastDamage;
+
 void boss_damage(int dmg)
 {
     /* Homing/reflected shots can arrive after a phase has ended. */
     if(dmg<=0||(boss.state!=ATTACKING&&boss.state!=LAST_ATTACK))return;
     if(dmg>boss.shield)dmg=boss.shield;
+    bossLastDamage=dmg;
     int tn, pn, bn;
     int i, j;
     BossTree* bt;

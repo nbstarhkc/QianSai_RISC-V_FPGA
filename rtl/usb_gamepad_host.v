@@ -23,13 +23,36 @@ module usb_gamepad_host #(parameter AUTONOMOUS=1) (
     wire [7:0] addr, lt, rt, debug_state;
     wire [31:0] data, result, game_state, reports, errors;
     wire [15:0] buttons, lx, ly, rx, ry;
-    wire [223:0] snapshot;
+    wire [127:0] snapshot;
+    /* Host-to-device request. wr1 is a one-cycle strobe: a bare psel/penable
+       gate would fire once per APB phase, and each phase toggles the request, so
+       the two toggles would cancel and the transfer would never happen. */
+    wire [7:0] out_ok;
+    wire out_pending, out_ack;
+    wire [7:0] out_level;
+    wire [12:0] out_cmd;
+    reg rumble_wr_d;
+    wire rumble_wr = psel && penable && pwrite;
+    /* One-cycle strobes: the bare APB phase lasts two cycles, and each cycle
+       would toggle the request, so the two toggles would cancel and the
+       transfer would never happen. */
+    wire rumble_wr1 = rumble_wr && !rumble_wr_d && (paddr==8'hb0);
+    wire rumble_cmd = rumble_wr && !rumble_wr_d && (paddr==8'hb4);
+    always @(posedge pclk or posedge preset[2])
+        if(preset[2]) rumble_wr_d<=0; else rumble_wr_d<=rumble_wr;
     usb_gamepad_auto controller (
         .clk(uclk),.reset(ureset[2]),.io_req(req),.io_write(write_op),
         .io_addr(addr),.io_data(data),.io_done(done),.io_error(error),.io_result(result),
         .game_state(game_state),.reports(reports),.errors(errors),.buttons(buttons),
         .lx(lx),.ly(ly),.rx(rx),.ry(ry),.lt(lt),.rt(rt),
-        .configured(configured),.valid(valid),.debug_state(debug_state)
+        .configured(configured),.valid(valid),.debug_state(debug_state),
+        .out_pending(out_pending),.out_level(out_level),.out_cmd(out_cmd),
+        .out_ack(out_ack),.out_ok(out_ok),.out_fail()
+    );
+    usb_gamepad_outbox outbox (
+        .uclk(uclk),.pclk(pclk),.ureset(ureset[2]),.preset(preset[2]),
+        .wr1(rumble_wr1),.level_p(pwdata[15:0]),.wr_cmd(rumble_cmd),.cmd_p(pwdata[12:0]),
+        .pending(out_pending),.level_u(out_level),.cmd_u(out_cmd),.ack(out_ack)
     );
     usb_host_reg_io master (
         .clk(uclk),.reset(ureset[2]),.req(req),.write_op(write_op),.addr(addr),.data(data),
@@ -40,16 +63,22 @@ module usb_gamepad_host #(parameter AUTONOMOUS=1) (
     );
     usb_gamepad_snapshot mailbox (
         .uclk(uclk),.pclk(pclk),.ureset(ureset[2]),.preset(preset[2]),
-        .data_u({14'b0,configured,valid,lt,rt,ry,rx,ly,lx,16'b0,buttons,errors,reports,game_state}),
+        .data_u({ {out_ok,errors[7:0],rx},                             /* 0x8c */
+                  {ly[15:8],lx[15:8],ry},                              /* 0x88 */
+                  {rt,8'b0,buttons},                                   /* 0x84 */
+                  {reports[7:0],game_state[23:0]} }),                  /* 0x80 */
         .data_p(snapshot)
     );
+    /* Four words instead of seven: the design sits at 100% of its logic cells,
+       and the mailbox costs two flip-flops per bit. Left stick drops to its top
+       byte - which is already the Q8 scale the games use - the counters narrow,
+       and the right stick keeps all 16 bits because the motion page needs that
+       resolution. A write to b0 is the rumble level; nothing else takes writes. */
     assign prdata=paddr==8'hfc ? 32'h50414432 :
         paddr==8'h80 ? snapshot[31:0] : paddr==8'h84 ? snapshot[63:32] :
-        paddr==8'h88 ? snapshot[95:64] : paddr==8'h8c ? snapshot[127:96] :
-        paddr==8'h90 ? snapshot[159:128] : paddr==8'h94 ? snapshot[191:160] :
-        paddr==8'h98 ? snapshot[223:192] : 0;
+        paddr==8'h88 ? snapshot[95:64] : paddr==8'h8c ? snapshot[127:96] : 0;
     assign pready=1'b1;
-    assign pslverror=psel && penable && pwrite;
+    assign pslverror=psel && penable && pwrite && paddr!=8'hb0 && paddr!=8'hb4;
     end else begin : diagnostic
     wire local_reg = paddr == 8'hfc;
     assign prdata = local_reg ? 32'h55534231 : bridge_data;

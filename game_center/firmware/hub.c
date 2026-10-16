@@ -17,6 +17,7 @@
 #include "game.h"
 #include "gc_common.h"
 #include "usb_gamepad.h"
+#include "kit/save.h"
 #include "locale/font_zh.h"
 #include "locale/gc_previews.h"
 
@@ -240,7 +241,146 @@ static void chips_text(uint32_t fb) {
 
 /* ------------------------------------------------------------------- layers
    Geometry pass: background, panels, cards, the preview COPY and the button. */
+/* --- gamepad motion settings page (Y in the launcher) ----------------------
+
+   The pad fuses its own six-axis and drives the right stick, so the only thing
+   the board can tune is the shape of that stream. Every setting is per axis:
+   the pad's own mapping couples them (a sideways tilt reports a forward/back
+   component too), and a shared dead zone or gain cannot separate an intended
+   tilt from that leakage.
+
+   The page owns the whole frame. It has to: this firmware draws geometry first
+   and glyphs second, so a background painted in the geometry pass still sits
+   *under* the launcher's own labels - which is exactly how the first version of
+   this page ended up with two sets of text overlapping. Skipping the launcher
+   entirely (see hub_body/hub_body_text) is the only layout that is guaranteed
+   to have nothing on top. */
+#define MP_W 520
+#define MP_H 244
+#define MP_X ((W-MP_W)/2)
+#define MP_Y ((H-MP_H)/2)
+#define MP_ROW(i) (MP_Y+56+(i)*28)
+#define MP_BAR_W 80
+#define MP_COL_X (MP_X+176)       /* left edge of the X column's bar */
+#define MP_COL_Y (MP_X+356)       /* left edge of the Y column's bar */
+#define MP_VAL_X (MP_X+312)       /* right edge of the X column's number */
+#define MP_VAL_Y (MP_X+MP_W-28)   /* right edge of the Y column's number */
+
+static int hub_motion GC_DDR;      /* settings page open */
+static int hub_mot_cell GC_DDR;    /* 0..7: row * 2 + axis */
+static int hub_mot_dirty GC_DDR;
+
+/* Decimal with the sign first: ui_num() is unsigned and these are signed. */
+static char *mot_dec(char *p,int v) {
+  if(v<0){*p++='-';v=-v;}
+  char t[8];int n=0;
+  if(!v){*p++='0';return p;}
+  while(v){t[n++]=(char)('0'+v%10);v/=10;}
+  while(n)*p++=t[--n];
+  return p;
+}
+static char *mot_str(char *p,const char *s) { while(*s)*p++=*s++; return p; }
+
+static int mot_row(void) { return hub_mot_cell/2; }
+static int mot_axis(void) { return hub_mot_cell&1; }
+
+/* A setting's value as text. Sensitivity is Q8, so it is shown as a fixed-point
+   multiple (1.00X is exactly unity) instead of a raw count. */
+static void mot_value_text(char *out,int row,int axis) {
+  char *p=out;
+  unsigned v=gc_motion_value(row,axis);
+  if(row==GC_MOT_ROW_GAIN) {
+    unsigned c=v*100u/256u;
+    p=mot_dec(p,(int)(c/100u)); *p++='.'; *p++=(char)('0'+(c/10u)%10u); *p++=(char)('0'+c%10u); *p++='X';
+  } else if(row==GC_MOT_ROW_INV) {
+    if(v) { *p++='O'; *p++='N'; }
+    else  { *p++='O'; *p++='F'; *p++='F'; }
+  } else {
+    p=mot_dec(p,(int)v);
+  }
+  *p=0;
+}
+
+static void mot_bar(uint32_t fb,int y,int axis,unsigned num,unsigned den) {
+  int x=axis?MP_COL_Y:MP_COL_X;
+  ui_rect(fb,x,y,MP_BAR_W,10,0xff1e293bu);
+  if(den) {
+    int fw=(int)((uint32_t)MP_BAR_W*num/den);
+    if(fw>MP_BAR_W)fw=MP_BAR_W;
+    if(fw>0)ui_rect(fb,x,y,fw,10,axis?0xff38bdf8u:0xff4ade80u);
+  }
+}
+
+static void motion_panel_geom(uint32_t fb) {
+  ui_rect(fb,0,0,W,H,0xff05070eu);                          /* the frame is ours */
+  ui_rect(fb,0,MP_Y-28,W,MP_H+56,0xff0a1020u);
+  ui_rect(fb,MP_X+4,MP_Y+4,MP_W,MP_H,0xff05070du);          /* shadow */
+  ui_rect(fb,MP_X,MP_Y,MP_W,MP_H,0xff0d1526u);              /* body */
+  ui_rect(fb,MP_X,MP_Y,MP_W,2,0xff8be3ffu);                 /* accent */
+  outline(fb,MP_X,MP_Y,MP_W,MP_H,1,0xff2c3d63u);
+  ui_rect(fb,MP_X,MP_Y+34,MP_W,1,0xff23314fu);
+  /* Selected cell as a frame, not a fill: a filled box reads as a bar that is
+     already part full, which is exactly the wrong thing to say next to bars. */
+  {
+    int axis=mot_axis(),y=MP_ROW(mot_row());
+    int cx=axis?MP_COL_Y-6:MP_COL_X-6;
+    int cw=(axis?MP_VAL_Y:MP_VAL_X)-cx+2;
+    outline(fb,cx-3,y-3,cw+6,22,1,0xff6b8fc7u);
+  }
+  for(int r=0;r<GC_MOT_ROWS;r++) {
+    unsigned den=gc_motion_row_max(r);
+    for(int a=0;a<2;a++)
+      mot_bar(fb,MP_ROW(r)+2,a,den?gc_motion_value(r,a):0,den);
+  }
+  ui_rect(fb,MP_X+16,MP_Y+160,MP_W-32,1,0xff23314fu);
+  /* Conditioned pair, one meter per axis under its own column. */
+  {
+    int bw=150,cy=MP_Y+204;
+    int bx[2]={MP_X+120,MP_X+330};
+    for(int a=0;a<2;a++) {
+      int16_t v=a?gc_motion_y():gc_motion_x();
+      int len=(int)((int32_t)(v<0?-v:v)*(bw/2))/256;
+      if(len>bw/2)len=bw/2;
+      ui_rect(fb,bx[a],cy,bw,8,0xff1e293bu);
+      if(len>0)ui_rect(fb,v<0?bx[a]+bw/2-len:bx[a]+bw/2,cy+1,len,6,a?0xff38bdf8u:0xff4ade80u);
+      ui_rect(fb,bx[a]+bw/2,cy,1,8,0xff475569u);
+    }
+  }
+}
+
+static void motion_panel_text(uint32_t fb) {
+  ui_label(fb,MP_X+16,MP_Y+10,"MOTION SETTINGS",0xff8be3ffu);
+  ui_label(fb,MP_X+MP_W-24-text_w("Y CLOSE  A SWITCH COLUMN"),MP_Y+10,"Y CLOSE  A SWITCH COLUMN",0xff64748bu);
+  /* The active column's header is lit, so the cell frame is never the only clue
+     about which axis the next adjustment will hit. */
+  ui_label(fb,MP_VAL_X-text_w("X LEFT/RIGHT"),MP_Y+38,"X LEFT/RIGHT",mot_axis()?0xff2f6b46u:0xff4ade80u);
+  ui_label(fb,MP_VAL_Y-text_w("Y FWD/BACK"),MP_Y+38,"Y FWD/BACK",mot_axis()?0xff38bdf8u:0xff1e5a78u);
+  for(int r=0;r<GC_MOT_ROWS;r++) {
+    int sel=(r==mot_row());
+    ui_label(fb,MP_X+18,MP_ROW(r),gc_motion_row_name(r),sel?0xffe2e8f0u:0xff94a3b8u);
+    for(int a=0;a<2;a++) {
+      char v[12];
+      unsigned char_sel=(sel&&a==mot_axis());
+      mot_value_text(v,r,a);
+      /* Nudged up so the number centres on its bar instead of sitting on the
+         bar's bottom edge. */
+      ui_label(fb,(a?MP_VAL_Y:MP_VAL_X)-text_w(v),MP_ROW(r)-1,v,char_sel?0xffffffffu:0xffcbd5e1u);
+    }
+  }
+  ui_label(fb,MP_X+18,MP_Y+166,"RAW",0xff64748bu);
+  ui_label(fb,MP_X+18,MP_Y+184,"OUT",0xff64748bu);
+  { char v[40],*p=v; p=mot_str(p,"RX ");p=mot_dec(p,gc_gamepad_rx());p=mot_str(p,"   RY ");p=mot_dec(p,gc_gamepad_ry());*p=0;
+    ui_label(fb,MP_X+58,MP_Y+166,v,0xff4ade80u); }
+  { char v[40],*p=v; p=mot_str(p,"RX ");p=mot_dec(p,gc_motion_x());p=mot_str(p,"   RY ");p=mot_dec(p,gc_motion_y());*p=0;
+    ui_label(fb,MP_X+58,MP_Y+184,v,0xff38bdf8u); }
+  ui_label(fb,MP_X+18,MP_Y+222,"UP/DOWN ROW  LEFT/RIGHT VALUE  A COLUMN  B CLOSE",0xff64748bu);
+}
+
 static void hub_body(uint32_t fb) {
+  /* The settings page replaces the frame instead of covering it: glyphs are
+     drawn after geometry, so anything the launcher paints would come out on top
+     of the page's background. */
+  if(hub_motion) { motion_panel_geom(fb); return; }
   uint32_t f=hub_frame;
   uint32_t accent=gc_games[hub_sel].accent;
   /* vertical gradient with a soft accent glow behind the preview panel */
@@ -266,10 +406,13 @@ static void hub_body(uint32_t fb) {
   for(int i=0;i<GC_NGAMES;i++) list_card(fb,i,f);
   launch_button(fb,f);
   preview_frame(fb,f);
+  /* Geometry last so the page lands on top of everything it covers. */
+  if(hub_motion) motion_panel_geom(fb);
 }
 
 /* Text pass: the same layout, glyphs only. */
 static void hub_body_text(uint32_t fb) {
+  if(hub_motion) { motion_panel_text(fb); return; }
   const GcGame *g=&gc_games[hub_sel];
   /* title: 32x32 font at 2x = 64 px cells, one descriptor per glyph */
   draw_text_big(fb,12,2,2,"GAME CENTER",0xff8be3ffu);
@@ -319,11 +462,15 @@ static void hub_body_text(uint32_t fb) {
     uint32_t c=(uf||ax)?0xfff87171u:0xff22c55eu;
     ui_label(fb,W-24-text_w(s),H-36,s,c);
   }
-  ui_label(fb,12,H-20,"PAD: STICK MOVE   A CONFIRM/FIRE   B SECONDARY   START BACK",0xff4a566du);
-  /* Live stick vector (Q8) so an unreported axis is visible immediately. */
+  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION  V/N RUMBLE",0xff4a566du);
+  /* Live stick vectors (Q8) so an unreported axis is visible immediately.
+     RX/RY is the motion channel: a Flydigi pad fuses its six-axis and drives
+     the right stick on the Xbox wire, so after the pad is configured for
+     motion this pair is the only on-board evidence that it arrived. */
   {
-    char v[24];int n=0;
+    char v[32];int n=0;
     int ax=gc_gamepad_axis_x(),ay=gc_gamepad_axis_y();
+    int rx=gc_gamepad_rx()*256/32767,ry=gc_gamepad_ry()*256/32767;
     v[n++]='X';
     if(ax<0){v[n++]='-';ax=-ax;}else v[n++]='+';
     v[n++]=(char)('0'+ax/100);
@@ -334,9 +481,22 @@ static void hub_body_text(uint32_t fb) {
     v[n++]=(char)('0'+ay/100);
     v[n++]=(char)('0'+(ay/10)%10);
     v[n++]=(char)('0'+ay%10);
+    v[n++]=' ';v[n++]='R';
+    v[n++]='X';
+    if(rx<0){v[n++]='-';rx=-rx;}else v[n++]='+';
+    v[n++]=(char)('0'+rx/100);
+    v[n++]=(char)('0'+(rx/10)%10);
+    v[n++]=(char)('0'+rx%10);
+    v[n++]=' ';v[n++]='R';
+    v[n++]='Y';
+    if(ry<0){v[n++]='-';ry=-ry;}else v[n++]='+';
+    v[n++]=(char)('0'+ry/100);
+    v[n++]=(char)('0'+(ry/10)%10);
+    v[n++]=(char)('0'+ry%10);
     v[n]=0;
     ui_label(fb,W-24-text_w(v),H-20,v,0xff64748bu);
   }
+  if(hub_motion) motion_panel_text(fb);
 }
 
 static void draw_hub(uint32_t fb) {
@@ -377,16 +537,65 @@ int gc_run_hub(uint32_t *fbin) {
   hub_frame=0;
   hub_preview=-1;                 /* force a fresh preview upload */
   gc_reset_input();
+  /* Load the journal once per power cycle before the motion page can be opened,
+     for two reasons: the page then shows what was actually saved instead of the
+     defaults, and any record it later commits carries the player's real
+     progress rather than a zeroed ksave. Idempotent, so returning to the hub
+     from a game does not reload and lose the current session. */
+  kit_save_init();
+  report("motion_x=",((uint32_t)gc_motion_value(GC_MOT_ROW_DZ,GC_MOT_AXIS_X)<<16)|gc_motion_value(GC_MOT_ROW_GAIN,GC_MOT_AXIS_X));
+  report("  motion_y=",((uint32_t)gc_motion_value(GC_MOT_ROW_DZ,GC_MOT_AXIS_Y)<<16)|gc_motion_value(GC_MOT_ROW_GAIN,GC_MOT_AXIS_Y));
+  report("  motion_inv=",gc_motion_value(GC_MOT_ROW_INV,GC_MOT_AXIS_X)|(gc_motion_value(GC_MOT_ROW_INV,GC_MOT_AXIS_Y)<<1));
   gc_uart_report("hub","boot");
   for(;;) {
     GcInput in=gc_poll();
     int launch=0;
-    if(in.ch>='1'&&in.ch<'1'+GC_NGAMES){hub_sel=in.ch-'1';launch=1;}
-    if(in.rise&GC_LEFT) hub_sel=(hub_sel+GC_NGAMES-1)%GC_NGAMES;
-    if(in.rise&GC_RIGHT) hub_sel=(hub_sel+1)%GC_NGAMES;
-    if(in.rise&GC_UP) hub_sel=(hub_sel+GC_NGAMES-1)%GC_NGAMES;
-    if(in.rise&GC_DOWN) hub_sel=(hub_sel+1)%GC_NGAMES;
-    if(in.rise&GC_A) launch=1;
+    if(hub_motion) {
+      /* The page owns the pad while it is up: the list underneath must not move
+         and a game must not start under it. Y toggles, B/Start/Q closes. */
+      int close=(in.rise&(GC_Y|GC_B))||in.ch=='y'||in.back;
+      if(close) {
+        hub_motion=0;
+        if(hub_mot_dirty) {
+          hub_mot_dirty=0;
+          /* Load the journal once per power cycle before writing: ksave is only
+             populated by that load, and a record written from a zeroed ksave
+             would wipe the player's progress. */
+          kit_save_init();
+          report("motion_save=",(uint32_t)(kit_save_motion()==1?1u:0u));
+          gc_uart_report("hub","motion");
+        }
+      } else {
+        /* Up/down picks a row inside the current column, left/right adjusts it
+           (values wrap at both ends), and A moves between the X and Y columns.
+           Stepping by two used to keep the column pinned - the previous version
+           could not reach the Y column at all - and left/right cannot carry the
+           column switch because it is already the value adjuster. */
+        if(in.rise&GC_UP)    hub_mot_cell=(hub_mot_cell+6)%8;
+        if(in.rise&GC_DOWN)  hub_mot_cell=(hub_mot_cell+2)%8;
+        if(in.rise&GC_LEFT)  gc_motion_adjust(mot_row(),mot_axis(),-1),hub_mot_dirty=1;
+        if(in.rise&GC_RIGHT) gc_motion_adjust(mot_row(),mot_axis(),+1),hub_mot_dirty=1;
+        if(in.rise&GC_A)     { hub_mot_cell=(mot_row()*2)+(mot_axis()^1); }
+      }
+    } else if(in.ch=='v') {
+      /* Rumble test key (low level, short): the host side can only count
+         packets, so press it and judge with your hands. */
+      gc_rumble(GC_RUMBLE_TEST,GC_RUMBLE_TEST);
+      report("rumble_test ok=",gc_rumble_ok());
+    } else if(in.ch=='n') {
+      /* Panic stop. If a buzz ever runs away, this is the key that ends it. */
+      gc_rumble_stop();
+      report("rumble_stop ok=",gc_rumble_ok());
+    } else if((in.rise&GC_Y)||in.ch=='y') {
+      hub_motion=1; hub_mot_cell=0; hub_mot_dirty=0;
+    } else {
+      if(in.ch>='1'&&in.ch<'1'+GC_NGAMES){hub_sel=in.ch-'1';launch=1;}
+      if(in.rise&GC_LEFT) hub_sel=(hub_sel+GC_NGAMES-1)%GC_NGAMES;
+      if(in.rise&GC_RIGHT) hub_sel=(hub_sel+1)%GC_NGAMES;
+      if(in.rise&GC_UP) hub_sel=(hub_sel+GC_NGAMES-1)%GC_NGAMES;
+      if(in.rise&GC_DOWN) hub_sel=(hub_sel+1)%GC_NGAMES;
+      if(in.rise&GC_A) launch=1;
+    }
     hub_frame++;
     if(hub_preview!=(int)hub_sel) { preview_upload((int)hub_sel); hub_preview=(int)hub_sel; }
     draw_hub(fb);

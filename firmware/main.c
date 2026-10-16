@@ -364,6 +364,11 @@ void gc_run_kit(uint32_t *fbin) {
     report(" pad=",gc_gamepad_reports());report(" pad_err=",gc_gamepad_errors());
     report(" pad_st=",usb_gamepad_state());
     report(" pad_bt=",usb_gamepad_read(USB_GAMEPAD_BUTTONS));
+    report(" pad_l=",usb_gamepad_read(USB_GAMEPAD_LEFT_AXIS));
+    report(" pad_v=",usb_gamepad_read(USB_GAMEPAD_STATE));
+    /* RX:RY raw. On a Flydigi pad this is the motion channel, so a configured
+       motion map is visible here as the pair moving while the pad is tilted. */
+    report(" pad_r=",usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS));
    }
    report(" enemy_tier=",kg.enemy_tier+1);report(" endless=",kg.frame>=kg.endless_start);
    report(" endless_pending=",kg.endless_pending);report(" chests=",kg.chests_spawned);

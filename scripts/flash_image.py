@@ -39,6 +39,14 @@ def main():
                     help='JTAG clock in Hz; use 3000000 for a slower programming retry')
     ap.add_argument('--unchanged-status-guard',action='store_true',
                     help='verify and skip redundant EF6017 status writes (Efinity WEL timeout workaround)')
+    ap.add_argument('--timeout',type=int,default=900,
+                    help='per-step programmer timeout in seconds. A 4.9 MB verify-as-it-writes '
+                         'pass can exceed the old hard 180 s cap and, worse, leave the application '
+                         'slot half written when the parent kills the programmer mid-page.')
+    ap.add_argument('--readback-only',action='store_true',
+                    help='do not write anything: read the application slot back and compare it with '
+                         '--image. Recovery check for a run that was interrupted after the '
+                         'programmer had already verified the write.')
     args=ap.parse_args()
     ef=Path(os.environ['EFINITY_HOME']);pgm=ef/'pgm/bin/ftdi_pgm.bat'
     setup_bat=ef/'bin/setup.bat'
@@ -63,7 +71,7 @@ def main():
 
     def run(params,name,required=None):
         launcher=[str(ef_python),str(ROOT/'scripts/flash_programmer_guard.py'),*map(str,params)]
-        r=subprocess.run(launcher,cwd=ROOT,env=env,capture_output=True,text=True,errors='replace',timeout=180)
+        r=subprocess.run(launcher,cwd=ROOT,env=env,capture_output=True,text=True,errors='replace',timeout=args.timeout)
         text=r.stdout+r.stderr;(logdir/name).write_text(text,encoding='utf-8')
         validate_programmer_result(r.returncode,text,required)
         return text
@@ -78,8 +86,9 @@ def main():
         for addr,path,expected,name in writes:
             # Preserve the complete sectors touched by erase/write for recovery.
             n=(len(expected)+65535)//65536*65536
-            run(['-m','jtag_bridge','--jtag_bridge_mode','read','--address',addr,'--num_bytes',n,'-o',logdir/(name+'_before.hex'),*common],name+'_backup.log')
-            run([path,'-m','jtag_bridge','--jtag_bridge_mode','all','--verify_method','hostx1','--address',addr,*common],name+'_write.log','Flash verify successful')
+            if not args.readback_only:
+                run(['-m','jtag_bridge','--jtag_bridge_mode','read','--address',addr,'--num_bytes',n,'-o',logdir/(name+'_before.hex'),*common],name+'_backup.log')
+                run([path,'-m','jtag_bridge','--jtag_bridge_mode','all','--verify_method','hostx1','--address',addr,*common],name+'_write.log','Flash verify successful')
             readback=logdir/(name+'_readback.hex')
             run(['-m','jtag_bridge','--jtag_bridge_mode','read','--address',addr,'--num_bytes',len(expected),'-o',readback,*common],name+'_read.log')
             if decode_hex(readback)!=expected:raise RuntimeError(name+' Flash readback mismatch')

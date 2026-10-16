@@ -570,7 +570,7 @@ RrInput rr_poll(void){
     rr_start=tick();
     for(unsigned i=0;i<16;i++)rr_frame_sec0[i]=g_sec[i];
     rr_nfrag0=g_n_fragdraw2;
-    GcInput in=gc_poll();RrInput r={in.pad,in.rise,in.back,0,in.ch};
+    GcInput in=gc_poll();RrInput r={in.pad,in.rise,in.back,0,in.ch,in.mx,in.my,in.rt,in.lt};
     /* 演示模式切换：手柄 Y（硬件掩码 bit15，gc_common 已映射成 GC_Y）。
        注意别和 gc_poll 的映射字符冲突——手柄位不走 ASCII 通路，安全。 */
     if(in.rise&GC_Y){ g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); }

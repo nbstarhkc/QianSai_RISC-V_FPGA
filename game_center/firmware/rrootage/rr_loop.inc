@@ -4,6 +4,27 @@
 #ifdef RR_HOST_TEST
 void rr_test_stage(int stage,int md){rr_begin_stage(stage,md);g_status=ST_INGAME;}
 #endif
+/* Tilt -> digital steps. The conditioned motion is Q8 and full scale is 256, so
+   one step per full-scale frame makes a hard tilt exactly as fast as the stick;
+   the sub-step remainder carries into the next frame, so a gentle tilt still
+   walks the ship instead of being quantised away. */
+extern int bossLastDamage;      /* boss_sim.c */
+/* game_center 的震动入口（gc_common.h）。这里只声明，不包含那个头 —— 这个 .inc 也
+   被宿主测试编译，拉进整份游戏中心头会连出 APB 寄存器路径。 */
+void gc_rumble(uint8_t left,uint8_t right);
+#define RR_RT_FIRE 24
+static int rr_firing(const RrInput *in) { return in->rt>=RR_RT_FIRE || (in->pad&16)!=0; }
+#define RR_MOT_STEP_Q8 256
+static int32_t g_mot_acc[2];
+static int mot_step(int32_t *acc,int16_t v)
+{
+    int n=0;
+    *acc+=v;
+    while(*acc>=RR_MOT_STEP_Q8){*acc-=RR_MOT_STEP_Q8;n++;}
+    while(*acc<=-RR_MOT_STEP_Q8){*acc+=RR_MOT_STEP_Q8;n--;}
+    if(n>1)n=1; else if(n<-1)n=-1;
+    return n;
+}
 int rr_game_main(void)
 {
     blit2_init();
@@ -33,6 +54,13 @@ int rr_game_main(void)
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
         g_in_dx=((in.pad&2)!=0)-((in.pad&1)!=0);
         g_in_dy=((in.pad&8)!=0)-((in.pad&4)!=0);
+        /* 体感 = 第二个输入源：不替代摇杆，而是把倾角折成同样的 ±1 步进喂给
+           player_set_input，所以自机移动/边界/碰撞一行都没改。每帧钳到 1 步
+           （摇杆速度），要更灵敏就在大厅体感设置里加灵敏度。 */
+        g_in_dx+=mot_step(&g_mot_acc[0],in.mx);
+        g_in_dy+=mot_step(&g_mot_acc[1],in.my);
+        if(g_in_dx>1)g_in_dx=1; else if(g_in_dx<-1)g_in_dx=-1;
+        if(g_in_dy>1)g_in_dy=1; else if(g_in_dy<-1)g_in_dy=-1;
         g_in_btn|=(in.rise&16)!=0;g_in_btn2|=(in.rise&32)!=0;
         if(rr_bench_active()){
             /* 固定场景：自机不动只开火；无敌钉在 invCnt（碰撞仍走 player_foe_hit）。
@@ -40,7 +68,9 @@ int rr_game_main(void)
             player_set_input(0,0,1);
             ship.invCnt=0x3fffffff;
         }
-        else player_set_input(g_in_dx,g_in_dy,(in.pad&16)!=0);
+        /* 开火换成 RT 扳机：手指本来就在扳机上，比 A 顺手。扳机有行程，
+           轻点（>=24/255）即算按下；GC_A 通路保留，方便没有手柄时用键鼠测。 */
+        else player_set_input(g_in_dx,g_in_dy,rr_firing(&in));
         uint32_t now=blit2_hal_tick(),delta=now-previous;previous=now;
         /* 演示模式：关掉上面这条"活弹超阈值就降速"的原版机制（nowait=1 让
            foe_sim 的 interval 恒为 16 ms），这样满屏弹幕也按真速跑 —— 显示的是
@@ -127,6 +157,7 @@ int rr_game_main(void)
         }
 
             g_in_btn=g_in_btn2=0;
+            bossLastDamage=0;   /* 本步是否打到 BOSS，步进结束再读 */
             SECU(0);
             g_shell_status=g_status;
             g_foe_ship_hit=(g_status==ST_INGAME)?player_foe_hit:0;
@@ -164,6 +195,14 @@ int rr_game_main(void)
             }
             SECU(3);
             frag_move();SECU(4);
+            /* 打到 BOSS 就震：强度跟本步扣的血走，每次命中都重新计时，所以连射
+               是持续嗡、停火约 120ms 后自动停。 */
+            /* 打到 BOSS 就低强度持续震（用户要的就是"轻、但一直有"）：基础 40，
+               随这一帧扣血微增，封顶 48。停火后由 gc_rumble_poll 的释放段真正停住。 */
+            if(bossLastDamage>0){
+                int d=bossLastDamage; if(d>64)d=64;
+                gc_rumble((uint8_t)(40+d/8),(uint8_t)(40+d/8));
+            }
             bg_move();
         }
         uint32_t l2=blit2_hal_tick();

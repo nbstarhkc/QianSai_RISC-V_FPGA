@@ -78,7 +78,10 @@ _Noreturn void rr_exit(int);
 #define printf rr_printf
 #define snprintf rr_snprintf
 #define exit rr_exit
-typedef struct { unsigned pad,rise; int back,rebase; char ch; } RrInput;
+/* mx/my: conditioned pad motion (Q8, gc_common's motion page). It is a second
+   input source next to pad/rise, not a replacement for the stick. rt/lt are the
+   analogue triggers, 0..255. */
+typedef struct { unsigned pad,rise; int back,rebase; char ch; int mx,my; int rt,lt; } RrInput;
 RrInput rr_poll(void);
 void rr_frame_begin(void);
 void rr_frame_end(void);
