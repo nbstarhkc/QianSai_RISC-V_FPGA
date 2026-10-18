@@ -13,9 +13,10 @@
    - already the Q8 scale the games want - and the right stick keeps all 16 bits
    because the motion page needs that resolution. */
 #define USB_GAMEPAD_STATE      (USB_GAMEPAD_BASE + 0x80u)  /* reports, a_count, state, flags */
-#define USB_GAMEPAD_BUTTONS    (USB_GAMEPAD_BASE + 0x84u)  /* buttons, then RT */
-#define USB_GAMEPAD_LEFT_AXIS  (USB_GAMEPAD_BASE + 0x88u)  /* LY, LX (signed Q8), then RY */
-#define USB_GAMEPAD_RIGHT_AXIS (USB_GAMEPAD_BASE + 0x8cu)  /* RX, then errors, then out_ok */
+#define USB_GAMEPAD_BUTTONS    (USB_GAMEPAD_BASE + 0x84u)  /* buttons, RT, errors */
+#define USB_GAMEPAD_LEFT_AXIS  (USB_GAMEPAD_BASE + 0x88u)  /* LY, LX (signed Q7), then RY */
+#define USB_GAMEPAD_RIGHT_AXIS (USB_GAMEPAD_BASE + 0x8cu)  /* RX, out_fail, out_ok */
+#define USB_GAMEPAD_LINK       USB_GAMEPAD_BUTTONS         /* errors live here */
 #define USB_GAMEPAD_RUMBLE     (USB_GAMEPAD_BASE + 0xb0u)  /* write {right,left} */
 #define USB_GAMEPAD_RUMBLE_CMD (USB_GAMEPAD_BASE + 0xb4u)  /* write {pid,ep,data1} */
 #define USB_GAMEPAD_TRIGGERS   USB_GAMEPAD_BUTTONS         /* same word */
@@ -38,11 +39,15 @@
 #define USB_GAMEPAD_RT(v)    ((uint8_t)(((v) >> 24) & 0xffu))
 #define USB_GAMEPAD_LX8(v)   ((int8_t)(((v) >> 16) & 0xffu))   /* signed, Q8 */
 #define USB_GAMEPAD_LY8(v)   ((int8_t)(((v) >> 24) & 0xffu))
+/* Both counters are 8 bits: at ~500 reports/s they wrap in half a second, which
+   is fine for a liveness signal as long as consumers compare modulo 256. */
 #define USB_GAMEPAD_STATE_REPORTS(v) ((uint8_t)(((v) >> 24) & 0xffu))
-#define USB_GAMEPAD_AXIS_ERRORS(v)   ((uint8_t)(((v) >> 16) & 0xffu))
-/* Completed host-to-device transfers, top byte of the right-axis word: non-zero
-   is proof that a packet actually left the port. */
+#define USB_GAMEPAD_LINK_ERRORS(v)   ((uint8_t)(((v) >> 24) & 0xffu))
+/* Completed host-to-device transfers, top half of the right-axis word: out_ok
+   non-zero is proof a packet left the port; out_fail counts packets the device
+   refused, so "no vibration" now says which half failed. */
 #define USB_GAMEPAD_OUT_OK(v)   ((uint8_t)(((v) >> 24) & 0xffu))
+#define USB_GAMEPAD_OUT_FAIL(v) ((uint8_t)(((v) >> 16) & 0xffu))
 
 #define USB_GAMEPAD_VALID      (1u << 0)
 #define USB_GAMEPAD_LEFT       (1u << 1)

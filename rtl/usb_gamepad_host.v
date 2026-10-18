@@ -27,7 +27,7 @@ module usb_gamepad_host #(parameter AUTONOMOUS=1) (
     /* Host-to-device request. wr1 is a one-cycle strobe: a bare psel/penable
        gate would fire once per APB phase, and each phase toggles the request, so
        the two toggles would cancel and the transfer would never happen. */
-    wire [7:0] out_ok;
+    wire [7:0] out_ok, out_fail;
     wire out_pending, out_ack;
     wire [7:0] out_level;
     wire [12:0] out_cmd;
@@ -47,7 +47,7 @@ module usb_gamepad_host #(parameter AUTONOMOUS=1) (
         .lx(lx),.ly(ly),.rx(rx),.ry(ry),.lt(lt),.rt(rt),
         .configured(configured),.valid(valid),.debug_state(debug_state),
         .out_pending(out_pending),.out_level(out_level),.out_cmd(out_cmd),
-        .out_ack(out_ack),.out_ok(out_ok),.out_fail()
+        .out_ack(out_ack),.out_ok(out_ok),.out_fail(out_fail)
     );
     usb_gamepad_outbox outbox (
         .uclk(uclk),.pclk(pclk),.ureset(ureset[2]),.preset(preset[2]),
@@ -63,10 +63,10 @@ module usb_gamepad_host #(parameter AUTONOMOUS=1) (
     );
     usb_gamepad_snapshot mailbox (
         .uclk(uclk),.pclk(pclk),.ureset(ureset[2]),.preset(preset[2]),
-        .data_u({ {out_ok,errors[7:0],rx},                             /* 0x8c */
+        .data_u({ {out_ok,out_fail,rx},                                /* 0x8c */
                   {ly[15:8],lx[15:8],ry},                              /* 0x88 */
-                  {rt,8'b0,buttons},                                   /* 0x84 */
-                  {reports[7:0],game_state[23:0]} }),                  /* 0x80 */
+                  {errors[7:0],rt,buttons},                            /* 0x84 */
+                  {game_state[23:0],reports[7:0]} }),                  /* 0x80 */
         .data_p(snapshot)
     );
     /* Four words instead of seven: the design sits at 100% of its logic cells,

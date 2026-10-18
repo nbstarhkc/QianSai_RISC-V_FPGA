@@ -399,6 +399,7 @@ static inline void foe_mark(Foe* fe, int v)
 void foe_init(void)
 {
     int i;
+    foe_n_live = 0;
     for (i = 0; i < FOE_MAX; i++) {
         foes[i].spc = NOT_EXIST; foe_live_flag[i] = 0; g_cmd_used[i] = 0;
     }

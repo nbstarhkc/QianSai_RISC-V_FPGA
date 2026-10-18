@@ -299,5 +299,17 @@ void foe_draw_bullets(void)
 '''
 
 DST.parent.mkdir(parents=True, exist_ok=True)
+# 【2026-10-18 修·审查 H2】SoA 的密集活跃表在换关/回标题时没有清零：
+# 旧索引留在表里，新弹 push 时表被历史条目占满后 foe_live_push 静默丢弃，
+# 于是新弹会动、会碰撞，但绘制循环（只遍历密集表）看不见它。
+# flag 全部为 0 且计数为 0 即视为空表，所以只需把计数归零。
+_NL_ = chr(10)
+_head_ = "void foe_init(void)" + _NL_ + "{" + _NL_ + "    int i;" + _NL_
+_old_init = _head_
+_new_init = _head_ + "    foe_n_live = 0;" + _NL_
+if _old_init not in text:
+    raise SystemExit('gen_foe_soa: foe_init anchor not found')
+text = text.replace(_old_init, _new_init, 1)
+
 DST.write_text(text, encoding='utf-8')
 print(f'wrote {DST} ({len(text.splitlines())} lines)')

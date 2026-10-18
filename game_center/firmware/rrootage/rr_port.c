@@ -572,7 +572,10 @@ RrInput rr_poll(void){
        注意别和 gc_poll 的映射字符冲突——手柄位不走 ASCII 通路，安全。 */
     if(in.rise&GC_Y){ g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); }
     if(in.hold){gc_hold_for_capture(rr_fb);r.rebase=1;}
-    if(in.grab){present_wait();gc_capture(V(0x10));r.rebase=1;}
+    /* The host reads the framebuffer after we return; flush first, or it can
+       see dirty lines the CPU has not written back yet. Every other screen
+       calls sync_cache() here (firmware/main.c). */
+    if(in.grab){present_wait();sync_cache();gc_capture(V(0x10));r.rebase=1;}
     return r;
 }
 void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,

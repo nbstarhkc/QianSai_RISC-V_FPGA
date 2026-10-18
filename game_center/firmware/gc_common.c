@@ -86,7 +86,7 @@ void gc_rumble_poll(void) {
   }
 }
 uint8_t gc_rumble_ok(void)   { return USB_GAMEPAD_OUT_OK(usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS)); }
-uint8_t gc_rumble_fail(void) { return 0; }   /* the counter moved out; see out_ok */
+uint8_t gc_rumble_fail(void) { return USB_GAMEPAD_OUT_FAIL(usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS)); }
 
 void gc_motion_defaults(void) {
   for(int a=0;a<GC_MOTION_AXES;a++) {
@@ -196,7 +196,7 @@ GcPad gc_gamepad(void) {
   uint16_t buttons=(uint16_t)usb_gamepad_read(USB_GAMEPAD_BUTTONS);
   uint32_t axes=usb_gamepad_read(USB_GAMEPAD_LEFT_AXIS);
   gc_pad_reports=USB_GAMEPAD_STATE_REPORTS(state);
-  gc_pad_errors=USB_GAMEPAD_AXIS_ERRORS(usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS));
+  gc_pad_errors=USB_GAMEPAD_LINK_ERRORS(usb_gamepad_read(USB_GAMEPAD_TRIGGERS));
   if(!(state&USB_GAMEPAD_VALID)) { gc_pad_seen=0; gc_pad_prev_pad=0; return out; }
   uint8_t had=gc_pad_seen;
   uint16_t count=USB_GAMEPAD_A_COUNT(state);
@@ -214,13 +214,16 @@ GcPad gc_gamepad(void) {
      digital direction bits; the vector needs its own dead zone so a resting
      stick cannot creep. LY is positive upwards, screen y grows downwards. */
   {
-    /* The wire carries the top byte of each axis, i.e. already Q8, so this is a
-       sign-extend rather than a rescale; the dead zone is in the same units. */
+    /* The wire carries the top byte of each 16-bit axis: that is Q7 (+-128), not
+       Q8. Shipping it unscaled halved every analogue speed downstream (the stick
+       still moved and the dead zone still felt right, so only the feel showed
+       it). Scale by two here so ax/ay stay in the Q8 units the consumers were
+       written against. */
     int32_t lx=USB_GAMEPAD_LX8(axes), ly=USB_GAMEPAD_LY8(axes);
     if(lx>-GC_STICK_DEADZONE8&&lx<GC_STICK_DEADZONE8)lx=0;
     if(ly>-GC_STICK_DEADZONE8&&ly<GC_STICK_DEADZONE8)ly=0;
-    out.ax=(int16_t)lx;
-    out.ay=(int16_t)(-ly);
+    out.ax=(int16_t)(lx*2);
+    out.ay=(int16_t)(-ly*2);
     gc_pad_ax=out.ax; gc_pad_ay=out.ay;
     /* One more APB word per rendered frame. Raw counts stay available for the
        hub's readout and for diagnostics; the conditioned pair is what games and
@@ -388,7 +391,7 @@ void gc_uart_report(const char *tag,const char *game) {
        tilted and the rest of the receiver protocol stays untouched. */
     puts_(" rt=");hex(gc_pad_rt);
     /* Host-to-device transfers: ok counts packets that left the port. */
-    puts_(" rmb=");hex(gc_rumble_ok());
+    puts_(" rmb=");hex(gc_rumble_ok());puts_("/");hex(gc_rumble_fail());
     puts_(" rx=");hex((uint32_t)(uint16_t)gc_pad_rx);
     puts_(" ry=");hex((uint32_t)(uint16_t)gc_pad_ry);
     /* Motion settings and what the conditioning chain produced from the same

@@ -210,6 +210,11 @@ module usb_gamepad_auto #(
                 end
                 RECOVER: begin
                     clear_input(); configured<=0; errors<=errors+1'b1;
+                    /* A bus error on the rumble packet's own register access
+                       lands here. Without this the in-flight flag stays set and
+                       every later transfer is skipped for the rest of the power
+                       cycle - the pad keeps whatever level it last heard. */
+                    out_busy<=0; out_tries<=0;
                     delay_ms(RECOVERY_MS,BOOT);
                 end
                 DELAY: if(!delay_delta[15]) state<=delay_return;

@@ -43,7 +43,7 @@ def main():
         rows = counters(text)
         assert rows, 'no second report with gamepad counters: ' + text[-400:]
         last, errors = rows[-1]
-        assert last > first, (first, last)
+        assert ((last - first) & 0xFF) != 0, (first, last)
         assert errors == 0, errors
         result['hub'] = dict(first=first, last=last, errors=errors)
         board.send(b'5')

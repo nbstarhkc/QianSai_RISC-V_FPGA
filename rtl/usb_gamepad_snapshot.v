@@ -2,9 +2,9 @@
 // Bundled mailbox: source holds the complete input snapshot until acknowledged.
 module usb_gamepad_snapshot (
     input uclk, pclk, ureset, preset,
-    input [223:0] data_u, output reg [223:0] data_p
+    input [127:0] data_u, output reg [127:0] data_p
 );
-    reg [223:0] mailbox;
+    reg [127:0] mailbox;
     reg req, ack;
     (* async_reg="true" *) reg req_meta, req_sync, ack_meta, ack_sync;
     always @(posedge uclk or posedge ureset) begin
