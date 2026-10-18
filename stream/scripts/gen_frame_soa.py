@@ -29,6 +29,47 @@ if old not in text:
     raise SystemExit('gen_frame_soa: drawBullets block not found')
 text = text.replace(old, new, 1)
 
+
+def rep(old, new, tag):
+    global text
+    if old not in text:
+        raise SystemExit('gen_frame_soa: ' + tag + ' not found')
+    text = text.replace(old, new, 1)
+
+
+_BS = chr(92)
+_NL = chr(10)
+# 引擎忙时按相位归属：每个 SEC 边界读一次 B(0x60)（引擎累计忙周期）
+_ENGC = '*(volatile uint32_t*)(0xf8100210u)'  # PER1 event0 = engine busy
+rep('uint32_t g_sec[16];',
+    'uint32_t g_sec[16];' + _NL +
+    'uint32_t g_eng[16];   /* probe: engine busy ticks attributed to each phase */' + _NL +
+    'static uint32_t g_eng_t;', 'geng_decl')
+_SEC_OLD = ('#define SEC(i)  do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[i]   += _t - g_sec_t; ' + _BS + _NL +
+            '                     g_stall[i] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)')
+_SEC_NEW = ('#define SEC(i)  do { uint32_t _t = sec_clock(), _s = stage_eng[0], _e = ' + _ENGC + '; g_sec[i]   += _t - g_sec_t; ' + _BS + _NL +
+            '                     g_stall[i] += _s - g_stall_t; g_eng[i] += _e - g_eng_t; ' + _BS + _NL +
+            '                     g_sec_t = _t; g_stall_t = _s; g_eng_t = _e; } while (0)')
+rep(_SEC_OLD, _SEC_NEW, 'geng_sec')
+_SECU_OLD = ('#define SECU(i) do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[8+(i)] += _t - g_sec_t; ' + _BS + _NL +
+             '                     g_stall[8+(i)] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)')
+_SECU_NEW = ('#define SECU(i) do { uint32_t _t = sec_clock(), _s = stage_eng[0], _e = ' + _ENGC + '; g_sec[8+(i)] += _t - g_sec_t; ' + _BS + _NL +
+             '                     g_stall[8+(i)] += _s - g_stall_t; g_eng[8+(i)] += _e - g_eng_t; ' + _BS + _NL +
+             '                     g_sec_t = _t; g_stall_t = _s; g_eng_t = _e; } while (0)')
+rep(_SECU_OLD, _SECU_NEW, 'geng_secu')
+rep('g_sec_t = sec_clock(); g_stall_t = stage_eng[0];',
+    'g_sec_t = sec_clock(); g_stall_t = stage_eng[0]; g_eng_t = ' + _ENGC + ';', 'geng_init')
+
+rep('#include "rr_board.h"', '#include "rr_board.h"' + _NL + 'int g_probe_skip;   /* probe: 0=all 1=no boss 2=no frag 3=no bullets */', 'skip_decl')
+rep('static void draw_boss_engine(void)' + _NL + '{',
+    'static void draw_boss_engine(void)' + _NL + '{ if (g_probe_skip == 1) return;', 'boss_gate')
+rep('        for (i = frag_next(0); i < FRAG_MAX; i = frag_next(i + 1)) {',
+    '        for (i = frag_next(0); i < FRAG_MAX; i = frag_next(i + 1)) {' + _NL + '            if (g_probe_skip == 2) break;', 'frag_gate')
+
+rep('        d2_bg3_submit();', '        if (g_probe_skip != 4) d2_bg3_submit();', 'bg3_gate')
+rep('    { d2_clear(5,7,13); draw_background(); }',
+    '    { if (g_probe_skip != 4) { d2_clear(5,7,13); draw_background(); } }', 'bg_gate')
+
 DST.parent.mkdir(parents=True, exist_ok=True)
 DST.write_text(text, encoding='utf-8')
 print(f'wrote {DST}')

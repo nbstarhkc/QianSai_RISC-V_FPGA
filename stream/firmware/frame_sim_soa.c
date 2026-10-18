@@ -15,6 +15,7 @@
 #define BOSS_SIM_NO_MAIN
 #ifdef RR_BOARD
 #include "rr_board.h"
+int g_probe_skip;   /* probe: 0=all 1=no boss 2=no frag 3=no bullets */
 
 #ifdef RR_BOSS_PROF
 uint32_t g_bp_wing, g_bp_line, g_bp_star, g_bp_core;
@@ -182,7 +183,7 @@ static void draw_background(void)
 
 /* ---------------- boss（对应 render_sim.draw_boss） ---------------- */
 static void draw_boss_engine(void)
-{
+{ if (g_probe_skip == 1) return;
     int t, j, k;
 #ifdef RR_BOSS_PROF
     uint32_t bp_t0 = bp_tick();
@@ -307,6 +308,8 @@ uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
 uint32_t g_p_fmul, g_p_fdiv, g_t_vm;
 #endif
 uint32_t g_sec[16];
+uint32_t g_eng[16];   /* probe: engine busy ticks attributed to each phase */
+static uint32_t g_eng_t;
 /* Per-frame maxima (ticks) over the telemetry window. Averages hide explosion
    spikes; RRPX reports these so we tune worst-case frames, not mean FPS. */
 uint32_t g_sec_max[16];
@@ -329,10 +332,12 @@ static inline uint32_t sec_clock(void) { uint32_t c; __asm__ volatile("rdcycle %
 #else
 static inline uint32_t sec_clock(void) { return blit2_hal_tick(); }
 #endif
-#define SEC(i)  do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[i]   += _t - g_sec_t; \
-                     g_stall[i] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)
-#define SECU(i) do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[8+(i)] += _t - g_sec_t; \
-                     g_stall[8+(i)] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)
+#define SEC(i)  do { uint32_t _t = sec_clock(), _s = stage_eng[0], _e = *(volatile uint32_t*)(0xf8100210u); g_sec[i]   += _t - g_sec_t; \
+                     g_stall[i] += _s - g_stall_t; g_eng[i] += _e - g_eng_t; \
+                     g_sec_t = _t; g_stall_t = _s; g_eng_t = _e; } while (0)
+#define SECU(i) do { uint32_t _t = sec_clock(), _s = stage_eng[0], _e = *(volatile uint32_t*)(0xf8100210u); g_sec[8+(i)] += _t - g_sec_t; \
+                     g_stall[8+(i)] += _s - g_stall_t; g_eng[8+(i)] += _e - g_eng_t; \
+                     g_sec_t = _t; g_stall_t = _s; g_eng_t = _e; } while (0)
 #else
 #include <time.h>
 static double g_sec_us[16];
@@ -347,7 +352,7 @@ static void render_frame(void)
     int i;
     d2_begin_frame(blit2_fb(g_back_fb));
 #ifdef RR_BOARD
-    g_sec_t = sec_clock(); g_stall_t = stage_eng[0];
+    g_sec_t = sec_clock(); g_stall_t = stage_eng[0]; g_eng_t = *(volatile uint32_t*)(0xf8100210u);
 #else
     g_sec_clk = clock();
 #endif
@@ -373,10 +378,10 @@ static void render_frame(void)
             }
         }
         d2_bg_collect(1); draw_background(); d2_bg_collect(0);
-        d2_bg3_submit();
+        if (g_probe_skip != 4) d2_bg3_submit();
     } else
 #endif
-    { d2_clear(5,7,13); draw_background(); }
+    { if (g_probe_skip != 4) { d2_clear(5,7,13); draw_background(); } }
     SEC(0);
 #ifdef RR_BG_AUDIT
     return;
@@ -427,6 +432,7 @@ static void render_frame(void)
     {
         const Frag* fp = frag_pool();
         for (i = frag_next(0); i < FRAG_MAX; i = frag_next(i + 1)) {
+            if (g_probe_skip == 2) break;
             int c;
             if (fp[i].cnt <= 0) continue;
             c = fp[i].cnt & (FRAG_COLOR_NUM - 1);

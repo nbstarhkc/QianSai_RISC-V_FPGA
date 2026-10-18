@@ -238,6 +238,9 @@ int   g_probe_seq = 0;   /* 探针 F：按 li 顺序索引（只测随机索引�
 const D2Cell* sp_cell(int t, int ci);
 void sp_emit_words(const uint32_t* w);
 static uint32_t sp_rec[FOE_MAX * 4];   /* 两趟绘制的记录（每颗 4 字，顺序访问） */
+extern int g_probe_skip;
+uint32_t g_probe_t_fill, g_probe_t_emit, g_probe_nfill, g_probe_nfall;
+uint32_t g_probe_t_mw;   /* probe: sp_make_words math+record */   /* 探针：两趟绘制 fill/emit 拍数、记录数、CPU 回退数 */
 
 /* 逐颗数学（与 sp_draw_bullet 逐字相同；写进 out 而不是环里）。返回 1=已记录，0=超出硬件契约需 CPU 回退，2=静默跳过。 */
 static inline int sp_make_words(float x, float y, float size, int d, int cnt,
@@ -283,26 +286,34 @@ void foe_draw_bullets(void)
     if (g_sp_bullets) { sp_frame_setup();''' + _SNAP + r''' }   /* 每帧一次 + 测量起点 */
     /* 第一趟：按池序（i 递增）逐颗算 4 字记录。顺序访问 + 循环不变量可提出循环；
        输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
-    if (g_sp_bullets) {
+    if (g_sp_bullets && g_probe_skip != 3) {
+        uint32_t _f0 = prd();
         for (i = 0; i < FOE_MAX; i++) {
             Foe* fe; int a, r; float dsz;
             if (!foe_live_flag[i]) continue;
             fe = &foes[i];
             if (fe->spc == BATTERY) continue;
-            a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
+            {   uint32_t _d0 = prd();
+                a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
+                g_probe_t_deg += prd() - _d0; g_probe_t_degn++; }
             dsz = fe->bsize_f;
+            {   uint32_t _m0 = prd();
             r = sp_make_words((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                               -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
                               dsz, a, h[i].cnt, fe->bshape,
                               fe->color % BULLET_COLOR_NUM, &sp_rec[4 * n]);
+            g_probe_t_mw += prd() - _m0; }
             if (r == 1) n++;
-            else if (r == 0)
+            else if (r == 0) { g_probe_nfall++;
                 d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                          -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                         dsz, a, h[i].cnt, fe->bshape, fe->color % BULLET_COLOR_NUM);
+                         dsz, a, h[i].cnt, fe->bshape, fe->color % BULLET_COLOR_NUM); }
         }
+        g_probe_t_fill += prd() - _f0; g_probe_nfill += (uint32_t)n;
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
-        for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
+        {   uint32_t _e0 = prd();
+            for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
+            g_probe_t_emit += prd() - _e0; }
         sp_flush();''' + _ACCUM + r''' }   /* 尾批 + 测量终点 */
     else {
         for (i = 0; i < FOE_MAX; i++) {

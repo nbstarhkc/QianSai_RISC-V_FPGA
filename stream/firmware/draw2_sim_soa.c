@@ -79,6 +79,7 @@ void d2_flush_boxes(void)
 }
 #endif
 
+uint32_t g_px_op[16];   /* probe: pixels submitted per engine op */
 D2Stats d2_stats;
 uint32_t g_nopush_cmds;
 int rr_diag_nopush;            /* runtime ablation, see rr_board.h */
@@ -473,6 +474,7 @@ uint32_t d2_fb_base(void) { return g_fb; }
 void d2_stats_reset(void)
 {
     memset(&d2_stats, 0, sizeof(d2_stats));
+    { int i; for (i = 0; i < 16; i++) g_px_op[i] = 0; }
 }
 
 /* 描述符预检（照 RTL 的 *_ok 规则）。板端 bml/foe 用的地址/尺寸一旦越界，引擎会用
@@ -517,6 +519,7 @@ static int desc_problem(const uint32_t d[20], uint32_t* end_out)
 
 static void push_cmd(const uint32_t d[20])
 {
+    g_px_op[d[0] & 15u] += d[3] * d[4];
 #ifdef RR_BULLET_PROF
     uint32_t _tp = d2_tick();
 #endif
