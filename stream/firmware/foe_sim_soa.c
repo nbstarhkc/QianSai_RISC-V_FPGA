@@ -1030,6 +1030,7 @@ extern uint32_t g_sp_bullets;   /* 'k' 键 A/B：1=硬件 sprite_batch，0=CPU �
 /* 性能探针（默认关，只用于 A/B 测量）：缩放只改填充量，抽画只改逐颗绘制次数。 */
 float g_probe_scale = 1.0f;
 int   g_probe_draw  = 1;
+int   g_probe_noread = 0;   /* 探针 C：跳过分散读，只保留提交 */
 
 void foe_draw_bullets(void)
 {
@@ -1037,6 +1038,8 @@ void foe_draw_bullets(void)
     if (g_sp_bullets) { sp_frame_setup(); rr_perf_snap(); }   /* 每帧一次 + 测量起点 */
     for (li = foe_n_live - 1; li >= 0; li--) {
         /* 探针 B：只画每 g_probe_draw 颗中的 1 颗（步进/碰撞/命中都不受影响）。 */
+        /* 探针 C：每颗都提交，但不读 foes/h/存活标志：把取数与提交分开。 */
+        if (g_probe_noread) { sp_draw_bullet(0.0f, 0.0f, 1.0f, 0, 0, 0, 0); continue; }
         if (g_probe_draw > 1 && (li % g_probe_draw)) continue;
         int i = foe_live_idx[li];
         {   Foe* chk = &foes[i];

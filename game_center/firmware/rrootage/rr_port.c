@@ -146,6 +146,17 @@ void rr_diag_key(char c){
     case 'n': rr_diag_nopush^=1; rr_printf("[rr] nopush=%d\n",rr_diag_nopush); break;
     case 'm': rr_diag_prof^=1;   rr_printf("[rr] submitprobe=%d\n",rr_diag_prof); break;
     /* '9' 精灵缩放探针（面积 1/4）；'0' 抽画探针（只画 1/4 的弹）。 */
+    /* '7' 探针 C：只提交不读数组，判别分散读还是提交。 */
+    /* '6' 跳过 65536/sc；'5' 跳过 size/nominal。只用于测量。 */
+    /* '3' 跳过环 store。 */
+    case '3': { extern int g_probe_nostore; g_probe_nostore ^= 1;
+                rr_printf("[rr] probe_nostore=%d\n", g_probe_nostore); } break;
+    case '6': { extern int g_probe_nodiv1; g_probe_nodiv1 ^= 1;
+                rr_printf("[rr] probe_nodiv1=%d\n", g_probe_nodiv1); } break;
+    case '5': { extern int g_probe_nodiv2; g_probe_nodiv2 ^= 1;
+                rr_printf("[rr] probe_nodiv2=%d\n", g_probe_nodiv2); } break;
+    case '7': { extern int g_probe_noread; g_probe_noread ^= 1;
+                rr_printf("[rr] probe_noread=%d\n", g_probe_noread); } break;
     case '9': { extern float g_probe_scale; g_probe_scale = (g_probe_scale > 0.9f) ? 0.5f : 1.0f;
                 rr_printf("[rr] probe_scale=%d\n", (int)(g_probe_scale*100)); } break;
     case '0': { extern int g_probe_draw; g_probe_draw = (g_probe_draw == 1) ? 4 : 1;

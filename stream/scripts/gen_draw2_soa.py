@@ -152,6 +152,11 @@ void sp_frame_setup(void)
 }
 /* 返回 1 = 已由硬件 sprite_batch 处理；0 = 超出硬件契约（cell>64px / 缩放越界 / 地址未对齐），
    调用方必须退回 d2_shape 用 CPU 画，否则这些弹会被丢掉（原版一律能画）。 */
+/* 除法探针（只用于测量）：1 = 跳过该除法，用常数代替。 */
+int g_probe_nodiv1 = 0;   /* 跳过 65536/sc */
+int g_probe_nodiv2 = 0;   /* 跳过 size/nominal */
+int g_probe_nostore = 0;  /* 跳过环的 4 次 store */
+
 int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx)
 {
     float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);
@@ -171,7 +176,7 @@ int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int c
     c = g_bullet_c[type][ci];
     if (!c) return 1;
     if (size == 0.0f) return 1;
-    sc = size / c->nominal;
+    sc = g_probe_nodiv2 ? (size * 1.0f) : (size / c->nominal);
     if (sc == 0.0f) return 1;
     /* 上限与 emit_cell_ang 同；下限 1/8 是窄化乘法的位宽契约（sprite_batch
      * 的 a21/udx 等），更小的弹在屏上不到 1-2 像素，丢弃无视觉差异 */
@@ -179,13 +184,14 @@ int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int c
     if (c->w < 1 || c->w > 64 || c->h < 1 || c->h > 64) return 0;
     if (c->addr & 3u) return 0;
     sc_fix = (int32_t)(sc * 65536.0f);
-    inv_fix = (int32_t)(65536.0f / sc);
+    inv_fix = g_probe_nodiv1 ? (int32_t)65536 : (int32_t)(65536.0f / sc);
     cx = (int)(sx + (sx < 0 ? -0.5f : 0.5f));
     cy = (int)(sy + (sy < 0 ? -0.5f : 0.5f));
     if (sp_cnt == 0) {
         sp_slot = blit_ring_slot_raw();
         sp_slot[0] = 9u;                 /* op9 标记 */
     }
+    if (!g_probe_nostore)
     {
         uint32_t* w = sp_slot + 1 + 4u * sp_cnt;
         w[0] = ((uint32_t)(uint16_t)cy << 16) | (uint32_t)(uint16_t)cx;
