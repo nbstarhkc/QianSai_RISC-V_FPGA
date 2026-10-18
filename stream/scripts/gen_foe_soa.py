@@ -226,84 +226,97 @@ extern uint32_t g_sp_bullets;   /* 'k' 键 A/B：1=硬件 sprite_batch，0=CPU �
 float g_probe_scale = 1.0f;
 int   g_probe_draw  = 1;
 int   g_probe_noread = 0;   /* 探针 C：跳过分散读，只保留提交 */
+int   g_probe_noang  = 0;   /* 探针 E：角度改常数，跳过 get_deg */
+extern uint32_t tick(void);
+static inline uint32_t prd(void){ return tick(); }  /* rdcycle 在板上卡死，退回 CLINT */
+uint32_t g_probe_t_deg, g_probe_t_degn;   /* 探针：get_deg 累计拍数与次数 */
+uint32_t g_probe_t_read, g_probe_t_readn;  /* 探针：逐颗取数块累计拍数（含 get_deg） */
+uint32_t g_probe_t_call, g_probe_t_calln;  /* 探针：整次 sp_draw_bullet 调用 */
+uint32_t g_probe_t_setup, g_probe_t_flush;  /* 探针：每帧 setup/flush 累计 */
+int   g_probe_seq = 0;   /* 探针 F：按 li 顺序索引（只测随机索引的代价，画面会错） */
+
+const D2Cell* sp_cell(int t, int ci);
+void sp_emit_words(const uint32_t* w);
+static uint32_t sp_rec[FOE_MAX * 4];   /* 两趟绘制的记录（每颗 4 字，顺序访问） */
+
+/* 逐颗数学（与 sp_draw_bullet 逐字相同；写进 out 而不是环里）。返回 1=已记录，0=超出硬件契约需 CPU 回退，2=静默跳过。 */
+static inline int sp_make_words(float x, float y, float size, int d, int cnt,
+                                int type, int ci, uint32_t* out)
+{
+    float sx = 320.0f + x * D2_PX, sy = 240.0f - y * D2_PX;
+    const D2Cell* c;
+    int ang, cx, cy;
+    int32_t sc_fix, inv_fix;
+    float sc;
+    ci &= 3;
+    switch (type) {
+    case 0: case 2: case 5: ang = d & 1023; break;
+    case 1: ang = (cnt * 23) & 1023; break;
+    case 3: ang = (cnt * 37) & 1023; break;
+    case 4: ang = (cnt * 53) & 1023; break;
+    default: ang = (cnt * 13) & 1023; break;
+    }
+    if (type < 0 || type > 7) return 2;   /* AoS 同样跳过 */
+    c = sp_cell(type, ci);
+    if (!c) return 2;
+    if (size == 0.0f) return 2;
+    sc = size / c->nominal;
+    if (sc == 0.0f) return 2;
+    if (sc > 8.0f || sc < -8.0f || (sc > -0.125f && sc < 0.125f)) return 0;
+    if (c->w < 1 || c->w > 64 || c->h < 1 || c->h > 64) return 0;
+    if (c->addr & 3u) return 0;
+    sc_fix = (int32_t)(sc * 65536.0f);
+    inv_fix = (int32_t)(65536.0f / sc);
+    cx = (int)(sx + (sx < 0 ? -0.5f : 0.5f));
+    cy = (int)(sy + (sy < 0 ? -0.5f : 0.5f));
+    out[0] = ((uint32_t)(uint16_t)cy << 16) | (uint32_t)(uint16_t)cx;
+    out[1] = (uint32_t)sc_fix;
+    out[2] = (uint32_t)inv_fix;
+    out[3] = (255u << 15) | ((uint32_t)((type * 4 + ci) & 31) << 10)
+           | (uint32_t)(ang & 1023);
+    return 1;
+}
 
 void foe_draw_bullets(void)
 {
-    int16_t li;
+    int i, n = 0;
     if (g_sp_bullets) { sp_frame_setup();''' + _SNAP + r''' }   /* 每帧一次 + 测量起点 */
-    for (li = foe_n_live - 1; li >= 0; li--) {
-        /* 探针 B：只画每 g_probe_draw 颗中的 1 颗（步进/碰撞/命中都不受影响）。 */
-        /* 探针 C：每颗都提交，但不读 foes/h/存活标志：把取数与提交分开。 */
-        if (g_probe_noread) { sp_draw_bullet(0.0f, 0.0f, 1.0f, 0, 0, 0, 0); continue; }
-        if (g_probe_draw > 1 && (li % g_probe_draw)) continue;
-        int i = foe_live_idx[li];
-        {   Foe* chk = &foes[i];
-            /* spc（电池/存活）由引擎写池，热视图的 kind 是滞后副本 —— 用热视图会把
-               电池也画出来（实测比原版多画 ~2.7% 的块）。与外观同理：引擎侧字段读池。 */
-            if (!foe_live_flag[i] || chk->spc == BATTERY) continue;
-        }
-        /* 【2026-10-13 修·第三轮】绘制输入一律取**权威的 Foe 池**（foes[i]），
-           不取热视图 h[i]：h[] 只是布局加速缓存，若某字段的同步时机不对（morph/
-           换型/停驻等）画面就会与纯原版不一致。池是 BML/spawn/morph 直接写的地方，
-           取它即与 frame_sim.c:452 的 AoS 绘制逐字段同源。热视图仅留给运动加速。 */
-        /* 【2026-10-13 修·第二轮】绘制角**照原版现算**：1023 - get_deg(x-px, y-py)
-           （frame_sim.c:454 / boss_sim.c:1195 同式）。第一轮改成用缓存的 h[i].ang，
-           板上取数发现它大量停在 511（=get_deg(0,0) 的值）—— 生成器给那份缓存加了
-           "只有运动增量变化才重算"的优化，静止/停驻弹的角就被冻住了；原版每帧现算所以
-           永远对。这里现算，与 AoS 逐字一致（两条分支都用它：硬件 op9 与 CPU 环）。 */
-        {   Foe* dfe = &foes[i];
-            int a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
-            int handled = 0;
-            /* 【2026-10-14 修·混合取数】绘制字段分两类：
-               · 运动/帧计数（x,y,px,py,cnt）—— 每逻辑步写在热视图 h[] 上，池是滞后副本
-                 （实测 99% 的绘制两者不同，池的 x 常停在 px），必须取热视图；
-               · 外观/形态（bshape,bsize_f,color）—— morph/换型/spawn 直接写权威池 foes[]，
-                 热视图只在同步点刷新，取热视图会画出"上一形态"（实测 ~0.5% 的绘制不一致，
-                 即每 ~350 颗有 1 颗形状/尺寸错 —— 正是"某些弹幕形式/大小不对"）。
-               两条路（op9 硬件 / CPU 环）都用这套字段，保证与纯原版逐像素可比。 */
-            float dsz = dfe->bsize_f * g_probe_scale;   /* 探针 A：只改填充面积 */
-            int dshp = dfe->bshape;
-            int dcol = dfe->color % BULLET_COLOR_NUM;
-            if (g_sp_bullets) {
-                handled = sp_draw_bullet((float)h[i].x / (float)FIELD_SCREEN_RATIO,
-                                         -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                                         dsz, a, h[i].cnt, dshp, dcol);
-            }
-#ifdef RR_MM_DIAG   /* 诊断用，默认关：逐字段测"哪一侧在变"（谁在变谁新鲜） */
-            {   Foe* fe=&foes[i];
-                g_mm_n++;
-                {   uint32_t _hx=(uint32_t)(int32_t)h[i].x,  _fx=(uint32_t)(int32_t)fe->x;
-                    uint32_t _hy=(uint32_t)(int32_t)h[i].y,  _fy=(uint32_t)(int32_t)fe->y;
-                    uint32_t _hpx=(uint32_t)(int32_t)h[i].px,_fpx=(uint32_t)(int32_t)fe->px;
-                    uint32_t _hpy=(uint32_t)(int32_t)h[i].py,_fpy=(uint32_t)(int32_t)fe->py;
-                    uint32_t _hc=(uint32_t)h[i].cnt,         _fc=(uint32_t)fe->cnt;
-                    uint32_t _hs=(uint32_t)(h[i].bsize_f*1024.0f), _fs=(uint32_t)(fe->bsize_f*1024.0f);
-                    uint32_t _hsh=(uint32_t)h[i].bshape,     _fsh=(uint32_t)fe->bshape;
-                    uint32_t _hco=(uint32_t)h[i].col,        _fco=(uint32_t)fe->color;
-                    if (mm_hx[i]!=_hx){g_mm_hx++;mm_hx[i]=_hx;} if (mm_fx[i]!=_fx){g_mm_fx++;mm_fx[i]=_fx;}
-                    if (mm_hy[i]!=_hy){g_mm_hy++;mm_hy[i]=_hy;} if (mm_fy[i]!=_fy){g_mm_fy++;mm_fy[i]=_fy;}
-                    if (mm_hpx[i]!=_hpx){g_mm_hpx++;mm_hpx[i]=_hpx;} if (mm_fpx[i]!=_fpx){g_mm_fpx++;mm_fpx[i]=_fpx;}
-                    if (mm_hpy[i]!=_hpy){g_mm_hpy++;mm_hpy[i]=_hpy;} if (mm_fpy[i]!=_fpy){g_mm_fpy++;mm_fpy[i]=_fpy;}
-                    if (mm_hc[i]!=_hc){g_mm_hc++;mm_hc[i]=_hc;} if (mm_fc[i]!=_fc){g_mm_fc++;mm_fc[i]=_fc;}
-                    if (mm_hs[i]!=_hs){g_mm_hs++;mm_hs[i]=_hs;} if (mm_fs[i]!=_fs){g_mm_fs++;mm_fs[i]=_fs;}
-                    if (mm_hsh[i]!=_hsh){g_mm_hsh++;mm_hsh[i]=_hsh;} if (mm_fsh[i]!=_fsh){g_mm_fsh++;mm_fsh[i]=_fsh;}
-                    if (mm_hco[i]!=_hco){g_mm_hco++;mm_hco[i]=_hco;} if (mm_fco[i]!=_fco){g_mm_fco++;mm_fco[i]=_fco;}
-                    if (_hx!=_fx) g_mm_dx++;
-                    if (_hy!=_fy) g_mm_dy++;
-                    if (_hs!=_fs) g_mm_ds++;
-                    if (_hsh!=_fsh) g_mm_dsh++;
-                    if (_hc!=_fc) g_mm_dc++;
-                }
-            }
-#endif
-            if (!handled) {   /* CPU 路；同时是"超出硬件契约"的弹的回退路（原版不丢弹） */
+    /* 第一趟：按池序（i 递增）逐颗算 4 字记录。顺序访问 + 循环不变量可提出循环；
+       输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
+    if (g_sp_bullets) {
+        for (i = 0; i < FOE_MAX; i++) {
+            Foe* fe; int a, r; float dsz;
+            if (!foe_live_flag[i]) continue;
+            fe = &foes[i];
+            if (fe->spc == BATTERY) continue;
+            a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
+            dsz = fe->bsize_f;
+            r = sp_make_words((float)h[i].x / (float)FIELD_SCREEN_RATIO,
+                              -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
+                              dsz, a, h[i].cnt, fe->bshape,
+                              fe->color % BULLET_COLOR_NUM, &sp_rec[4 * n]);
+            if (r == 1) n++;
+            else if (r == 0)
                 d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                          -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                         dsz, a, h[i].cnt, dshp, dcol);
-            }
+                         dsz, a, h[i].cnt, fe->bshape, fe->color % BULLET_COLOR_NUM);
+        }
+        /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
+        for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
+        sp_flush();''' + _ACCUM + r''' }   /* 尾批 + 测量终点 */
+    else {
+        for (i = 0; i < FOE_MAX; i++) {
+            Foe* fe; int a;
+            if (!foe_live_flag[i]) continue;
+            fe = &foes[i];
+            if (fe->spc == BATTERY) continue;
+            a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
+            d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
+                     -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
+                     fe->bsize_f, a, h[i].cnt, fe->bshape,
+                     fe->color % BULLET_COLOR_NUM);
         }
     }
-    if (g_sp_bullets) { sp_flush();''' + _ACCUM + r''' }   /* 尾批 + 测量终点；[RREV] 每报告周期在 RRS 前打 */
 }
 '''
 
@@ -319,6 +332,9 @@ _new_init = _head_ + "    foe_n_live = 0;" + _NL_
 if _old_init not in text:
     raise SystemExit('gen_foe_soa: foe_init anchor not found')
 text = text.replace(_old_init, _new_init, 1)
+
+rep('#include "foe_sim.h"',
+    '#include "draw2_sim.h"  /* D2Cell/D2_PX */\n#include "foe_sim.h"', 'draw2inc')
 
 DST.write_text(text, encoding='utf-8')
 print(f'wrote {DST} ({len(text.splitlines())} lines)')

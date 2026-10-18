@@ -86,7 +86,7 @@ def build(init=False, rr_prof=False):
     game_center_sources += [('game_center/firmware/qb/qb_hal.c',qb_hal_opts,'qb_hal.o'),
                             ('game_center/firmware/qb/qb_entry.c',qb_hal_opts,'qb_entry.o')]
     rr = 'game_center/firmware/rrootage'
-    rr_opts = [*base, '-DRR_BOARD', '-DRR_GAME_CENTER', '-Dscore=rr_score',
+    rr_opts = [('-O2' if o=='-Os' else o) for o in base] + ['-DRR_BOARD', '-DRR_GAME_CENTER', '-Dscore=rr_score',
                '-ffp-contract=off', '-I', rr, '-include', rr+'/rr_board.h',
                '-Wno-unused-parameter', '-Wno-unused-function', '-Wno-unused-variable',
                '-Wno-unused-but-set-variable', '-Wno-misleading-indentation']

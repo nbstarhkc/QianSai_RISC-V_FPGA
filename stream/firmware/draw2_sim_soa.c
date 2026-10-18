@@ -1550,6 +1550,13 @@ void sp_frame_setup(void)
 int g_probe_nodiv1 = 0;   /* 跳过 65536/sc */
 int g_probe_nodiv2 = 0;   /* 跳过 size/nominal */
 int g_probe_nostore = 0;  /* 跳过环的 4 次 store */
+extern uint32_t tick(void);
+static inline uint32_t prd(void){ return tick(); }  /* rdcycle 在板上卡死，退回 CLINT */
+uint32_t g_probe_t_ovh, g_probe_t_ovhn;   /* 校准：空块两次读数的开销 */
+uint32_t g_probe_t_store, g_probe_t_n;   /* 探针：环写(4 store)累计拍数与次数 */
+uint32_t g_probe_t_slot, g_probe_t_slotn;   /* 探针：环槽获取累计拍数与次数 */
+uint32_t g_probe_t_commit, g_probe_t_commitn;   /* 探针：环提交累计拍数与次数 */
+
 
 int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx)
 {
@@ -1582,12 +1589,15 @@ int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int c
     cx = (int)(sx + (sx < 0 ? -0.5f : 0.5f));
     cy = (int)(sy + (sy < 0 ? -0.5f : 0.5f));
     if (sp_cnt == 0) {
-        sp_slot = blit_ring_slot_raw();
+        {   uint32_t _q0 = prd();
+            sp_slot = blit_ring_slot_raw();
+            g_probe_t_slot += prd() - _q0; g_probe_t_slotn++; }
         sp_slot[0] = 9u;                 /* op9 标记 */
     }
     if (!g_probe_nostore)
     {
-        uint32_t* w = sp_slot + 1 + 4u * sp_cnt;
+        {   uint32_t _s0 = prd();
+            uint32_t* w = sp_slot + 1 + 4u * sp_cnt;
         w[0] = ((uint32_t)(uint16_t)cy << 16) | (uint32_t)(uint16_t)cx;
         w[1] = (uint32_t)sc_fix;
         w[2] = (uint32_t)inv_fix;
@@ -1597,9 +1607,26 @@ int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int c
            整颗隐形）、盒取到没写过的 crop 寄存器 —— 就是"隐形/大小不对/形式不对"。 */
         w[3] = (255u << 15) | ((uint32_t)((type * 4 + ci) & 31) << 10)
              | (uint32_t)(ang & 1023);
+        g_probe_t_store += prd() - _s0; g_probe_t_n++;
     }
-    if (++sp_cnt == 4u) { blit_ring_commit_raw(); sp_cnt = 0; }
+    }
+    if (++sp_cnt == 4u) {
+        {   uint32_t _k0 = prd();
+            blit_ring_commit_raw();
+            g_probe_t_commit += prd() - _k0; g_probe_t_commitn++; }
+        sp_cnt = 0; }
+    { uint32_t _o0 = prd(); g_probe_t_ovh += prd() - _o0; g_probe_t_ovhn++; }
     return 1;   /* 已交给硬件 */
+}
+/* 两趟绘制用：取单元格指针（与 sp_draw_bullet 同一张表）。 */
+const D2Cell* sp_cell(int t, int ci) { return (t >= 0 && t < 8) ? g_bullet_c[t][ci & 3] : 0; }
+/* 两趟绘制用：把一条 4 字记录写进当前环槽（分组/提交语义与 sp_draw_bullet 相同）。 */
+void sp_emit_words(const uint32_t* w)
+{
+    if (sp_cnt == 0u) { sp_slot = blit_ring_slot_raw(); sp_slot[0] = 9u; }
+    {   uint32_t* q = sp_slot + 1 + 4u * sp_cnt;
+        q[0] = w[0]; q[1] = w[1]; q[2] = w[2]; q[3] = w[3]; }
+    if (++sp_cnt == 4u) { blit_ring_commit_raw(); sp_cnt = 0u; }
 }
 void sp_flush(void)
 {

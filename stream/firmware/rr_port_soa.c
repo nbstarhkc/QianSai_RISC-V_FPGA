@@ -146,6 +146,51 @@ void rr_diag_key(char c){
         break;
     case 'n': rr_diag_nopush^=1; rr_printf("[rr] nopush=%d\n",rr_diag_nopush); break;
     case 'm': rr_diag_prof^=1;   rr_printf("[rr] submitprobe=%d\n",rr_diag_prof); break;
+    /* '9' 精灵缩放探针（面积 1/4）；'0' 抽画探针（只画 1/4 的弹）。 */
+    /* '7' 探针 C：只提交不读数组，判别分散读还是提交。 */
+    /* '6' 跳过 65536/sc；'5' 跳过 size/nominal。只用于测量。 */
+    /* '3' 跳过环 store。 */
+    /* '4' 打印环写(4 store)累计拍数：判定 DDR 写是不是罪魁。 */
+    /* '1' 打印环槽获取耗时（判定 CPU 是否在等引擎）。 */
+    /* '8' 打印环提交耗时（判定引擎背压）。 */
+    /* '2' 探针 E：角度改 0（跳过 get_deg）；'p' 打印 get_deg 耗时。 */
+    case '2': { extern int g_probe_noang; g_probe_noang ^= 1;
+                rr_printf("[rr] probe_noang=%d\n", g_probe_noang); } break;
+    /* 'w' 打印逐颗取数块耗时（含 get_deg；扣掉 'p' 的数即纯取数）。 */
+    case 'w': { extern uint32_t g_probe_t_read, g_probe_t_readn;
+                extern uint32_t g_probe_t_call, g_probe_t_calln, g_probe_t_setup, g_probe_t_flush;
+                extern uint32_t g_probe_t_ovh, g_probe_t_ovhn;
+                rr_printf("[rr] read_block=%u/%u call=%u/%u setup=%u flush=%u ovh=%u/%u\n", g_probe_t_read, g_probe_t_readn, g_probe_t_call, g_probe_t_calln, g_probe_t_setup, g_probe_t_flush, g_probe_t_ovh, g_probe_t_ovhn);
+                g_probe_t_read = g_probe_t_readn = 0;
+                g_probe_t_call = g_probe_t_calln = 0;
+                g_probe_t_setup = g_probe_t_flush = 0;
+                g_probe_t_ovh = g_probe_t_ovhn = 0; } break;
+    case 'x': { extern int g_probe_seq; g_probe_seq ^= 1;
+                rr_printf("[rr] probe_seq=%d\n", g_probe_seq); } break;
+    case 'p': { extern uint32_t g_probe_t_deg, g_probe_t_degn;
+                rr_printf("[rr] get_deg ticks=%u n=%u\n", g_probe_t_deg, g_probe_t_degn);
+                g_probe_t_deg = g_probe_t_degn = 0; } break;
+    case '8': { extern uint32_t g_probe_t_commit, g_probe_t_commitn;
+                rr_printf("[rr] ring_commit ticks=%u n=%u\n", g_probe_t_commit, g_probe_t_commitn);
+                g_probe_t_commit = g_probe_t_commitn = 0; } break;
+    case '1': { extern uint32_t g_probe_t_slot, g_probe_t_slotn;
+                rr_printf("[rr] ring_slot ticks=%u n=%u\n", g_probe_t_slot, g_probe_t_slotn);
+                g_probe_t_slot = g_probe_t_slotn = 0; } break;
+    case '4': { extern uint32_t g_probe_t_store, g_probe_t_n;
+                rr_printf("[rr] ring_store ticks=%u n=%u\n", g_probe_t_store, g_probe_t_n);
+                g_probe_t_store = g_probe_t_n = 0; } break;
+    case '3': { extern int g_probe_nostore; g_probe_nostore ^= 1;
+                rr_printf("[rr] probe_nostore=%d\n", g_probe_nostore); } break;
+    case '6': { extern int g_probe_nodiv1; g_probe_nodiv1 ^= 1;
+                rr_printf("[rr] probe_nodiv1=%d\n", g_probe_nodiv1); } break;
+    case '5': { extern int g_probe_nodiv2; g_probe_nodiv2 ^= 1;
+                rr_printf("[rr] probe_nodiv2=%d\n", g_probe_nodiv2); } break;
+    case '7': { extern int g_probe_noread; g_probe_noread ^= 1;
+                rr_printf("[rr] probe_noread=%d\n", g_probe_noread); } break;
+    case '9': { extern float g_probe_scale; g_probe_scale = (g_probe_scale > 0.9f) ? 0.5f : 1.0f;
+                rr_printf("[rr] probe_scale=%d\n", (int)(g_probe_scale*100)); } break;
+    case '0': { extern int g_probe_draw; g_probe_draw = (g_probe_draw == 1) ? 4 : 1;
+                rr_printf("[rr] probe_draw=%d\n", g_probe_draw); } break;
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
     /* 'l' 循环 bench 风暴规模（1..12 个电池），用于扫弹数-帧时曲线。 */
     case 'l': { extern int bench_nbat; bench_nbat = bench_nbat>=12 ? 1 : bench_nbat+1;
