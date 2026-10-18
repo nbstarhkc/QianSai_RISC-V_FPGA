@@ -55,6 +55,8 @@ static const int k_barrage[] = {
     40, /* 其后类型混搭 */
 };
 #define K_N ((int)(sizeof(k_barrage)/sizeof(k_barrage[0])))
+/* 风暴规模：1..K_N 个电池。'c' 键循环，用来扫弹数 vs 帧时曲线。 */
+int bench_nbat = K_N;
 
 /* 12 电池：上半场一字排开 + 两侧，自机在下半场中央，形成全屏覆盖。 */
 static const int k_bx[K_N] = {
@@ -112,7 +114,11 @@ void rr_bench_start(void)
     memset(morph, 0, sizeof(morph));
 
     count = foe_barrage_count();
-    for (i = 0; i < K_N; i++) {
+    /* 风暴规模可调：只生成前 bench_nbat 个电池。每个电池的弹量不同，密度
+       不是线性的，所以曲线一律用遥测里 bullets= 的实际值，而不是 nbat。 */
+    if (bench_nbat < 1) bench_nbat = 1;
+    if (bench_nbat > K_N) bench_nbat = K_N;
+    for (i = 0; i < bench_nbat; i++) {
         int br = k_barrage[i];
         Foe* fe;
         if (count > 0) br = br % count;
@@ -136,8 +142,8 @@ void rr_bench_start(void)
             bh((uint64_t)(unsigned)fe->cntTotal);
         }
     }
-    rr_printf("[rr] BENCH start n=%d aim=270 seed=34 hash=%08x%08x\n",
-              K_N, (unsigned)(s_hash >> 32), (unsigned)s_hash);
+    rr_printf("[rr] BENCH start n=%d/%d aim=270 seed=34 hash=%08x%08x\n",
+              bench_nbat, K_N, (unsigned)(s_hash >> 32), (unsigned)s_hash);
 }
 
 int rr_bench_active(void) { return s_on; }

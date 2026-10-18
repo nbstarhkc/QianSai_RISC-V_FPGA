@@ -429,9 +429,12 @@ static void hub_body_text(uint32_t fb) {
                                    USB_GAMEPAD_BTN_START,USB_GAMEPAD_BTN_BACK};
     static const char *const btns[4]={"B","X","S","T"};
     ui_label(fb,244,8,"PAD",0xff64748bu);
-    ui_label(fb,280,8,(st&1u)?"LIVE":"NO LINK",(st&1u)?0xff22c55eu:0xfff87171u);
+    /* Test the documented macros, not raw bit0: bit0 of the state word is the
+       report counter's LSB, so a hardcoded mask made this label flicker in
+       step with the receiver's reports. */
+    ui_label(fb,280,8,(st&USB_GAMEPAD_VALID)?"LIVE":"NO LINK",(st&USB_GAMEPAD_VALID)?0xff22c55eu:0xfff87171u);
     for(int i=0;i<5;i++)
-      ui_label(fb,244+i*17,26,dirs[i],(st&(1u<<(i+1)))?0xff4ade80u:0xff334155u);
+      ui_label(fb,244+i*17,26,dirs[i],(st&(USB_GAMEPAD_LEFT<<i))?0xff4ade80u:0xff334155u);
     for(int i=0;i<4;i++)
       ui_label(fb,335+i*17,26,btns[i],(bt&bits[i])?0xff4ade80u:0xff334155u);
   }
@@ -462,7 +465,7 @@ static void hub_body_text(uint32_t fb) {
     uint32_t c=(uf||ax)?0xfff87171u:0xff22c55eu;
     ui_label(fb,W-24-text_w(s),H-36,s,c);
   }
-  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION  V/N RUMBLE",0xff4a566du);
+  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION",0xff4a566du);
   /* Live stick vectors (Q8) so an unreported axis is visible immediately.
      RX/RY is the motion channel: a Flydigi pad fuses its six-axis and drives
      the right stick on the Xbox wire, so after the pad is configured for

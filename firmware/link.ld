@@ -69,6 +69,7 @@ SECTIONS {
   *visual.o(.ddr_bss .ddr_bss.*)
   *runtime.o(.ddr_bss .ddr_bss.*)
   *render.o(.ddr_bss .ddr_bss.*)
+  . = ALIGN(4); __gcram_bss_end = .;
  } >gchram
  .bss (NOLOAD) : {
   . = ALIGN(4); __bss_start = .; *(.bss .bss.* .sbss .sbss.*) *(COMMON)

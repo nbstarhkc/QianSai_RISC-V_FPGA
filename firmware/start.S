@@ -47,6 +47,17 @@ _start:
   sw zero,0(t0)
   addi t0,t0,4
   j 5b
+/* The game center keeps its zero-initialised globals in .gcram_bss, which the
+   two loops above do not cover: without this they boot with whatever DDR held
+   from the last power cycle (a stale rumble state made the pad buzz by itself,
+   a stale hub flag opened the settings page unasked). */
+.Lgcram0:la t0, __gcram_bss_start
+  la t1, __gcram_bss_end
+.Lgcram1:bgeu t0,t1,.Lgcram2
+  sw zero,0(t0)
+  addi t0,t0,4
+  j .Lgcram1
+.Lgcram2:
 6:la t0, __ddr_bss_start
   la t1, __ddr_bss_end
 8:bgeu t0,t1,9f

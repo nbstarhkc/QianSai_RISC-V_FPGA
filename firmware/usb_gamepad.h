@@ -12,7 +12,10 @@
    mailbox costs two flip-flops per bit. The left stick travels as its top byte
    - already the Q8 scale the games want - and the right stick keeps all 16 bits
    because the motion page needs that resolution. */
-#define USB_GAMEPAD_STATE      (USB_GAMEPAD_BASE + 0x80u)  /* reports, a_count, state, flags */
+/* Verilog concatenation puts the LEFT operand in the high bits, and the RTL
+   word is {game_state[23:0], reports[7:0]} - so the state/flags sit in bits
+   31:8 and the report counter in 7:0, the reverse of the natural reading. */
+#define USB_GAMEPAD_STATE      (USB_GAMEPAD_BASE + 0x80u)  /* reports low, game_state high */
 #define USB_GAMEPAD_BUTTONS    (USB_GAMEPAD_BASE + 0x84u)  /* buttons, RT, errors */
 #define USB_GAMEPAD_LEFT_AXIS  (USB_GAMEPAD_BASE + 0x88u)  /* LY, LX (signed Q7), then RY */
 #define USB_GAMEPAD_RIGHT_AXIS (USB_GAMEPAD_BASE + 0x8cu)  /* RX, out_fail, out_ok */
@@ -36,12 +39,12 @@
    scale the games use. There is no LT field: nothing on the board reads the left
    trigger, and every bit of this mailbox costs two flip-flops on a device that
    has run out of cells. */
-#define USB_GAMEPAD_RT(v)    ((uint8_t)(((v) >> 24) & 0xffu))
+#define USB_GAMEPAD_RT(v)    ((uint8_t)(((v) >> 16) & 0xffu))  /* word is {errors, rt, buttons} */
 #define USB_GAMEPAD_LX8(v)   ((int8_t)(((v) >> 16) & 0xffu))   /* signed, Q8 */
 #define USB_GAMEPAD_LY8(v)   ((int8_t)(((v) >> 24) & 0xffu))
 /* Both counters are 8 bits: at ~500 reports/s they wrap in half a second, which
    is fine for a liveness signal as long as consumers compare modulo 256. */
-#define USB_GAMEPAD_STATE_REPORTS(v) ((uint8_t)(((v) >> 24) & 0xffu))
+#define USB_GAMEPAD_STATE_REPORTS(v) ((uint8_t)((v) & 0xffu))
 #define USB_GAMEPAD_LINK_ERRORS(v)   ((uint8_t)(((v) >> 24) & 0xffu))
 /* Completed host-to-device transfers, top half of the right-axis word: out_ok
    non-zero is proof a packet left the port; out_fail counts packets the device
@@ -49,12 +52,12 @@
 #define USB_GAMEPAD_OUT_OK(v)   ((uint8_t)(((v) >> 24) & 0xffu))
 #define USB_GAMEPAD_OUT_FAIL(v) ((uint8_t)(((v) >> 16) & 0xffu))
 
-#define USB_GAMEPAD_VALID      (1u << 0)
-#define USB_GAMEPAD_LEFT       (1u << 1)
-#define USB_GAMEPAD_RIGHT      (1u << 2)
-#define USB_GAMEPAD_UP         (1u << 3)
-#define USB_GAMEPAD_DOWN       (1u << 4)
-#define USB_GAMEPAD_A_HELD     (1u << 5)
+#define USB_GAMEPAD_VALID      (1u << 8)
+#define USB_GAMEPAD_LEFT       (1u << 9)
+#define USB_GAMEPAD_RIGHT      (1u << 10)
+#define USB_GAMEPAD_UP         (1u << 11)
+#define USB_GAMEPAD_DOWN       (1u << 12)
+#define USB_GAMEPAD_A_HELD     (1u << 13)
 
 /* Raw Xbox-compatible button bitmap (register 0x8C). The receiver reports the
    standard 16-bit layout: D-pad, Start/Back, stick clicks, shoulders, then
@@ -69,7 +72,7 @@
 #define USB_GAMEPAD_BTN_Y      (1u << 15)
 
 /* The upper half of STATE increments on every A rising edge. */
-#define USB_GAMEPAD_A_COUNT(s)  ((uint8_t)(((s) >> 16) & 0xffu))
+#define USB_GAMEPAD_A_COUNT(s)  ((uint8_t)(((s) >> 24) & 0xffu))
 /* The right-axis word carries a single 16-bit axis, so only X has a macro. */
 #define USB_GAMEPAD_AXIS_X(v)   ((int16_t)((v) & 0xffffu))
 

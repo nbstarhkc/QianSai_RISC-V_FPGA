@@ -147,6 +147,9 @@ void rr_diag_key(char c){
     case 'n': rr_diag_nopush^=1; rr_printf("[rr] nopush=%d\n",rr_diag_nopush); break;
     case 'm': rr_diag_prof^=1;   rr_printf("[rr] submitprobe=%d\n",rr_diag_prof); break;
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
+    /* 'l' 循环 bench 风暴规模（1..12 个电池），用于扫弹数-帧时曲线。 */
+    case 'l': { extern int bench_nbat; bench_nbat = bench_nbat>=12 ? 1 : bench_nbat+1;
+                rr_printf("[rr] bench_nbat=%d\n",bench_nbat); } break;
     case 'o': rr_diag_nosplit^=1; rr_printf("[rr] nosplit=%d\n",rr_diag_nosplit); break;
     /* 't' A/Bs the RTL dual sampler (flag13) inside one boot. */
     case 't': dual_sample^=1u; rr_printf("[rr] dual_sample=%u\n",dual_sample); break;
