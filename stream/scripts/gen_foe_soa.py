@@ -222,11 +222,17 @@ void rr_perf_snap(void);
 void rr_perf_accum(void);
 void rr_perf_report(void);
 extern uint32_t g_sp_bullets;   /* 'k' 键 A/B：1=硬件 sprite_batch，0=CPU 环 */
+/* 性能探针（默认关，只用于 A/B 测量）：缩放只改填充量，抽画只改逐颗绘制次数。 */
+float g_probe_scale = 1.0f;
+int   g_probe_draw  = 1;
+
 void foe_draw_bullets(void)
 {
     int16_t li;
     if (g_sp_bullets) { sp_frame_setup();''' + _SNAP + r''' }   /* 每帧一次 + 测量起点 */
     for (li = foe_n_live - 1; li >= 0; li--) {
+        /* 探针 B：只画每 g_probe_draw 颗中的 1 颗（步进/碰撞/命中都不受影响）。 */
+        if (g_probe_draw > 1 && (li % g_probe_draw)) continue;
         int i = foe_live_idx[li];
         {   Foe* chk = &foes[i];
             /* spc（电池/存活）由引擎写池，热视图的 kind 是滞后副本 —— 用热视图会把
@@ -252,7 +258,7 @@ void foe_draw_bullets(void)
                  热视图只在同步点刷新，取热视图会画出"上一形态"（实测 ~0.5% 的绘制不一致，
                  即每 ~350 颗有 1 颗形状/尺寸错 —— 正是"某些弹幕形式/大小不对"）。
                两条路（op9 硬件 / CPU 环）都用这套字段，保证与纯原版逐像素可比。 */
-            float dsz = dfe->bsize_f;
+            float dsz = dfe->bsize_f * g_probe_scale;   /* 探针 A：只改填充面积 */
             int dshp = dfe->bshape;
             int dcol = dfe->color % BULLET_COLOR_NUM;
             if (g_sp_bullets) {

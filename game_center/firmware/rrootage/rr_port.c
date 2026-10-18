@@ -145,6 +145,11 @@ void rr_diag_key(char c){
         break;
     case 'n': rr_diag_nopush^=1; rr_printf("[rr] nopush=%d\n",rr_diag_nopush); break;
     case 'm': rr_diag_prof^=1;   rr_printf("[rr] submitprobe=%d\n",rr_diag_prof); break;
+    /* '9' 精灵缩放探针（面积 1/4）；'0' 抽画探针（只画 1/4 的弹）。 */
+    case '9': { extern float g_probe_scale; g_probe_scale = (g_probe_scale > 0.9f) ? 0.5f : 1.0f;
+                rr_printf("[rr] probe_scale=%d\n", (int)(g_probe_scale*100)); } break;
+    case '0': { extern int g_probe_draw; g_probe_draw = (g_probe_draw == 1) ? 4 : 1;
+                rr_printf("[rr] probe_draw=%d\n", g_probe_draw); } break;
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
     /* 'l' 循环 bench 风暴规模（1..12 个电池），用于扫弹数-帧时曲线。 */
     case 'l': { extern int bench_nbat; bench_nbat = bench_nbat>=12 ? 1 : bench_nbat+1;
