@@ -156,6 +156,30 @@ static void bm_hw_affine(uint32_t tex, uint32_t x, uint32_t y) {
 }
 
 /* --------------------------------------------------------------- measuring */
+/* Wait until the engine has COMPLETED `expected` more commands.
+
+   Why not just blit_batch_end(): ring_flush_all() waits for the queue status
+   (0x58: count + active) to go idle, but the DDR command fetcher runs
+   asynchronously. When the whole batch is small (or the CPU publishes right
+   before the fence), the fetch unit has not picked up the new tail yet, so the
+   queue legitimately reads idle and the fence returns before the engine starts.
+   With a background of queued work (the games) this window is masked; in a
+   single-shot measurement it is not, and it produced impossible numbers
+   (8.5 us to shade 57 600 pixels).
+
+   Blit_dma reports one completion per command for op 1..4 (the op9 sprite path
+   is the only amplifier, and this benchmark does not use it), so waiting for
+   the completed counter (0x64) to advance by exactly the number of commands is
+   an unambiguous "the engine really finished" condition. */
+static void bm_hw_drain(uint32_t done_before, uint32_t expected) {
+  uint32_t t0 = tick();
+  while ((uint32_t)(B(0x64) - done_before) < expected) {
+    if (B(0x58) & 0x200u) fail(0x200u | B(0x68));      /* engine fault */
+    if (tick() - t0 > 200000000u) break;                /* 2 s guard */
+  }
+  blit_sample();                                        /* settle eng_cycles */
+}
+
 static void bm_point_hw(uint32_t op, uint32_t w, uint32_t h, uint32_t n, const char *name) {
   BmArgs a = { op, w, h, n };
   BmPoint p = {0};
@@ -169,8 +193,11 @@ static void bm_point_hw(uint32_t op, uint32_t w, uint32_t h, uint32_t n, const c
   uint32_t e0 = eng_cycles;
   uint32_t c0 = blit_cmds;
   for (unsigned i = 0; i < BM_REPS; i++) {
+    uint32_t done_before = B(0x64);      /* count from before submission */
+    uint32_t cmd_before = blit_cmds;
     uint32_t t0 = tick();
     blit_batch_begin(); bm_hw_run(&a); blit_batch_end();
+    bm_hw_drain(done_before, blit_cmds - cmd_before);
     samples[i] = tick() - t0;
   }
   p.eng = eng_cycles - e0;
@@ -224,11 +251,17 @@ static void bm_sweep_area(uint32_t op, const char *tag) {
   }
 }
 
-/* Descriptor-count sweep at a fixed 240x240 pixel count. */
+/* Descriptor-count sweep at a fixed 240x240 pixel count. All three ops share the
+   same descriptor shape, so the difference between them is exactly the extra
+   memory access per pixel (fill 1, copy 2, blend 3). This is the matrix that
+   says whether a scene is limited by pixel volume or by command count. */
 static void bm_sweep_cmds(void) {
   static const uint32_t counts[] = { 1, 2, 4, 8, 16, 32, 64, 128, 240 };
-  for (unsigned i = 0; i < sizeof(counts) / sizeof(counts[0]); i++)
-    bm_point_hw(OP_FILL, 240, 240, counts[i], "d_fill");
+  for (unsigned i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+    bm_point_hw(OP_FILL,  240, 240, counts[i], "d_fill");
+    bm_point_hw(OP_COPY,  240, 240, counts[i], "d_copy");
+    bm_point_hw(OP_BLEND, 240, 240, counts[i], "d_blend");
+  }
 }
 
 /* Texture residency: 9 distinct 64x64 textures in one frame. The cache has eight
@@ -247,11 +280,13 @@ static void bm_sweep_textures(void) {
     }
     uint32_t e0 = eng_cycles;
     for (unsigned i = 0; i < BM_REPS; i++) {
+      uint32_t done_before = B(0x64);
       uint32_t t0 = tick();
       blit_batch_begin();
       for (uint32_t k = 0; k < 16; k++)
         bm_hw_affine(BM_TEX + (k % live) * 0x4000u, (k & 3u) * 64u, (k >> 2) * 64u);
       blit_batch_end();
+      bm_hw_drain(done_before, 16u);
       samples[i] = tick() - t0;
     }
     p.pixels = 16u * 64u * 64u;
@@ -347,6 +382,7 @@ typedef struct {
   uint32_t frames;
   uint32_t eng_cyc;        /* engine-busy cycles during the last HW half */
   uint32_t eng_pct_x10;    /* engine busy share of the HW half, tenths of % */
+  uint32_t px_issued;      /* rectangle area summed for this frame (overdraw included) */
 } BmLive;
 
 static BmLive bm_live BM_DDR;
@@ -420,6 +456,21 @@ static int bm_live_frame(uint32_t fb) {
     uint32_t img = (L->cursor / L->period) % L->images;
     src = BM_TEX + img * 0x4000u;
     use_pic = 1;
+  }
+
+  /* Pixels the engine/CPU are asked to shade. Each rectangle costs its full
+     area even where it overlaps, so this is a shade-volume count, not a screen
+     coverage count - which is exactly what the engines' cost tracks. */
+  {
+    uint32_t px = BM_PANEL_W * BM_PLAY_H;              /* full-panel clear */
+    if (use_pic) {
+      uint32_t rows = BM_PLAY_H / 64u;
+      uint32_t left = BM_PLAY_H - rows * 64u;
+      px += BM_TILE_COLS * (rows * 64u * 64u);
+      if (left) px += BM_TILE_COLS * (left * 64u);
+    }
+    px += n * L->size * L->size;
+    L->px_issued = px;
   }
 
   /* CPU panel: software raster into DDR, timed with write-back. */
@@ -534,7 +585,7 @@ static void bm_live_panel_stats(uint32_t fb, int right, uint32_t us,
   /* Pixels actually shaded: full panel background + picture tiles + blocks.
      The background is charged to both paths, so the rate stays comparable. */
   p = bm_put(line, "RATE  ");
-  p = bm_fix(p, BM_MPX_X10(BM_PANEL_W * BM_PLAY_H, us), 1);
+  p = bm_fix(p, BM_MPX_X10(bm_live.px_issued, us), 1);
   p = bm_put(p, "Mpx/s");
   *p = 0;
   draw_text_raw(fb, x0, sy + 30, line, 0xff94a3b8u);
@@ -543,7 +594,7 @@ static void bm_live_panel_stats(uint32_t fb, int right, uint32_t us,
      was busy. The design peak is 2.0; far below that means it spent the busy
      cycles waiting on DDR rather than shading. HW panel only. */
   if (right) {
-    uint32_t px = BM_PANEL_W * BM_PLAY_H;
+    uint32_t px = bm_live.px_issued;
     p = bm_put(line, "EFF ");
     if (pct_x10 && us) {
       uint32_t cyc = (uint32_t)(((uint64_t)pct_x10 * (uint64_t)us) / 10u);
@@ -634,7 +685,7 @@ static void bm_live_draw_hud(uint32_t fb) {
     const char *verdict;
     uint32_t vcol;
     if (share_x10 >= 700u) {
-      uint32_t px = BM_PANEL_W * BM_PLAY_H;
+      uint32_t px = bm_live.px_issued;
       uint32_t cyc = hw_us ? (uint32_t)(((uint64_t)share_x10 * hw_us) / 10u) : 0u;
       uint32_t eff_x100 = cyc ? (uint32_t)(((uint64_t)px * 100u) / cyc) : 0u;
       if (eff_x100 < 150u) { verdict = "DDR";    vcol = 0xfff87171u; }

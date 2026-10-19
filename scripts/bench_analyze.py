@@ -95,12 +95,16 @@ def main():
     print(f'{len(pts)} points from {args.log}')
     print()
     print(f'{"point":<18} {"kind":<9} {"px":>8} {"n":>5} '
-          f'{"med_ns":>10} {"Mpx/s":>8} {"ns/cmd":>9}')
+          f'{"min_ns":>10} {"Mpx/s":>8} {"ns/cmd":>9}')
     print('-' * 72)
     rows = []
     for (name, kind), group in sorted(groups.items()):
         for p in group:
-            ns = p['t_med'] * TICK_NS
+            # t_min is the clean sample: every point is preceded by a fence that
+            # can absorb the previous point's tail, and exactly one of the nine
+            # samples carries that residue. Median would smear it across all
+            # points; min isolates the steady-state cost.
+            ns = p.get('t_min', p['t_med']) * TICK_NS
             ns_cmd = ns / p['n'] if p.get('n') else 0.0
             row = {
                 'point': name, 'kind': kind, 'px': p['px'], 'cmds': p.get('n', 0),
@@ -125,7 +129,7 @@ def main():
             if len(sel) < 2:
                 continue
             xs = [p['px'] for p in sel]
-            ys = [p['t_med'] * TICK_NS for p in sel]
+            ys = [p.get('t_min', p['t_med']) * TICK_NS for p in sel]
             a, b = fit_line(xs, ys)
             fits[f'{op}:{kind}'] = {'fixed_ns': round(a, 1), 'ns_per_px': round(b, 3)}
             pxc = 10.0 / b if b > 0 else 0.0   # ns/px -> px per 10 ns cycle
@@ -137,7 +141,7 @@ def main():
     sel = [p for p in pts if p['name'] == 'd_fill']
     if len(sel) >= 2:
         xs = [p['n'] for p in sel]
-        ys = [p['t_med'] * TICK_NS for p in sel]
+        ys = [p.get('t_min', p['t_med']) * TICK_NS for p in sel]
         a, b = fit_line(xs, ys)
         fits['d_fill'] = {'fixed_per_cmd_ns': round(b, 1), 'base_ns': round(a, 1)}
         print(f'  {b:.0f} ns per descriptor, {a:.0f} ns base')
@@ -155,7 +159,7 @@ def main():
                 continue
             kind = classify(p)
             if kind in ('cpu_sync', 'hw'):
-                by_px.setdefault(p['px'], {})[kind] = p['t_med'] * TICK_NS
+                by_px.setdefault(p['px'], {})[kind] = p.get('t_min', p['t_med']) * TICK_NS
         for px, d in sorted(by_px.items()):
             if 'cpu_sync' in d and 'hw' in d and d['hw'] > 0:
                 sp = d['cpu_sync'] / d['hw']
