@@ -51,7 +51,30 @@ int rr_game_main(void)
         /* n/m/j/o/b drive the descriptor-path diagnostics (see rr_board.h). */
         if(in.ch) rr_diag_key(in.ch);
         if(in.ch=='y'){ rr_bench_start(); g_status=ST_INGAME; }
+#ifdef RR_SOA
+        if (g_perf_mode) {   /* PERF：左右调 N，上下调尺寸，替换显示样式 */
+            if (in.rise & 1) { if (g_perf_n > 128) g_perf_n -= 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
+            if (in.rise & 2) { if (g_perf_n < 1024) g_perf_n += 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
+            if (in.rise & 4) { if (g_perf_size_q8 < 184) g_perf_size_q8 += 46; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
+            if (in.rise & 8) { if (g_perf_size_q8 > 46) g_perf_size_q8 -= 46; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
+            if (in.ch == ',') { g_perf_layer = (g_perf_layer + 4) % 5; g_perf_n = 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
+            if (in.ch == '.') { g_perf_layer = (g_perf_layer + 1) % 5; g_perf_n = 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
+        }
+#endif
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
+#ifdef RR_SOA
+        if (g_perf_mode) {
+            static uint32_t perf_t0;
+            uint32_t nowp = blit2_hal_tick();
+            if (!perf_t0) perf_t0 = nowp;
+            else if (nowp - perf_t0 > 50000000u) {   /* 5 s/档 */
+                perf_t0 = nowp;
+                g_perf_n += 128;
+                if (g_perf_n > 1024) { g_perf_n = 128; g_perf_layer = (g_perf_layer + 1) % 5; }
+                perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8);
+            }
+        }
+#endif
         g_in_dx=((in.pad&2)!=0)-((in.pad&1)!=0);
         g_in_dy=((in.pad&8)!=0)-((in.pad&4)!=0);
         /* 体感 = 第二个输入源：不替代摇杆，而是把倾角折成同样的 ±1 步进喂给
@@ -164,6 +187,9 @@ int rr_game_main(void)
             /* 演示模式：自机无敌（和风暴 bench 同手法，每步重钉是因为 player_move
                里会 invCnt--）。碰撞判定照旧走 player_foe_hit，只是不掉命。 */
             if(g_demo)ship.invCnt=1000;
+#ifdef RR_SOA
+            if (g_perf_mode) ship.invCnt = 700;   /* 测试模式：只在这个模式里无敌 */
+#endif
             if(g_status==ST_INGAME||g_status==ST_CLEAR){
                 player_move(1);player_move_lasers();moveShots();
             }
@@ -175,7 +201,13 @@ int rr_game_main(void)
 #else
                 uint32_t ft0=0; /* host tick() is ++host_time — do not perturb */
 #endif
+#ifdef RR_SOA
+                if (g_perf_mode && g_perf_layer < 4) perf_disable_bml();
+#endif
                 int nf=foe_move_all((int)logic);
+#ifdef RR_SOA
+                if (g_perf_mode && g_perf_layer < 4) perf_bullets_tick();
+#endif
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
                 uint32_t ft1=blit2_hal_tick();
 #else
