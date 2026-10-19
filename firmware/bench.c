@@ -333,7 +333,7 @@ static void bm_make_textures(void) {
 
 #define BM_HUD_H     92u
 #define BM_FOOT_H    24u
-#define BM_STRIP_H   52u
+#define BM_STRIP_H   58u
 #define BM_PANEL_W   (W / 2u)
 #define BM_PLAY_Y0   BM_HUD_H
 #define BM_PLAY_H    (H - BM_HUD_H - BM_FOOT_H - BM_STRIP_H)
@@ -346,6 +346,7 @@ typedef struct {
   uint32_t frm_min, frm_max;
   uint32_t frames;
   uint32_t eng_cyc;        /* engine-busy cycles during the last HW half */
+  uint32_t eng_pct_x10;    /* engine busy share of the HW half, tenths of % */
 } BmLive;
 
 static BmLive bm_live BM_DDR;
@@ -452,6 +453,10 @@ static int bm_live_frame(uint32_t fb) {
   {
     extern uint32_t eng_cycles;
     L->eng_cyc = eng_cycles - L->eng_cyc;   /* cycles spent in this HW half */
+    /* One conversion, used by both the strip and the verdict, so they can never
+       disagree. cycles are 10 ns; hw_us is microseconds. */
+    L->eng_pct_x10 = (uint32_t)(((uint64_t)L->eng_cyc * 10000u) /
+                                ((uint64_t)(L->hw_us_raw ? L->hw_us_raw : 1u) * 1000u));
   }
 
   L->cpu_us_raw = dt_cpu / 100u;
@@ -504,7 +509,7 @@ static void bm_live_band(uint32_t fb) {
 }
 
 static void bm_live_panel_stats(uint32_t fb, int right, uint32_t us,
-                                uint32_t busy_us, const char *tag, uint32_t color) {
+                                uint32_t pct_x10, const char *tag, uint32_t color) {
   char line[48], *p;
   int x0 = right ? (int)BM_PANEL_W + 8 : 8;
   int sy = (int)(H - BM_FOOT_H - BM_STRIP_H);
@@ -534,15 +539,29 @@ static void bm_live_panel_stats(uint32_t fb, int right, uint32_t us,
   *p = 0;
   draw_text_raw(fb, x0, sy + 30, line, 0xff94a3b8u);
 
+  /* Effective pixels per engine cycle: how productive the engine was while it
+     was busy. The design peak is 2.0; far below that means it spent the busy
+     cycles waiting on DDR rather than shading. HW panel only. */
+  if (right) {
+    uint32_t px = BM_PANEL_W * BM_PLAY_H;
+    p = bm_put(line, "EFF ");
+    if (pct_x10 && us) {
+      uint32_t cyc = (uint32_t)(((uint64_t)pct_x10 * (uint64_t)us) / 10u);
+      p = bm_fix(p, cyc ? (uint32_t)(((uint64_t)px * 100u) / cyc) : 0u, 2);
+      p = bm_put(p, " px/clk");
+    } else {
+      p = bm_put(p, "--");
+    }
+    *p = 0;
+    /* Bottom line of the HW strip; the strip is 52 px tall (title row excluded),
+       so sy+44 still fits above the footer. */
+    draw_text_raw(fb, x0, sy + 44, line, 0xff38bdf8u);
+  }
+
   /* busy is this half's engine-busy cycles (10 ns each); `us` is its wall time.
      percent = (cycles*10ns) / (us*1000ns) * 100. */
   p = bm_put(line, "ENG ");
-  {
-    uint32_t pct_x100 = 0;
-    if (us && busy_us)
-      pct_x100 = (uint32_t)(((uint64_t)busy_us * 10u * 100u) / ((uint64_t)us * 1000u));
-    p = bm_fix(p, pct_x100, 1);
-  }
+  p = bm_fix(p, pct_x10, 1);
   p = bm_put(p, "%");
   *p = 0;
   draw_text_raw(fb, x0 + 150, sy + 2, line, 0xff64748bu);
@@ -605,6 +624,37 @@ static void bm_live_draw_hud(uint32_t fb) {
   *p = 0;
   draw_text_raw(fb, 6, 52, line, 0xffcbd5e1u);
 
+  /* Bottleneck verdict, computed from the same smoothed value the HW strip
+     shows. eng_cyc is cycles (10 ns); hw_us is microseconds.
+       share_x10 = cycles*10ns / (us*1000ns) * 1000  -> tenths of a percent
+     Short labels, placed with a right margin that fits the 8 px ASCII font. */
+  {
+    uint32_t cmds = bm_live.blocks + 1u + (bm_live.images && bm_live.period ? 9u : 0u);
+    uint32_t share_x10 = bm_live.eng_pct_x10;   /* measured once, same as the strip */
+    const char *verdict;
+    uint32_t vcol;
+    if (share_x10 >= 700u) {
+      uint32_t px = BM_PANEL_W * BM_PLAY_H;
+      uint32_t cyc = hw_us ? (uint32_t)(((uint64_t)share_x10 * hw_us) / 10u) : 0u;
+      uint32_t eff_x100 = cyc ? (uint32_t)(((uint64_t)px * 100u) / cyc) : 0u;
+      if (eff_x100 < 150u) { verdict = "DDR";    vcol = 0xfff87171u; }
+      else                 { verdict = "ENGINE"; vcol = 0xff38bdf8u; }
+    }
+    else if (cmds >= 100u)      { verdict = "DESC";   vcol = 0xfff87171u; }
+    else if (share_x10 >= 400u) { verdict = "MIXED";  vcol = 0xfffbbf24u; }
+    else                        { verdict = "SUBMIT"; vcol = 0xfff87171u; }
+    p = bm_put(line, "BOTTLENECK ");
+    p = bm_put(p, verdict);
+    *p = 0;
+    {
+      /* 9 px advance per ASCII glyph (8 px cell + 1 px gap), the same rule
+         draw_text() and hub.c's text_w() use. */
+      uint32_t wpx = 9u * (uint32_t)(p - line);
+      uint32_t x = (wpx + 6u < (uint32_t)W) ? (uint32_t)W - 6u - wpx : 0u;
+      draw_text_raw(fb, x, 4, line, vcol);
+    }
+  }
+
   p = bm_put(line, "RAW   cpu ");
   p = bm_fix(p, BM_MS_X100(bm_live.cpu_us_raw), 2);
   p = bm_put(p, "ms  hw ");
@@ -617,7 +667,7 @@ static void bm_live_draw_hud(uint32_t fb) {
   draw_text_raw(fb, 6, 76, "CPU  SOFTWARE RASTER", 0xfffbbf24u);
   draw_text_raw(fb, (uint32_t)BM_PANEL_W + 8, 76, "HW  ENGINE", 0xff38bdf8u);
   bm_live_panel_stats(fb, 0, cpu_us, 0, "CPU", 0xfffbbf24u);
-  bm_live_panel_stats(fb, 1, hw_us, bm_live.eng_cyc, "HW", 0xff38bdf8u);
+  bm_live_panel_stats(fb, 1, hw_us, bm_live.eng_pct_x10, "HW", 0xff38bdf8u);
 
   draw_text_raw(fb, 6, H - 18,
            "A RUN/PAUSE  B CLEAR  UP/DN BLOCKS  L/R SIZE  Y IMG+PERIOD  START EXIT",
@@ -708,6 +758,8 @@ void gc_run_bench(uint32_t *fbin) {
       bm_field(" bm_blocks=", bm_live.blocks);
       bm_field(" bm_size=", bm_live.size);
       bm_field(" bm_run=", bm_live.running);
+      bm_field(" bm_engpct=", bm_live.eng_pct_x10);
+      bm_field(" bm_engcyc=", bm_live.eng_cyc);
     }
   }
 
