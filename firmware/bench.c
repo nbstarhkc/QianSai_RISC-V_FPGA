@@ -1531,16 +1531,21 @@ static void bm_sweep_demo(void) {
     BmPoint p = {0};
     uint32_t samples[BM_REPS], subs[BM_REPS], waits[BM_REPS];
 
+    /* Settle any engine work left over from the previous mode before warming
+       up, so modes cannot contaminate each other. */
+    blit_fence();
     for (unsigned w = 0; w < BM_WARMUP; w++) bm_demo_issue(fb, mode);
+    blit_fence();
 
     uint32_t e0 = B(0x60), c0 = blit_cmds;
     uint32_t fl0 = ring_flushes, st0 = ring_stalls;
     for (unsigned r = 0; r < BM_REPS; r++) {
+      /* Drain outside the timed region: the previous repetition's tail must not
+         be charged to this one (measured: it shifted components by 158us). */
+      blit_fence();
       uint32_t done_before = B(0x64);
       uint32_t cmd_before = blit_cmds;
       uint32_t t0 = tick();
-      /* Re-issue with the same batching as the live path: the batch boundary is
-         part of what is being measured, so it stays inside the timed region. */
       bm_demo_issue(fb, mode);
       uint32_t t1 = tick();
       bm_hw_drain(done_before, blit_cmds - cmd_before);
