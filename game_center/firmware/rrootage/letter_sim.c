@@ -128,3 +128,54 @@ int time_draw_center(int n, int x, int y, int s, int r, int g, int b)
     }
     return y;
 }
+
+static void px_rect(uint32_t* fb, int x0, int y0, int x1, int y1, uint32_t c)
+{
+    int x, y;
+    if (x0 < 0) x0 = 0;
+    if (x1 > 640) x1 = 640;
+    if (y0 < 0) y0 = 0;
+    if (y1 > 360) y1 = 360;
+    for (y = y0; y < y1; y++) {
+        uint32_t* p = fb + y * 640;
+        for (x = x0; x < x1; x++) p[x] = c;
+    }
+}
+static void letter_draw_px(uint32_t* fb, int idx, int lx, int ly, int ltSize, uint32_t color)
+{
+    int i;
+    if (idx < 0 || idx >= (int)(sizeof(spData)/sizeof(spData[0]))) idx = 37;
+    for (i = 0; i < 16; i++) {
+        int deg = (int)spData[idx][i][4];
+        float x, y, size, length;
+        int X, Y, W, H;
+        if (deg > 99990) break;
+        x = spData[idx][i][0]; y = -spData[idx][i][1];
+        size = spData[idx][i][2] * 0.66f;
+        length = spData[idx][i][3] * 0.6f;
+        X = (int)(x * ltSize) + lx; Y = (int)(y * ltSize) + ly;
+        W = (int)(size * ltSize); H = (int)(length * ltSize);
+        if (!(deg <= 45 || deg > 135)) { int t = W; W = H; H = t; }
+        px_rect(fb, 80 + ((X - W) * 3) / 4, ((Y - H) * 3) / 4,
+                80 + ((X + W) * 3) / 4, ((Y + H) * 3) / 4, color);
+    }
+}
+void letter_string_px(uint32_t* fb, const char* str, int lx, int ly, int ltSize, uint32_t color)
+{
+    int i, c, idx;
+    for (i = 0;; i++) {
+        if (str[i] == 0) break;
+        c = (unsigned char)str[i];
+        if (c != ' ') {
+            if (c >= '0' && c <= '9') idx = c - '0';
+            else if (c >= 'A' && c <= 'Z') idx = c - 'A' + 10;
+            else if (c >= 'a' && c <= 'z') idx = c - 'a' + 10;
+            else if (c == '.') idx = 36;
+            else if (c == '-') idx = 38;
+            else if (c == '+') idx = 39;
+            else idx = 37;
+            letter_draw_px(fb, idx, lx, ly, ltSize, color);
+        }
+        lx += (int)(ltSize * 1.7f);
+    }
+}

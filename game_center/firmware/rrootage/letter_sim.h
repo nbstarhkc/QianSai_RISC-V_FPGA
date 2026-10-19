@@ -9,6 +9,8 @@
 
 void letter_draw(int idx, int lx, int ly, int ltSize, int d, int r, int g, int b);
 void letter_string(const char* str, int lx, int ly, int ltSize, int d, int r, int g, int b);
+/* 直接写帧缓冲（屏幕坐标 640x360，绕过引擎坐标映射）：HUD 面板用。 */
+void letter_string_px(uint32_t* fb, const char* str, int lx, int ly, int ltSize, uint32_t color);
 int  num_draw(int n, int x, int y, int s, int r, int g, int b);
 int  num_draw_right(int n, int x, int y, int s, int r, int g, int b);
 int  num_draw_center(int n, int x, int y, int s, int r, int g, int b);

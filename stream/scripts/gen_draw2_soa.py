@@ -289,5 +289,19 @@ def rep(old, new, tag):
         raise SystemExit('gen_draw2_soa: ' + tag + ' not found')
     text = text.replace(old, new, 1)
 
+def rep(old, new, tag):
+    global text
+    if old not in text:
+        raise SystemExit('gen_draw2_soa: ' + tag + ' not found')
+    text = text.replace(old, new, 1)
+rep('D2Stats d2_stats;', 'int g_hud_draw;   /* HUD 面板：跳过逻辑坐标裁剪，允许画进右带 */' + chr(10) + 'D2Stats d2_stats;', 'hud_decl')
+rep('    if (x0 + w > FB_W) w = FB_W - x0;',
+    '    if (!g_hud_draw) if (x0 + w > FB_W) w = FB_W - x0;', 'hud_clip1')
+rep('    if (g_cli0 > 0 || g_cli1 < FB_W) {   /* 与精灵同一裁剪范围 */',
+    '    if (!g_hud_draw && (g_cli0 > 0 || g_cli1 < FB_W)) {   /* 与精灵同一裁剪范围 */', 'hud_clip2')
+
+rep('    if (y0 < 0) { h += y0; y0 = 0; }' + chr(10) + '    if (x0 + w > FB_W) w = FB_W - x0;',
+    '    if (y0 < 0) { h += y0; y0 = 0; }' + chr(10) + '    if (!g_hud_draw && x0 + w > FB_W) w = FB_W - x0;', 'hud_clip_box')
+
 DST.write_text(text, encoding='utf-8')
 print('wrote', DST)

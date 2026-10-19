@@ -14,10 +14,12 @@
    nowait 置 1（关掉"活弹 >180 就把逻辑间隔爬向 32ms"的原版降速），
    并在屏幕右上角叠加 FPS/DEMO。默认 0，不动正常玩法。 */
 uint32_t g_demo = 0u;
+uint32_t g_hud_show = 1u;      /* 右带性能面板（h 键切换，所有关卡显示） */
+uint32_t g_hud_fps_x10 = 600u; /* 3 帧平滑后的 fps*10 */
 /* dump 调试：g_frame_no 每帧自增（确定性，用于两条构建按帧号对齐）；'z' 置 g_dump_req 让下一次绘制打印全部弹的字段 */
 uint32_t g_frame_no = 0u; uint32_t g_dump_req = 0u;uint32_t g_agg_n = 0u; int32_t g_agg[8] = {0,0,0,0,0,0,0,0};
 uint32_t g_logic_no = 0u;
-static uint32_t demo_fps = 0u, demo_frames = 0u, demo_t0 = 0u;   /* 叠加用的自算帧率 */
+
 
 Blit2 blit2;
 uint32_t blit2_ext_features=1;
@@ -200,6 +202,7 @@ void rr_diag_key(char c){
     case 'k': { extern uint32_t g_sp_bullets; g_sp_bullets^=1u; rr_printf("[rr] sp_bullets=%u\n",g_sp_bullets); } break;
     /* 'i' 演示模式（和手柄 Y 同一个开关；串口入口便于无手柄时切换与自测）。 */
     case 'i': g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); break;
+    case 'h': g_hud_show ^= 1u; rr_printf("[rr] hud=%u\n", g_hud_show); break;
     case 'z': { extern uint32_t g_dump_req; g_dump_req=1u; } break;   /* dump 本帧所有已绘制弹 */
     case 'y': rr_bench_stop(); break;
 #ifdef RR_SOA
@@ -296,7 +299,7 @@ static int map_rect(const uint32_t* d,Affine* a,int* vx,int* vy){
     *vy=(int)(off/FB_STRIDE);*vx=(int)((off%FB_STRIDE)/4);
     int x=80+scale_edge(*vx),y=scale_edge(*vy);
     int x1=80+scale_edge(*vx+(int)d[3]),y1=scale_edge(*vy+(int)d[4]);
-    if(x<80||x1>560||y<0||y1>360)rr_exit(4);
+    if(x<80||x1>640||y<0||y1>360)rr_exit(4);
     a->x=(uint16_t)x;a->y=(uint16_t)y;a->w=(uint16_t)(x1-x);a->h=(uint16_t)(y1-y);
     return a->w&&a->h;
 }
@@ -535,7 +538,7 @@ int rr_submit_affine(uint32_t src,uint32_t dst,uint32_t w,uint32_t h,uint32_t ss
     vy=(int)(off/FB_STRIDE);vx=(int)((off%FB_STRIDE)/4);
     x=80+scale_edge(vx);y=scale_edge(vy);
     x1=80+scale_edge(vx+(int)w);y1=scale_edge(vy+(int)h);
-    if(x<80||x1>560||y<0||y1>360)rr_exit(4);
+    if(x<80||x1>640||y<0||y1>360)rr_exit(4);
     mw=x1-x;mh=y1-y;
     if(!mw||!mh)return 0;
     if(rr_diag_stage==1)return 1;
@@ -613,6 +616,12 @@ void rr_frame_end(void){
     }
 }
 RrInput rr_poll(void){
+    {   static uint32_t rr_prev_poll;
+        uint32_t _n=tick();
+        if(rr_prev_poll){ uint32_t d=_n-rr_prev_poll;
+            if(d>100000u){ uint32_t f=1000000000u/d;   /* 10ns tick */
+                g_hud_fps_x10=(g_hud_fps_x10*3u+f)>>2; } }
+        rr_prev_poll=_n; }
     rr_start=tick();
     for(unsigned i=0;i<16;i++)rr_frame_sec0[i]=g_sec[i];
     rr_nfrag0=g_n_fragdraw2;
@@ -895,44 +904,14 @@ void demo_overlay(void){
 #ifdef RR_SOA
     selftest_draw();          /* 画在场地带内（此时裁剪未解除） */
 #endif
-    int s0, s1, n=0, k=0;
-    char buf[16],t[5];
-    uint32_t v;
-    if(demo_t0==0u){ demo_t0=now; demo_frames=0u; }
-    demo_frames++;
-#ifdef RR_MM_DIAG
-    {   extern uint32_t g_mm_n,g_mm_dx,g_mm_dy,g_mm_ds,g_mm_dsh,g_mm_dc;
-        extern uint32_t g_mm_hx,g_mm_fx,g_mm_hy,g_mm_fy,g_mm_hpx,g_mm_fpx,g_mm_hpy,g_mm_fpy;
-        extern uint32_t g_mm_hc,g_mm_fc,g_mm_hs,g_mm_fs,g_mm_hsh,g_mm_fsh,g_mm_hco,g_mm_fco;
-        static uint32_t t_last=0u;
-        if(now-t_last>=50000000u){
-            t_last=now;
-            rr_printf("[MM] n=%u | diff x=%u y=%u size=%u shape=%u col=%u cnt=%u\n"
-                      "[MM] chg hot  x=%u y=%u px=%u py=%u cnt=%u size=%u shape=%u col=%u\n"
-                      "[MM] chg pool x=%u y=%u px=%u py=%u cnt=%u size=%u shape=%u col=%u\n",
-                g_mm_n,g_mm_dx,g_mm_dy,g_mm_ds,g_mm_dsh,g_mm_dc,g_mm_dc,
-                g_mm_hx,g_mm_hy,g_mm_hpx,g_mm_hpy,g_mm_hc,g_mm_hs,g_mm_hsh,g_mm_hco,
-                g_mm_fx,g_mm_fy,g_mm_fpx,g_mm_fpy,g_mm_fc,g_mm_fs,g_mm_fsh,g_mm_fco);
-        }
+    (void)now;                /* 原来的 FPS 读数已删除，只保留 DEMO 徽标 */
+    if (!g_demo) return;
+    {   int s0=g_cli0, s1=g_cli1;
+        d2_set_clip_x(0, FB_W);
+        d2_box(576.0f, 40.0f, 64.0f, 20.0f, 0, 0, 0);
+        demo_text("INV", 636, 44, 11, 255, 255, 255);
+        d2_set_clip_x(s0, s1);
     }
-#endif
-    if(now-demo_t0>=50000000u){                 /* 0.5 s */
-        demo_fps=(uint32_t)((uint64_t)demo_frames*100000000u/(uint64_t)(now-demo_t0));
-        demo_frames=0u; demo_t0=now;
-    }
-    v=demo_fps;
-    buf[n++]='F'; buf[n++]='P'; buf[n++]='S'; buf[n++]=' ';
-    if(v==0u) buf[n++]='0';
-    while(v){ t[k++]=(char)('0'+v%10u); v/=10u; }
-    while(k) buf[n++]=t[--k];
-    buf[n]=0;
-    s0=g_cli0; s1=g_cli1;
-    d2_set_clip_x(0, FB_W);                     /* 右边距在场地裁剪带之外 */
-    /* 黑底：擦掉上一帧的字（这块在游戏里就是背景黑边，擦完看不出痕迹） */
-    d2_box(576.0f, 40.0f, 64.0f, 32.0f, 0, 0, 0);
-    demo_text(buf, 636, 20, 11, 255, 255, 255);          /* 上行：帧率（纯白） */
-    if(g_demo) demo_text("DEMO", 636, 52, 11, 255, 255, 255);  /* 下行：徽标 */
-    d2_set_clip_x(s0, s1);
 }
 
 /* stream: 与 rr_submit_affine 同式，但 vx,vy 由调用方给出（省掉 / 与 %） */

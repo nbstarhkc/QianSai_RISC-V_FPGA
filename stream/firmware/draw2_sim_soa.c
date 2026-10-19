@@ -79,6 +79,7 @@ void d2_flush_boxes(void)
 }
 #endif
 
+int g_hud_draw;   /* HUD 面板：跳过逻辑坐标裁剪，允许画进右带 */
 D2Stats d2_stats;
 uint32_t g_nopush_cmds;
 int rr_diag_nopush;            /* runtime ablation, see rr_board.h */
@@ -427,7 +428,7 @@ int d2_bg_line_axis(float x1, float y1, float x2, float y2, int r, int g, int b,
     }
     if (x0 < 0) { w += x0; x0 = 0; }
     if (y0 < 0) { h += y0; y0 = 0; }
-    if (x0 + w > FB_W) w = FB_W - x0;
+    if (!g_hud_draw) if (x0 + w > FB_W) w = FB_W - x0;
     if (y0 + h > FB_H) h = FB_H - y0;
     if (w <= 0 || h <= 0) return 1;
     memset(dd, 0, sizeof(dd));
@@ -1293,10 +1294,10 @@ void d2_box(float x, float y, float width, float height, int r, int g, int b)
     if (w <= 0 || h <= 0) return;
     if (x0 < 0) { w += x0; x0 = 0; }
     if (y0 < 0) { h += y0; y0 = 0; }
-    if (x0 + w > FB_W) w = FB_W - x0;
+    if (!g_hud_draw && x0 + w > FB_W) w = FB_W - x0;
     if (y0 + h > FB_H) h = FB_H - y0;
     if (w <= 0 || h <= 0) return;
-    if (g_cli0 > 0 || g_cli1 < FB_W) {   /* 与精灵同一裁剪范围 */
+    if (!g_hud_draw && (g_cli0 > 0 || g_cli1 < FB_W)) {   /* 与精灵同一裁剪范围 */
         if (x0 < g_cli0) { w -= (g_cli0 - x0); x0 = g_cli0; }
         if (x0 + w > g_cli1) w = g_cli1 - x0;
         if (w <= 0) return;

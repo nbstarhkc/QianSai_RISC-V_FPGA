@@ -50,6 +50,48 @@ rep('        d2_bg3_submit();', '        if (g_probe_skip != 4) d2_bg3_submit();
 rep('    { d2_clear(5,7,13); draw_background(); }',
     '    { if (g_probe_skip != 4) { d2_clear(5,7,13); draw_background(); } }', 'bg_gate')
 
+rep('static void render_frame(void)', '''extern uint32_t g_hud_show, g_hud_fps_x10;
+extern int foe_live_count(void);
+extern int foe_dominant_cell(int*, int*);
+extern void letter_string_px(uint32_t*, const char*, int, int, int, uint32_t);
+extern void sync_cache(void);
+/* 右带性能面板：直接写帧缓冲（屏幕坐标，绕开引擎映射），文字区每帧刷纯黑。 */
+static void hud_panel(void)
+{
+    uint32_t* fb;
+    char b[16];
+    int w = 0, h = 0, f, i, y, n, lx;
+    if (!g_hud_show) return;
+    fb = (uint32_t*)(blit2_ddr() + (blit2_fb(g_back_fb) - DDR_BASE));
+    for (y = 0; y < 170; y++) {
+        uint32_t* p = fb + y * 640;
+        for (i = 560; i < 640; i++) p[i] = 0;
+    }
+    foe_dominant_cell(&w, &h);
+#define HUDPX(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 738 - (int)(n * (sz) * 1.7f);         letter_string_px(fb, (txt), lx, (yy), (sz), (col)); } while (0)
+    HUDPX("BULLETS", 12, 6, 0xFF8C8CA0u);
+    rr_snprintf(b, sizeof(b), "%d", foe_live_count());
+    HUDPX(b, 42, 14, 0xFFEEEEF8u);
+    { uint32_t* p = fb + 50 * 640; for (i = 566; i < 634; i++) p[i] = 0xFF323240u; }
+    HUDPX("FPS", 84, 6, 0xFF8C8CA0u);
+    f = (int)(g_hud_fps_x10 / 10u);
+    if (f > 99) f = 99;
+    rr_snprintf(b, sizeof(b), "%d", f);
+    {   uint32_t c = 0xFFE05A5Au;
+        if (f >= 59) c = 0xFF50E678u;
+        else if (f >= 55) c = 0xFFF0D250u;
+        HUDPX(b, 114, 12, c); }
+    { uint32_t* p = fb + 100 * 640; for (i = 566; i < 634; i++) p[i] = 0xFF323240u; }
+    HUDPX("SIZE", 156, 6, 0xFF8C8CA0u);
+    rr_snprintf(b, sizeof(b), "%dx%d", w, h);
+    HUDPX(b, 186, 8, 0xFF78788Cu);
+#undef HUDPX
+    sync_cache();
+}
+static void render_frame(void)''', 'hud_panel')
+rep('    SEC(6);   /* 6 = HUD/文字 */',
+    '    hud_panel();' + chr(10) + '    SEC(6);   /* 6 = HUD/文字 */', 'hud_call')
+
 DST.parent.mkdir(parents=True, exist_ok=True)
 DST.write_text(text, encoding='utf-8')
 print(f'wrote {DST}')

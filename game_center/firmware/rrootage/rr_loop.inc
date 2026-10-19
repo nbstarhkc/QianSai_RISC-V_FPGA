@@ -75,7 +75,7 @@ int rr_game_main(void)
         /* 演示模式：关掉上面这条"活弹超阈值就降速"的原版机制（nowait=1 让
            foe_sim 的 interval 恒为 16 ms），这样满屏弹幕也按真速跑 —— 显示的是
            真实性能，而不是游戏自我降速后的好看数字。默认关，不动正常玩法。 */
-        nowait = g_demo ? 1 : 0;
+        nowait = 0;   /* 恢复原版降速：演示模式只保留无敌，不再强行 16ms */
         /* Original foe.cc: interval is 16 ms, raised to 32 when the bullet
            count exceeds processSpeedDownBulletsNum (slow-mo under load).
            Hardcoding 16 ms ignored that and ran up to 5 full foe_move_all

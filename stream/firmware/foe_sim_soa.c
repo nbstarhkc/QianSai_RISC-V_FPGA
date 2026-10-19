@@ -1086,6 +1086,21 @@ static inline int sp_make_words(float x, float y, float size, int d, int cnt,
     return 1;
 }
 
+int foe_live_count(void) { return (int)foe_n_live; }
+/* HUD：本帧数量最多的弹形状的 cell 尺寸（普通关卡弹型混装时给"多数派"）。 */
+int foe_dominant_cell(int* w, int* h)
+{
+    int cnt[8] = {0,0,0,0,0,0,0,0}, i, best = 3, bc = -1, n = 0;
+    const D2Cell* c;
+    for (i = 0; i < FOE_MAX; i++) if (foe_live_flag[i] && foes[i].spc != BATTERY) {
+        int t = foes[i].bshape & 7; cnt[t]++; n++;
+    }
+    for (i = 0; i < 8; i++) if (cnt[i] > bc) { bc = cnt[i]; best = i; }
+    c = sp_cell(best, 0);
+    *w = c ? (int)c->w : 0; *h = c ? (int)c->h : 0;
+    return n;
+}
+
 void foe_draw_bullets(void)
 {
     int i, n = 0;
