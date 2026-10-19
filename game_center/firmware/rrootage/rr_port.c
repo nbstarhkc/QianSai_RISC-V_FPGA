@@ -16,6 +16,19 @@ uint32_t g_demo = 0u;
 /* dump 调试：g_frame_no 每帧自增（确定性，用于两条构建按帧号对齐）；'z' 置 g_dump_req 让下一次绘制打印全部弹的字段 */
 uint32_t g_frame_no = 0u; uint32_t g_dump_req = 0u;uint32_t g_agg_n = 0u; int32_t g_agg[8] = {0,0,0,0,0,0,0,0};
 uint32_t g_logic_no = 0u;
+
+/* Probe knobs. Defined here, in the file that reads them, so every build that
+   compiles rr_diag_key (stock and SoA) resolves them. Neutral by default. */
+float g_probe_scale = 1.0f;
+int   g_probe_draw  = 1;
+int   g_probe_noread = 0;
+int   g_probe_nostore = 0;
+int   g_probe_nodiv1 = 0;
+int   g_probe_nodiv2 = 0;
+#ifdef RR_HOST_TEST
+/* host build links no gc_common.o; rumble is a board-only side effect. */
+void gc_rumble(unsigned char l,unsigned char r){(void)l;(void)r;}
+#endif
 static uint32_t demo_fps = 0u, demo_frames = 0u, demo_t0 = 0u;   /* 叠加用的自算帧率 */
 
 Blit2 blit2;

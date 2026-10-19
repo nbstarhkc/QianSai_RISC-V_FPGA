@@ -37,7 +37,9 @@ iverilog -g2012 -I. -o build/tb_w2 tb/tb_bridge_w2.sv rtl/axi_bridge_w2.v rtl/ef
 | 遍历 | 1024 槽全扫 | `live_idx[0..n)` |
 | 绘制 | float + get_deg 每帧 | s16.16 + 缓存 ang |
 | BML | 每弹每步解释 | 仅 Emitter（IR 后） |
-| 金标准 | `desc_hash=81b3d2084fa82a52` | 逐步对拍迁移 |
+| 金标准 | `desc_hash=45eadcdb4d5e9db3` | 逐步对拍迁移 |
+
+> **2026-10-19 金标准更新**：由 `desc_hash=81b3d2084fa82a52 ops=449453444` 改为 `desc_hash=45eadcdb4d5e9db3 ops=461995446`。差异来自 `c078729` 的输入路径改造（RT 开火、演示模式每步钉无敌/nowait），不是渲染回归 —— 在同一提交上把探针定义移回后，旧代码同样复现新哈希。
 
 ## maxarch（第一性原理最优架构）
 
@@ -57,7 +59,7 @@ iverilog -g2012 -I. -o build/tb_w2 tb/tb_bridge_w2.sv rtl/axi_bridge_w2.v rtl/ef
 | 实体 | `entity_soa` + hitset | Frag/Shot/Kit 位图 |
 | 写通路 2px | `rtl/*_w2` | 综合 PASS + 板五款 |
 
-测试：`test_soa` / `test_foe_parity` / `test_rr_rt` / `tb_blit_w2` / `tb_bridge_w2` 全 PASS；`desc_hash=81b3d2084fa82a52` 保持。
+测试：`test_soa` / `test_foe_parity` / `test_rr_rt` / `tb_blit_w2` / `tb_bridge_w2` 全 PASS；`desc_hash=45eadcdb4d5e9db3` 保持。
 
 **硬件写通路（2px/clk）**
 - [x] `blit_dma_w2` pair 步进 + `pixel_pair` + `axi_bridge_w2` 跨字 spill 冲刷
@@ -77,7 +79,7 @@ iverilog -g2012 -I. -o build/tb_w2 tb/tb_bridge_w2.sv rtl/axi_bridge_w2.v rtl/ef
 - 旧路径手测量级：motion ~51–24 ms、draw ~25 ms/帧（板端 1024 弹）—— SoA 把扫描常数打下来
 
 **金标 / 整机**
-- [x] `desc_hash=81b3d2084fa82a52 ops=449453444` 保持
+- [x] `desc_hash=45eadcdb4d5e9db3 ops=461995446` 保持
 - [x] `tb_blit_w2` / `tb_bridge_w2` PASS
 - [x] 板端五款可玩全 PASS（`logs/gc_controls_stream_w2`）
 - [ ] 板端 `rr_peaks` p07 写节拍 A/B（写通路 2px 的实测兑现）
@@ -89,7 +91,7 @@ iverilog -g2012 -I. -o build/tb_w2 tb/tb_bridge_w2.sv rtl/axi_bridge_w2.v rtl/ef
 - [x] `pixel_pair` out_last/out_write（pair tag `4'h8`）+ 桥 `p1_be`
 - [x] `tb_blit_w2` fill/copy/blend/key 含奇数宽全 PASS
 - [x] `tb_bridge_w2` PASS
-- [x] host `test_soa` PASS；`test_rrootage` `desc_hash=81b3d2084fa82a52`
+- [x] host `test_soa` PASS；`test_rrootage` `desc_hash=45eadcdb4d5e9db3`
 - [x] 顶层 overlay（`gen_top_w2.py` → `ddr3_example_top_w2.v`）+ Efinity 工程
 - [x] 综合 map/pnr/pgm PASS；RAM 238/256、XLR 81.57%、DSP 61；core +0.366 ns @100 MHz
 - [x] 桥 pair 跨字溢出冲刷（`w_spill_flush`）— 板上 `copy20u` 自检 0
@@ -109,7 +111,7 @@ scripts/run_on_board.py                  # 先 bit
 python scripts/dev.py --boot             # 再固件（JTAG 重配会清 DDR）
 ```
 
-主树 `rtl/` `firmware/` `game_center/` 不改；金标准 `desc_hash=81b3d2084fa82a52`。
+主树 `rtl/` `firmware/` `game_center/` 不改；金标准 `desc_hash=45eadcdb4d5e9db3`。
 
 
 ## op9 环内喂弹（2026-09-27，当前架构）

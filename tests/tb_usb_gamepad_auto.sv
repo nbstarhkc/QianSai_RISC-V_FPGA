@@ -7,9 +7,14 @@ module tb_usb_gamepad_auto;
     wire [31:0] game,reports,errors;
     wire [15:0] buttons,lx,ly,rx,ry; wire [7:0] lt,rt,debug_state;
     wire configured,valid;
+    wire [7:0] reports8,errors8;
+    reg out_pending=0; reg [7:0] out_level=0; reg [12:0] out_cmd=0;
+    wire out_ack; wire [7:0] out_ok,out_fail;
     usb_gamepad_auto #(.MS_CYCLES(1000),.DEBOUNCE_MS(3),.RESET_MS(2),
         .RECOVERY_MS(5),.STALE_MS(20)) dut(clk,reset,req,wr,addr,data,done,error,result,
-        game,reports,errors,buttons,lx,ly,rx,ry,lt,rt,configured,valid,debug_state);
+        game,reports8,errors8,buttons,lx,ly,rx,ry,lt,rt,configured,valid,debug_state,
+        out_pending,out_level,out_cmd,out_ack,out_ok,out_fail);
+    assign reports={24'b0,reports8}; assign errors={24'b0,errors8};
     reg attached=1,device_configured=0;
     integer fault=0,setup_count=0,poll_count=0,rx_index=0,tx_count=0,tx_length=0;
     reg [7:0] tx[0:7],buf_rx[0:63];

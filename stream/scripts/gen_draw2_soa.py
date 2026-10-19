@@ -153,10 +153,9 @@ void sp_frame_setup(void)
 /* 返回 1 = 已由硬件 sprite_batch 处理；0 = 超出硬件契约（cell>64px / 缩放越界 / 地址未对齐），
    调用方必须退回 d2_shape 用 CPU 画，否则这些弹会被丢掉（原版一律能画）。 */
 /* 除法探针（只用于测量）：1 = 跳过该除法，用常数代替。 */
-int g_probe_nodiv1 = 0;   /* 跳过 65536/sc */
-int g_probe_nodiv2 = 0;   /* 跳过 size/nominal */
-int g_probe_nostore = 0;  /* 跳过环的 4 次 store */
 
+/* 探针量在 rr_port.c 定义；这里只声明（两条链共用）。 */
+extern int g_probe_nodiv1, g_probe_nodiv2, g_probe_nostore;
 int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx)
 {
     float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);

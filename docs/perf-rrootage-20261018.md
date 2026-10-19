@@ -151,5 +151,13 @@ python tmp/bench_sweep.py  COM11 tmp/bench_sweep.log
 
 **下一步（还没做）**：把探针 D 改成"写到热 scratch"（保持 store 次数、去掉 DDR 开销），再做一版"把精灵全画到极小区域"的控制组（让引擎 DDR 压力接近 0）——若后者让 `bullet` 大幅下降，就确认是 DDR 争用，优化方向变成"降引擎 DDR 流量 / 调仲裁"，而不是改 CPU 代码。
 
+## 10. 构建/门禁状态（2026-10-19）
+
+- 探针变量（`g_probe_*`）原先只在 `stream/firmware/*_soa.c` 定义，而 `rr_port.c` 的按键分支两条构建都编 —— stock 固件与 host `test_rrootage` 因此链接失败。现定义移到 `game_center/firmware/rrootage/rr_port.c`，SoA 生成物只保留 `extern`（生成器同步）。
+- `RR_HOST_TEST` 下补 `gc_rumble` 空实现；`test_usb.py` 补 `usb_gamepad_outbox.v`；`riscv_hdmi.xml` 补 outbox 设计文件；`tb_usb_gamepad_io/auto` 跟进 128 位与 28 端口；`start.S` 的 `.gcram_bss` 清零分支修正为可达。
+- 四道门：stock 4,910,332 B、`test_usb` 5/5、`test_game_center` 5 项、`test_rrootage` 160 组合 **PASS**；SoA 构建 4,915,252 B。
+- **金标准哈希更新**：`desc_hash=45eadcdb4d5e9db3 ops=461995446`（旧 `81b3d2084fa82a52 ops=449453444`）。差异来自 `c078729` 的 RT 开火/演示模式，不是本次修复或渲染路径引入。
+- 探针仍常驻热循环（默认中性）；若做正式基线测量，建议用 `#ifdef RR_PERF_PROBE` 包起来。
+
 ---
 *本文件是性能记录，不是设计文档；数据随版本变化，重测请先改顶部"版本锚点"。*

@@ -1027,10 +1027,10 @@ void rr_perf_snap(void);
 void rr_perf_accum(void);
 void rr_perf_report(void);
 extern uint32_t g_sp_bullets;   /* 'k' 键 A/B：1=硬件 sprite_batch，0=CPU 环 */
+/* 探针量在 rr_port.c 定义（stock 与 SoA 两条链都编它）；这里只声明。 */
+extern float g_probe_scale;
+extern int g_probe_draw, g_probe_noread;
 /* 性能探针（默认关，只用于 A/B 测量）：缩放只改填充量，抽画只改逐颗绘制次数。 */
-float g_probe_scale = 1.0f;
-int   g_probe_draw  = 1;
-int   g_probe_noread = 0;   /* 探针 C：跳过分散读，只保留提交 */
 
 void foe_draw_bullets(void)
 {

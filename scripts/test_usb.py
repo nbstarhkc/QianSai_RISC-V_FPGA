@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 RTL = [
     'rtl/apb_usb_cdc.v', 'rtl/usb_gamepad_host.v', 'rtl/usb_gamepad_auto.v',
-    'rtl/usb_host_reg_io.v', 'rtl/usb_gamepad_snapshot.v',
+    'rtl/usb_host_reg_io.v', 'rtl/usb_gamepad_snapshot.v', 'rtl/usb_gamepad_outbox.v',
     'vendor/core_usb_host/src_v/usbh_host.v',
     'vendor/core_usb_host/src_v/usbh_sie.v',
     'vendor/core_usb_host/src_v/usbh_fifo.v',
