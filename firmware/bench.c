@@ -209,6 +209,7 @@ static void bm_point_hw(uint32_t op, uint32_t w, uint32_t h, uint32_t n, const c
      eng_cycles: that accumulator is advanced by blit_fence()/blit_sample()
      through a shared baseline, and mixing it with our own sampling produced
      "engine > wall" deltas. The counter itself is monotonic and race-free. */
+  blit_fence();                          /* no residue from the caller */
   uint32_t e0 = B(0x60);
   uint32_t c0 = blit_cmds;
   uint32_t subs[BM_REPS], waits[BM_REPS];
@@ -283,6 +284,7 @@ static void bm_sweep_area(uint32_t op, const char *tag) {
     name[k++] = 's'; name[k++] = '_';
     while (*s && k < 15) name[k++] = *s++;
     name[k] = 0;
+    blit_fence();   /* isolate from the previous point */
     bm_point_hw(op, dim[i][0], dim[i][1], 1, name);
     bm_point_cpu(op, dim[i][0], dim[i][1], 0, name);
     bm_point_cpu(op, dim[i][0], dim[i][1], 1, name);
@@ -315,6 +317,7 @@ static void bm_sweep_cmds(void) {
 static void bm_sweep_call(void) {
   uint32_t samples[BM_REPS];
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     volatile uint32_t acc = 0;
     for (uint32_t k = 0; k < 240u; k++) {
@@ -336,6 +339,7 @@ static void bm_sweep_call(void) {
 static void bm_sweep_looponly(void) {
   uint32_t samples[BM_REPS];
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     volatile uint32_t acc = 0;
     for (uint32_t k = 0; k < 240u; k++) acc += k;
@@ -413,6 +417,7 @@ static void bm_sweep_bookkeeping(void) {
 
     /* (d) the APB read ring_slot() performs when the ring is full */
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       uint32_t t0 = tick();
       volatile uint32_t acc = 0;
       for (uint32_t k = 0; k < 16u; k++) acc += B(0xb8);
@@ -427,6 +432,7 @@ static void bm_sweep_bookkeeping(void) {
 
     /* (e) the APB write ring_commit() performs when publishing */
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       uint32_t t0 = tick();
       for (uint32_t k = 0; k < 16u; k++) B(0xb4) = k;
       samples[r] = tick() - t0;
@@ -537,6 +543,7 @@ static void bm_sweep_submit(void) {
     uint32_t e0 = B(0x60);
     uint32_t fl0 = ring_flushes, fn0 = ring_flush_ticks, st0 = ring_stalls;
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* drain the previous repetition, untimed */
       uint32_t done_before = B(0x64);
       uint32_t t0 = tick();
       blit_batch_begin();
@@ -571,14 +578,17 @@ static void bm_sweep_textures(void) {
   uint32_t samples[BM_REPS];
 
   for (uint32_t live = 1; live <= 9; live++) {
+    blit_fence();   /* isolate from the previous texture count */
     for (unsigned i = 0; i < BM_WARMUP; i++) {
       blit_batch_begin();
       for (uint32_t k = 0; k < 16; k++)
         bm_hw_affine(BM_TEX + (k % live) * 0x4000u, (k & 3u) * 64u, (k >> 2) * 64u);
       blit_batch_end();
     }
+    blit_fence();
     uint32_t e0 = B(0x60);
     for (unsigned i = 0; i < BM_REPS; i++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       uint32_t done_before = B(0x64);
       uint32_t t0 = tick();
       blit_batch_begin();
@@ -1023,6 +1033,70 @@ static void bm_live_draw_hud(uint32_t fb) {
   ui_end();
 }
 
+/* M8: ring back-pressure. With a shallow software ring the producer must wait
+   for the fetcher before every descriptor, so this measures the cost of a slot
+   wait that actually happens. Depth and publish are lowered together: if
+   publish > depth the tail is never raised for a full round and ring_slot()
+   blocks forever (the deadlock recorded in AGENTS.md). */
+static void bm_probe_backpressure(void) {
+  extern uint32_t ring_sw_slots, ring_publish;
+  static const uint32_t depths[] = { 4u, 8u, 16u, 64u };
+  uint32_t saved_slots = ring_sw_slots, saved_pub = ring_publish;
+
+  for (unsigned di = 0; di < sizeof(depths) / sizeof(depths[0]); di++) {
+    uint32_t d = depths[di];
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS];
+    uint32_t stall0;
+
+    ring_sw_slots = d;
+    ring_publish = d;                 /* publish every `d` so the tail advances */
+    blit_fence();
+    for (unsigned w = 0; w < BM_WARMUP; w++) {
+      blit_batch_begin();
+      for (uint32_t k = 0; k < 240u; k++)
+        blit(OP_FILL, 0, BM_DST + (k & 63u) * 4u, 1, 1, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+    }
+    blit_fence();
+    uint32_t e0 = B(0x60);
+    stall0 = ring_stalls;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
+      uint32_t done_before = B(0x64), cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      for (uint32_t k = 0; k < 240u; k++)
+        blit(OP_FILL, 0, BM_DST + (k & 63u) * 4u, 1, 1, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+      uint32_t t1 = tick();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      subs[r] = t1 - t0;                       /* submit only */
+      samples[r] = (t1 - t0) + (tick() - t1);
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;
+    p.cmds = 240u;
+    p.stalls = (ring_stalls - stall0) / BM_REPS;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS); bm_sort(subs, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u];
+    p.sub_min = subs[0];
+    puts_("\r\nBM q_bp");
+    bm_field(" depth=", d);
+    bm_field(" n=", p.cmds);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" eng=", p.eng);
+    bm_field(" sub=", p.sub_min);
+    bm_field(" st#=", p.stalls);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+  ring_sw_slots = saved_slots;
+  ring_publish = saved_pub;
+  blit_fence();
+}
+
 /* ============================ P-series probes ============================
    Closes the questions the M-series left open. Each block states the question,
    the probe that answers it, and what result would falsify the current guess. */
@@ -1034,6 +1108,7 @@ static void bm_live_draw_hud(uint32_t fb) {
 static void bm_p_zero(void) {
   uint32_t samples[BM_REPS];
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     blit_batch_begin();
     blit_batch_end();
@@ -1056,6 +1131,7 @@ static void bm_p_emit_nocommit(void) {
   uint32_t samples[BM_REPS];
   extern uint32_t *blit_ring_slot_raw(void);
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     for (uint32_t i = 0; i < 240u; i++) {
       uint32_t *d = blit_ring_slot_raw();
@@ -1082,6 +1158,7 @@ static void bm_p_spflush(void) {
   uint32_t samples[BM_REPS];
   if (!sp_flush) { puts_("\r\nBM q_spflush n=0 t_min=0 fl=4"); uart_service(); return; }
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     for (uint32_t i = 0; i < 240u; i++) sp_flush();
     samples[r] = tick() - t0;
@@ -1103,6 +1180,7 @@ static void bm_p_engcheck(void) {
   uint32_t wall[BM_REPS], engs[BM_REPS];
 
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t done_before = B(0x64);
     uint32_t e0 = B(0x60);
     uint32_t cmd0 = blit_cmds;
@@ -1130,6 +1208,7 @@ static void bm_p_engcheck(void) {
     }
   }
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     puts_("\r\nBM q_engcheck");
     bm_field(" i=", r);
     bm_field(" wall=", wall[r]);
@@ -1153,7 +1232,9 @@ static void bm_p_rowwidth2(void) {
     BmPoint p = {0};
     uint32_t samples[BM_REPS], subs[BM_REPS];
 
+    blit_fence();   /* isolate from the previous case */
     if (h < 1u) continue;
+    blit_fence();   /* isolate from the previous case */
     for (unsigned k = 0; k < BM_WARMUP; k++) {
       blit_batch_begin();
       for (uint32_t c = 0; c < 4u; c++) {
@@ -1170,6 +1251,7 @@ static void bm_p_rowwidth2(void) {
     blit_sample();
     uint32_t e0 = B(0x60), c0 = blit_cmds;
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       uint32_t done_before = B(0x64), cmd_before = blit_cmds;
       uint32_t t0 = tick();
       blit_batch_begin();
@@ -1225,6 +1307,7 @@ static void bm_p_merge(void) {
     BmPoint p = {0};
     uint32_t samples[BM_REPS], subs[BM_REPS];
 
+    blit_fence();   /* isolate from the previous case */
     for (unsigned k = 0; k < BM_WARMUP; k++) {
       blit_batch_begin();
       for (uint32_t c = 0; c < n; c++) {
@@ -1237,6 +1320,7 @@ static void bm_p_merge(void) {
     blit_sample();
     uint32_t e0 = B(0x60), c0 = blit_cmds;
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       uint32_t done_before = B(0x64), cmd_before = blit_cmds;
       uint32_t t0 = tick();
       blit_batch_begin();
@@ -1289,6 +1373,7 @@ static void bm_probe_cpi(void) {
   uint32_t samples[BM_REPS];
   volatile uint32_t sink = 0;
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     uint32_t acc = 0;
     for (uint32_t i = 0; i < 240u; i++) acc += bm_cpi_body(i);
@@ -1335,6 +1420,7 @@ static void bm_probe_st20(void) {
 static void bm_probe_sync(void) {
   uint32_t samples[BM_REPS];
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     sync_cache(); barrier();
     samples[r] = tick() - t0;
@@ -1347,6 +1433,7 @@ static void bm_probe_sync(void) {
   uart_service();
 
   for (unsigned r = 0; r < BM_REPS; r++) {
+    blit_fence();   /* untimed: drain the previous repetition */
     uint32_t t0 = tick();
     for (uint32_t k = 0; k < 16u; k++) { sync_cache(); barrier(); }
     samples[r] = tick() - t0;
@@ -1380,6 +1467,7 @@ static void bm_probe_rowwidth(void) {
     }
     uint32_t e0 = B(0x60), c0 = blit_cmds;
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       uint32_t done_before = B(0x64), cmd_before = blit_cmds;
       uint32_t t0 = tick();
       blit_batch_begin();
@@ -1427,6 +1515,7 @@ static void bm_probe_picture(void) {
     uint32_t samples[BM_REPS], subs[BM_REPS];
     uint32_t w = cases[i].w, h = cases[i].h, n = cases[i].n;
 
+    blit_fence();   /* isolate from the previous case */
     for (unsigned k = 0; k < BM_WARMUP; k++) {
       blit_batch_begin();
       if (n == 10u && w == 64u) {
@@ -1444,6 +1533,7 @@ static void bm_probe_picture(void) {
     }
     uint32_t e0 = B(0x60), c0 = blit_cmds;
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       uint32_t done_before = B(0x64), cmd_before = blit_cmds;
       uint32_t t0 = tick();
       blit_batch_begin();
@@ -1540,6 +1630,7 @@ static void bm_sweep_demo(void) {
     uint32_t e0 = B(0x60), c0 = blit_cmds;
     uint32_t fl0 = ring_flushes, st0 = ring_stalls;
     for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();   /* untimed: drain the previous repetition */
       /* Drain outside the timed region: the previous repetition's tail must not
          be charged to this one (measured: it shifted components by 158us). */
       blit_fence();
@@ -1634,6 +1725,7 @@ void gc_run_bench(uint32_t *fbin) {
   bm_p_engcheck();
   bm_p_rowwidth2();
   bm_p_merge();
+  bm_probe_backpressure();
   bm_sweep_demo();
   bm_probe_cpi();
   bm_probe_st20();
