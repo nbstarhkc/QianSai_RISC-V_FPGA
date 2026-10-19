@@ -3,6 +3,8 @@
 #include "game.h"
 #include "tile.h"
 
+void blit_w_count(uint32_t w);
+
 uint32_t tick(void) { return REG(SYSTEM_CLINT_CTRL+0xbff8u); }
 void barrier(void) { __asm__ volatile("fence iorw,iorw":::"memory"); }
 /* Efinity's Sapphire D-cache writeback (the 0x500f custom instruction, same as the
@@ -342,6 +344,7 @@ __attribute__((section(".text.ddr")))
    (words 16..19 no longer dirty the second line). */
 static void ring_emit_blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
                            uint32_t ss,uint32_t ds,uint32_t color,uint32_t key,uint32_t flags){
+ blit_w_count(w);
  uint32_t* s=ring_slot();
  s[0]=op;s[1]=src;s[2]=dst;s[3]=w;s[4]=h;s[5]=ss;s[6]=ds;
  s[7]=color;s[8]=key;s[9]=flags;s[10]=burst_cap;
@@ -353,6 +356,7 @@ static void ring_emit_blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint
 }
 __attribute__((section(".text.ddr")))
 static void ring_emit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t add){
+ blit_w_count(a->w);
  uint32_t stride=fb==TILE_BASE?TILE_STRIDE:STRIDE;
  uint32_t flags=(affine_uncached||affine_dirty)?256u:0u;
  flags|=row_pipeline?0u:512u;
@@ -371,6 +375,16 @@ static void ring_emit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t t
  if(!queue_batch)blit_fence();
 }
 
+/* Command-width histogram, for deciding whether narrow rows matter in real
+   scenes. Buckets are by destination width in pixels; the engine model says
+   width >= 128 costs a flat 4.72 ns/px while width 64 costs 6.71 and width 32
+   costs ~10. Read over JTAG after a game has run: nothing here is sampled in
+   the hot path beyond one increment. */
+uint32_t blit_w_hist[9] __attribute__((section(".ddr_bss"),aligned(64)));
+void blit_w_count(uint32_t w){
+  unsigned bkt = w<=8?0 : w<=16?1 : w<=32?2 : w<=64?3 : w<=128?4 : w<=256?5 : w<=512?6 : 7;
+  blit_w_hist[bkt]++; blit_w_hist[8]++;
+}
 uint32_t eng_cycles;                           /* engine-busy clock total */
 volatile uint32_t grab_req;                    /* host frame-dump request */
 void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,

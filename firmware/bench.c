@@ -1097,6 +1097,74 @@ static void bm_probe_backpressure(void) {
   blit_fence();
 }
 
+/* Narrow-width cost: Kit's command histogram (measured, per frame) is
+      <=8:44  9-16:53  17-32:1  33-64:14  65-128:2  >=129:6
+   i.e. 76% of its commands are 16 px wide or narrower. The q_shape/q_rows
+   sweeps only covered widths >= 32, so this probe fills the gap: same sprite
+   size at several widths, enough repetitions that the per-command cost is
+   measured by differencing two counts (n=1 vs n=64) rather than by relying on
+   single-command timing noise. */
+static void bm_probe_narrow(void) {
+  static const uint16_t dims[][3] = {
+    /* w, h, count */
+    {  8,  8, 64 }, { 16, 16, 64 }, { 32, 32, 64 }, { 64, 64, 16 }, { 128, 128, 4 }
+  };
+  for (unsigned i = 0; i < sizeof(dims) / sizeof(dims[0]); i++) {
+    uint32_t w = dims[i][0], h = dims[i][1], n = dims[i][2];
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS];
+
+    blit_fence();
+    for (unsigned k = 0; k < BM_WARMUP; k++) {
+      blit_batch_begin();
+      for (uint32_t c = 0; c < n; c++) {
+        uint32_t cols = BM_PANEL_W / (w + 1u); if (!cols) cols = 1;
+        uint32_t gx = (c % cols) * (w + 1u);
+        uint32_t gy = (c / cols) * (h + 1u);
+        if (gy + h > BM_PLAY_H) gy = BM_PLAY_H - h;
+        blit(OP_FILL, 0, BM_DST + gy * STRIDE + gx * 4u, w, h, 4u, STRIDE,
+             0xffff8000u, 0, 0);
+      }
+      blit_batch_end();
+    }
+    blit_fence();
+    uint32_t e0 = B(0x60), c0 = blit_cmds;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();
+      uint32_t done_before = B(0x64), cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      for (uint32_t c = 0; c < n; c++) {
+        uint32_t cols = BM_PANEL_W / (w + 1u); if (!cols) cols = 1;
+        uint32_t gx = (c % cols) * (w + 1u);
+        uint32_t gy = (c / cols) * (h + 1u);
+        if (gy + h > BM_PLAY_H) gy = BM_PLAY_H - h;
+        blit(OP_FILL, 0, BM_DST + gy * STRIDE + gx * 4u, w, h, 4u, STRIDE,
+             0xffff8000u, 0, 0);
+      }
+      blit_batch_end();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      samples[r] = tick() - t0;
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;
+    p.cmds = (blit_cmds - c0) / BM_REPS;
+    p.pixels = n * w * h;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u];
+    puts_("\r\nBM q_narrow");
+    bm_field(" w=", w);
+    bm_field(" h=", h);
+    bm_field(" n=", p.cmds);
+    bm_field(" px=", p.pixels);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" eng=", p.eng);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
 /* Shape sweep: SAME pixel count, different rectangle aspect. This decides
    whether engine cost depends only on pixel count (area model) or also on the
    row geometry (row model). 16384 px in five shapes, single descriptor each. */
@@ -1833,6 +1901,7 @@ void gc_run_bench(uint32_t *fbin) {
   bm_probe_backpressure();
   bm_probe_shape();
   bm_probe_rows();
+  bm_probe_narrow();
   bm_sweep_demo();
   bm_probe_cpi();
   bm_probe_st20();

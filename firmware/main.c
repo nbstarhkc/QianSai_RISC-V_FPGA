@@ -333,6 +333,16 @@ void gc_run_kit(uint32_t *fbin) {
    report(" hud_ticks=",hud_ticks/phase);report(" flush_ticks=",flush_ticks/phase);
    report(" wait_ticks=",wait_ticks/phase);report(" trail_ticks=",trail_ticks/phase);
    report(" ncmd=",blit_cmds/phase);
+   { extern uint32_t blit_w_hist[9];
+     report(" w8=",phase?blit_w_hist[0]/phase:0);
+     report(" w16=",phase?blit_w_hist[1]/phase:0);
+     report(" w32=",phase?blit_w_hist[2]/phase:0);
+     report(" w64=",phase?blit_w_hist[3]/phase:0);
+     report(" w128=",phase?blit_w_hist[4]/phase:0);
+     report(" w256=",phase?blit_w_hist[5]/phase:0);
+     report(" w512=",phase?blit_w_hist[6]/phase:0);
+     report(" wbig=",phase?blit_w_hist[7]/phase:0);
+     { unsigned k; for(k=0;k<9;k++)blit_w_hist[k]=0; } }
    report(" glyph=",hud_glyphs/phase);
    report(" wterr=",cpu_terrain/phase);report(" wsort=",cpu_sort/phase);report(" scull=",sort_cull/phase);report(" sp0=",sort_p0/phase);report(" sp1=",sort_p1/phase);report(" ce=",cull_e/phase);report(" cd=",cull_d/phase);
    report(" wshad=",cpu_shadow/phase);report(" wbody=",cpu_body/phase);
