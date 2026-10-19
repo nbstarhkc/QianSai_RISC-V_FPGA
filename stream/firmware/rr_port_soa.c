@@ -189,11 +189,6 @@ void rr_diag_key(char c){
                 rr_printf("[rr] probe_scale=%d\n", (int)(g_probe_scale*100)); } break;
     case '0': { extern int g_probe_draw; g_probe_draw = (g_probe_draw == 1) ? 4 : 1;
                 rr_printf("[rr] probe_draw=%d\n", g_probe_draw); } break;
-#ifdef RR_SOA
-    /* 'f' 相位跳过：0 全画 / 1 不画 boss / 2 不画碎片 / 3 不画弹 / 4 不画背景（只用于测量）。 */
-    case 'f': { extern int g_probe_skip; g_probe_skip = (g_probe_skip + 1) % 5;
-                rr_printf("[rr] skip=%d\n", g_probe_skip); } break;
-#endif
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
     /* 'l' 循环 bench 风暴规模（1..12 个电池），用于扫弹数-帧时曲线。 */
     case 'l': { extern int bench_nbat; bench_nbat = bench_nbat>=12 ? 1 : bench_nbat+1;
@@ -570,10 +565,6 @@ int rr_submit_affine(uint32_t src,uint32_t dst,uint32_t w,uint32_t h,uint32_t ss
     }
     return 1;
 }
-#ifdef RR_SOA
-void rr_perf_snap1(void);   /* 整帧引擎事件窗口（rr_perf.c，仅 SoA 构建） */
-void rr_perf_accum1(void);
-#endif
 void rr_frame_begin(void){
     /* sec0 snapshot already taken in rr_poll() so logic SECU is inside the
        worst-frame breakdown (it sits between poll and frame_begin). */
@@ -582,9 +573,6 @@ void rr_frame_begin(void){
         for(int i=0;i<16;i++)ab_prev[i]=g_sec[i];
     }
     rr_engine_start=eng_cycles;rr_ring_start=stage_eng[0];
-#ifdef RR_SOA
-    rr_perf_snap1();
-#endif
     /* Grid colors are baked by the branch's d2_bg_tile_make. */
     static int grids_ready;
     if(!grids_ready){
@@ -600,9 +588,6 @@ void rr_frame_end(void){
     blit_batch_end();g_sec[7]+=tick()-t;
     t=tick();
     rr_fb=present(rr_fb);g_sec[13]+=tick()-t;
-#ifdef RR_SOA
-    rr_perf_accum1();
-#endif
     g_sec[14]+=eng_cycles-rr_engine_start;g_sec[15]+=stage_eng[0]-rr_ring_start;
     {   /* Snapshot the WORST frame as a whole — independent per-bucket maxes
             come from different frames and hide what the hitch actually was. */
@@ -769,29 +754,7 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
         g_sec[4]/(100u*count),g_sec[5]/(100u*count),g_sec[6]/(100u*count),g_sec[7]/(100u*count),
         g_sec[8]/(100u*count),g_sec[9]/(100u*count),g_sec[10]/(100u*count),g_sec[11]/(100u*count),
         g_sec[12]/(100u*count),g_sec[13]/(100u*count),g_sec[14]/(100u*count),g_sec[15]/(100u*count));
-#ifdef RR_SOA
-    /* 各相位期间引擎忙的拍数（B(0x60) 快照差）：定位 11.9ms 引擎时间被谁占。 */
-    { extern uint32_t g_eng[16];
-      rr_printf("RRG us/frame bg=%u boss=%u laser=%u frag=%u ship=%u bullet=%u hud=%u drain=%u menu=%u player=%u bossup=%u foe=%u fragup=%u present=%u engsum=%u ringwait=%u\n",
-        g_eng[0]/(100u*count),g_eng[1]/(100u*count),g_eng[2]/(100u*count),g_eng[3]/(100u*count),
-        g_eng[4]/(100u*count),g_eng[5]/(100u*count),g_eng[6]/(100u*count),g_eng[7]/(100u*count),
-        g_eng[8]/(100u*count),g_eng[9]/(100u*count),g_eng[10]/(100u*count),g_eng[11]/(100u*count),
-        g_eng[12]/(100u*count),g_eng[13]/(100u*count),g_eng[14]/(100u*count),g_eng[15]/(100u*count)); }
-    { extern void rr_perf_report1(const char*); rr_perf_report1("frame"); }
-#endif
     /* Same split, but only the part of each section spent blocked on the ring. */
-#ifdef RR_SOA
-    /* 时钟校准：100 ms 内 tick（CLINT 100MHz）、B(0x60)、PER1 busy 各走多少。 */
-    {   uint32_t t0=tick(), b0=B(0x60), u0=REG(0xf8100210u);
-        while((uint32_t)(tick()-t0) < 10000000u) ;
-        rr_printf("CAL tick=%u b60=%u busy=%u\n",
-                  (unsigned)(tick()-t0), (unsigned)(B(0x60)-b0), (unsigned)(REG(0xf8100210u)-u0)); }
-#endif
-#ifdef RR_SOA
-    { extern uint32_t g_px_op[16];
-      rr_printf("RRDP px solid=%u copy=%u key=%u alpha=%u add=%u mod=%u affine=%u bg3=%u\n",
-        g_px_op[1],g_px_op[2],g_px_op[3],g_px_op[4],g_px_op[5],g_px_op[6],g_px_op[7],g_px_op[8]); }
-#endif
     if(g_sp_bullets)rr_perf_report();
     rr_printf("RRS us/frame bg=%u boss=%u laser=%u frag=%u ship=%u bullet=%u hud=%u"
               " menu=%u player=%u bossup=%u foe=%u fragup=%u\n",

@@ -308,8 +308,6 @@ uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
 uint32_t g_p_fmul, g_p_fdiv, g_t_vm;
 #endif
 uint32_t g_sec[16];
-uint32_t g_eng[16];   /* probe: engine busy ticks attributed to each phase */
-static uint32_t g_eng_t;
 /* Per-frame maxima (ticks) over the telemetry window. Averages hide explosion
    spikes; RRPX reports these so we tune worst-case frames, not mean FPS. */
 uint32_t g_sec_max[16];
@@ -332,12 +330,10 @@ static inline uint32_t sec_clock(void) { uint32_t c; __asm__ volatile("rdcycle %
 #else
 static inline uint32_t sec_clock(void) { return blit2_hal_tick(); }
 #endif
-#define SEC(i)  do { uint32_t _t = sec_clock(), _s = stage_eng[0], _e = *(volatile uint32_t*)(0xf8100210u); g_sec[i]   += _t - g_sec_t; \
-                     g_stall[i] += _s - g_stall_t; g_eng[i] += _e - g_eng_t; \
-                     g_sec_t = _t; g_stall_t = _s; g_eng_t = _e; } while (0)
-#define SECU(i) do { uint32_t _t = sec_clock(), _s = stage_eng[0], _e = *(volatile uint32_t*)(0xf8100210u); g_sec[8+(i)] += _t - g_sec_t; \
-                     g_stall[8+(i)] += _s - g_stall_t; g_eng[8+(i)] += _e - g_eng_t; \
-                     g_sec_t = _t; g_stall_t = _s; g_eng_t = _e; } while (0)
+#define SEC(i)  do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[i]   += _t - g_sec_t; \
+                     g_stall[i] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)
+#define SECU(i) do { uint32_t _t = sec_clock(), _s = stage_eng[0]; g_sec[8+(i)] += _t - g_sec_t; \
+                     g_stall[8+(i)] += _s - g_stall_t; g_sec_t = _t; g_stall_t = _s; } while (0)
 #else
 #include <time.h>
 static double g_sec_us[16];
@@ -352,7 +348,7 @@ static void render_frame(void)
     int i;
     d2_begin_frame(blit2_fb(g_back_fb));
 #ifdef RR_BOARD
-    g_sec_t = sec_clock(); g_stall_t = stage_eng[0]; g_eng_t = *(volatile uint32_t*)(0xf8100210u);
+    g_sec_t = sec_clock(); g_stall_t = stage_eng[0];
 #else
     g_sec_clk = clock();
 #endif

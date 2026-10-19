@@ -288,15 +288,6 @@ def rep(old, new, tag):
     if old not in text:
         raise SystemExit('gen_draw2_soa: ' + tag + ' not found')
     text = text.replace(old, new, 1)
-rep('D2Stats d2_stats;',
-    'uint32_t g_px_op[16];   /* probe: pixels submitted per engine op */' + chr(10) +
-    'D2Stats d2_stats;', 'pxop_decl')
-rep('static void push_cmd(const uint32_t d[20])' + chr(10) + '{',
-    'static void push_cmd(const uint32_t d[20])' + chr(10) + '{' + chr(10) +
-    '    g_px_op[d[0] & 15u] += d[3] * d[4];', 'pxop')
-rep('    memset(&d2_stats, 0, sizeof(d2_stats));',
-    '    memset(&d2_stats, 0, sizeof(d2_stats));' + chr(10) +
-    '    { int i; for (i = 0; i < 16; i++) g_px_op[i] = 0; }', 'pxop_reset')
 
 DST.write_text(text, encoding='utf-8')
 print('wrote', DST)

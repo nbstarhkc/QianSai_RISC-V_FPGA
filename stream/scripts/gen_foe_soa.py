@@ -287,33 +287,25 @@ void foe_draw_bullets(void)
     /* 第一趟：按池序（i 递增）逐颗算 4 字记录。顺序访问 + 循环不变量可提出循环；
        输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
     if (g_sp_bullets && g_probe_skip != 3) {
-        uint32_t _f0 = prd();
         for (i = 0; i < FOE_MAX; i++) {
             Foe* fe; int a, r; float dsz;
             if (!foe_live_flag[i]) continue;
             fe = &foes[i];
             if (fe->spc == BATTERY) continue;
-            {   uint32_t _d0 = prd();
-                a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
-                g_probe_t_deg += prd() - _d0; g_probe_t_degn++; }
+            a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
             dsz = fe->bsize_f;
-            {   uint32_t _m0 = prd();
             r = sp_make_words((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                               -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
                               dsz, a, h[i].cnt, fe->bshape,
                               fe->color % BULLET_COLOR_NUM, &sp_rec[4 * n]);
-            g_probe_t_mw += prd() - _m0; }
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
                 d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                          -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
                          dsz, a, h[i].cnt, fe->bshape, fe->color % BULLET_COLOR_NUM); }
         }
-        g_probe_t_fill += prd() - _f0; g_probe_nfill += (uint32_t)n;
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
-        {   uint32_t _e0 = prd();
-            for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
-            g_probe_t_emit += prd() - _e0; }
+        for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
         sp_flush();''' + _ACCUM + r''' }   /* 尾批 + 测量终点 */
     else {
         for (i = 0; i < FOE_MAX; i++) {
