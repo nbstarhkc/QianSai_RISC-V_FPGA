@@ -288,7 +288,7 @@ static int g_kill_req = 0;          /* 'k' 触发：立刻 destroyBoss（爆炸�
 static int g_disp_fb = 0;           /* 正在显示的 framebuffer（present 的那个） */
 static int g_done_fb = 0;           /* 刚画完、等 present 的那块 */
 #ifndef MODE_NUM
-#define MODE_NUM 5
+#define MODE_NUM 4
 #endif
 static void title_draw(void);       /* 定义在后面（壳的状态机那一段） */
 static void gameover_draw(void);
@@ -560,10 +560,6 @@ static struct { uint32_t upd,build,submit,total,cmds,frag,crc; } perf_rows[PERF_
 #define STG_BOX_NUM  (MODE_NUM + STAGE_NUM + 1)
 #define QUIT_STAGE_NUM STAGE_NUM
 static int g_status = ST_TITLE, g_slcStg, g_slcMode = RR_MODE;
-#ifdef RR_SOA
-static int g_perf_mode, g_perf_n = 512, g_perf_shape = 3, g_perf_size_q8 = 92;
-extern void perf_bullets_setup(int, int, int);
-#endif
 static int g_actual_stage, g_actual_mode;
 static int g_goCnt, g_clearCnt, g_titleCnt, g_demoStg;
 static int g_stageX[STG_BOX_NUM], g_stageY[STG_BOX_NUM];
@@ -578,8 +574,7 @@ static void title_grid_init(void)      /* attractmanager.c: initAttractManager *
             for (j = 0; j < SAME_RANK_STAGE_NUM; j++, s++, x += (int)(STG_BOX_SIZE * 1.2f)) {
                 g_stageX[s] = x; g_stageY[s] = y;
             }
-        } else { g_stageX[s] = x; g_stageY[s] = y;
-                 g_stageX[s + 1] = x + (int)(STG_BOX_SIZE * 1.2f); g_stageY[s + 1] = y; }
+        } else { g_stageX[s] = x; g_stageY[s] = y; }
     }
 }
 
@@ -602,13 +597,13 @@ static int stage_is_hot(int stg)
 /* attractmanager.c: drawTitle（格子 + 选中框呼吸 + 标题 logo + 文字） */
 static void title_draw(void)
 {
-    static const char* mdChr[5] = { "NORMAL MODE", "PSY MODE", "IKA MODE", "GW MODE", "PERF MODE" };
-    static const int mdChrX[5] = { 270, 330, 330, 350, 350 };
+    static const char* mdChr[4] = { "NORMAL MODE", "PSY MODE", "IKA MODE", "GW MODE" };
+    static const int mdChrX[4] = { 270, 330, 330, 350 };
     int i, r, g, b, sx, sy;
     d2_title_logo(350, 78, 470, 114);
     for (i = -MODE_NUM; i < STAGE_NUM + 1; i++) {
         if (i < 0) {
-            if (MODE_NUM + i == g_slcMode) { r = 100; g = 100; b = 240; } else { r = 150; g = 150; b = 200; }
+            if (4 + i == g_slcMode) { r = 100; g = 100; b = 240; } else { r = 150; g = 150; b = 200; }
         } else if (i < QUIT_STAGE_NUM) { r = 210; g = 210; b = 240; }
         else { r = 210; g = 210; b = 240; }
         sx = g_stageX[i + MODE_NUM]; sy = g_stageY[i + MODE_NUM];
@@ -645,22 +640,14 @@ static void gameover_draw(void)
 /* 开一局：原版 initGameState(stg) + initFoes/initBoss/initShip/initLasers/initFrags/initShots */
 static void rr_begin_stage(int stg, int md)
 {
-    int pm = md;
-#ifdef RR_SOA
-    g_perf_mode = (md == 4);
-    if (g_perf_mode) pm = 0;      /* 测试场景复用 NORMAL 的自机/场地 */
-#endif
     score=0;
     g_actual_stage = stg; g_actual_mode = md;
-    mode = pm;
+    mode = md;
     foe_init(); frag_init(); initShots();
-    player_init(pm);
+    player_init(mode);
     lives = 2; gameOver = 0; shipUsed = 0;
     init_stage_state(stg);
     createBoss(stageSeed, stageRank, stg / SAME_RANK_STAGE_NUM);
-#ifdef RR_SOA
-    if (g_perf_mode) perf_bullets_setup(g_perf_n, g_perf_shape, g_perf_size_q8);
-#endif
 }
 
 /* 原版 attractmanager.c: initTitleStage(stg) —— 演示用的关卡；stg<0（模式格）按 0 处理 */
@@ -668,7 +655,7 @@ static void rr_title_demo(int stg)
 {
     int s_ = (stg < 0 || stg >= STAGE_NUM) ? 0 : stg;
     g_actual_stage = s_; g_actual_mode = g_slcMode;
-    mode = (g_slcMode == 4) ? 0 : g_slcMode;
+    mode = g_slcMode;
     rr_printf("[rr] demo: mode %d stage %d foe_init\n", g_slcMode, s_);
     foe_init(); frag_init(); initShots();
     rr_printf("[rr] demo: player_init\n");

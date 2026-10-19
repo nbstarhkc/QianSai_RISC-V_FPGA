@@ -295,37 +295,6 @@ int foe_dominant_cell(int* w, int* h)
     return n;
 }
 
-/* PERF 测试模式的定数弹幕：直接写 Foe 池，网格铺满场地，零运动、无 BML。 */
-void perf_bullets_setup(int n, int shape, int size_q8)
-{
-    int i, cols = 32, rows, sx, sy;
-    if (n < 0) n = 0;
-    if (n > FOE_MAX - 8) n = FOE_MAX - 8;
-    foe_init();
-    rows = (n + cols - 1) / cols;
-    if (rows < 1) rows = 1;
-    sx = 160000 / cols;
-    sy = 120000 / rows;
-    for (i = 0; i < n; i++) {
-        int r = i / cols, c = i % cols;
-        Foe* fe = &foes[i];
-        foe_mark(fe, BULLET);
-        fe->bshape = shape & 7;
-        fe->shapeType = 1;
-        fe->color = 0;
-        fe->bsize_f = (float)size_q8 / 256.0f;
-        fe->bsize = (fix_t)((double)fe->bsize_f * 281474976710656.0);
-        fe->x = fe->px = -80000 + sx / 2 + c * sx;
-        fe->y = fe->py = -60000 + sy / 2 + r * sy;
-        fe->mx = fe->my = fe->vx = fe->vy = 0;
-        fe->d = 0; fe->spd = 0; fe->cnt = 0; fe->cntTotal = 0;
-        foe_live_push(i);
-        foe_to_hot(i);
-        h[i].kind = (unsigned char)BULLET;
-    }
-    foe_n_live = (int16_t)n;
-}
-
 void foe_draw_bullets(void)
 {
     int i, n = 0;
