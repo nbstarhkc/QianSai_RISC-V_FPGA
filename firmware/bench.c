@@ -26,6 +26,9 @@
 #include "game.h"
 #include "gc_common.h"
 
+/* hw.c: raw ring slot reservation, exported for the stream sprite feeder. */
+extern uint32_t *blit_ring_slot_raw(void);
+
 #define BM_REPS     9
 #define BM_WARMUP   2
 #define BM_TEX      0x007c2000u   /* 9 x 16 KiB affine textures; right after the
@@ -38,6 +41,11 @@
 
 typedef struct {
   uint32_t t_min, t_med, t_max;
+  uint32_t sub_min, sub_med, sub_max;   /* submit-only time (before the fence) */
+  uint32_t wait_min, wait_med;          /* fence + exact drain */
+  uint32_t flushes;                     /* ring publishes during one repetition */
+  uint32_t flush_ns;                    /* ticks inside those publishes */
+  uint32_t stalls;                      /* ring_slot() back-pressure events */
   uint32_t eng;
   uint32_t cmds;
   uint32_t pixels;
@@ -85,6 +93,13 @@ static void bm_line(const char *name, const BmPoint *p) {
   bm_field(" t_max=", p->t_max);
   bm_field(" eng=", p->eng);
   bm_field(" flush=", p->flush);
+  /* Split the measurement: sub = CPU issuing the batch, wait = fence + drain,
+     fl# = ring publishes, fns = ticks inside them, st# = ring back-pressure. */
+  bm_field(" sub=", p->sub_min);
+  bm_field(" wait=", p->wait_min);
+  bm_field(" fl#=", p->flushes);
+  bm_field(" fns=", p->flush_ns);
+  bm_field(" st#=", p->stalls);
   bm_field(" fl=", p->flags);
   uart_service();
 }
@@ -177,32 +192,55 @@ static void bm_hw_drain(uint32_t done_before, uint32_t expected) {
     if (B(0x58) & 0x200u) fail(0x200u | B(0x68));      /* engine fault */
     if (tick() - t0 > 200000000u) break;                /* 2 s guard */
   }
-  blit_sample();                                        /* settle eng_cycles */
+  /* No blit_sample() here: it shares queue_cycles with blit_fence() and the
+     resulting interleaving produced zero/negative deltas. */
 }
 
 static void bm_point_hw(uint32_t op, uint32_t w, uint32_t h, uint32_t n, const char *name) {
   BmArgs a = { op, w, h, n };
   BmPoint p = {0};
   uint32_t samples[BM_REPS];
-  extern uint32_t eng_cycles;
 
   p.pixels = w * h;
   for (unsigned i = 0; i < BM_WARMUP; i++) {
     blit_batch_begin(); bm_hw_run(&a); blit_batch_end();
   }
-  uint32_t e0 = eng_cycles;
+  /* Engine cycles are read straight from the counter (B(0x60)) rather than via
+     eng_cycles: that accumulator is advanced by blit_fence()/blit_sample()
+     through a shared baseline, and mixing it with our own sampling produced
+     "engine > wall" deltas. The counter itself is monotonic and race-free. */
+  uint32_t e0 = B(0x60);
   uint32_t c0 = blit_cmds;
+  uint32_t subs[BM_REPS], waits[BM_REPS];
+  p.flushes = ring_flushes;
+  p.flush_ns = ring_flush_ticks;
+  p.stalls = ring_stalls;
+
   for (unsigned i = 0; i < BM_REPS; i++) {
     uint32_t done_before = B(0x64);      /* count from before submission */
     uint32_t cmd_before = blit_cmds;
     uint32_t t0 = tick();
-    blit_batch_begin(); bm_hw_run(&a); blit_batch_end();
+    blit_batch_begin(); bm_hw_run(&a);
+    uint32_t t1 = tick();                /* batch issued, not yet fenced */
+    blit_batch_end();
     bm_hw_drain(done_before, blit_cmds - cmd_before);
-    samples[i] = tick() - t0;
+    uint32_t t2 = tick();
+    subs[i] = t1 - t0;
+    waits[i] = t2 - t1;
+    samples[i] = t2 - t0;
   }
-  p.eng = eng_cycles - e0;
+  p.eng = (B(0x60) - e0) / BM_REPS;      /* per repetition, like t_* */
   p.cmds = (blit_cmds - c0) / BM_REPS;   /* per repetition */
   p.flags = 1u;
+  /* Per-repetition deltas for the ring counters. */
+  p.flushes = (ring_flushes - p.flushes) / BM_REPS;
+  p.flush_ns = (ring_flush_ticks - p.flush_ns) / BM_REPS;
+  p.stalls = (ring_stalls - p.stalls) / BM_REPS;
+  p.sub_min = subs[0]; p.wait_min = waits[0];
+  for (unsigned i = 1; i < BM_REPS; i++) {
+    if (subs[i] < p.sub_min) p.sub_min = subs[i];
+    if (waits[i] < p.wait_min) p.wait_min = waits[i];
+  }
   bm_summarize(samples, BM_REPS, &p);
   bm_line(name, &p);
 }
@@ -264,12 +302,273 @@ static void bm_sweep_cmds(void) {
   }
 }
 
+/* Call-overhead probe. ring_slot() and ring_commit() are .text.ddr functions
+   called once per descriptor; blit() itself lives in OCR. This measures what a
+   bare call into that code costs, with no descriptor stores in between, so the
+   remainder of the 262 cycles can be attributed to either the call machinery or
+   the stores.
+
+   blit_ring_slot_raw() is the already-exposed wrapper (hw.c); it has no side
+   effects other than the back-pressure check, so calling it in a loop is safe.
+   blit_ring_commit_raw() is NOT called here: it advances the producer index and
+   would make the fetcher execute stale slots. */
+static void bm_sweep_call(void) {
+  uint32_t samples[BM_REPS];
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    volatile uint32_t acc = 0;
+    for (uint32_t k = 0; k < 240u; k++) {
+      uint32_t *slot = blit_ring_slot_raw();
+      acc += (uint32_t)(uintptr_t)slot;
+    }
+    (void)acc;
+    samples[r] = tick() - t0;
+  }
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM k_slotcall");
+  bm_field(" n=", 240u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 4u);
+  uart_service();
+}
+
+/* Same loop shape but with no call at all: isolates loop overhead. */
+static void bm_sweep_looponly(void) {
+  uint32_t samples[BM_REPS];
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    volatile uint32_t acc = 0;
+    for (uint32_t k = 0; k < 240u; k++) acc += k;
+    (void)acc;
+    samples[r] = tick() - t0;
+  }
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM k_looponly");
+  bm_field(" n=", 240u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 4u);
+  uart_service();
+}
+
+/* Bookkeeping probe: reproduce what ring_commit() does per descriptor, without
+   the engine or the ring buffer, to see how much of the 2.64 us is the
+   read-modify-write on the ring counters.
+
+   The counters (r_submitted, r_reclaimed, r_cleaned, r_base) live in on-chip
+   .bss, deliberately, so they survive the periodic whole-D-cache flush. That
+   also means they are NOT in DDR and NOT in the D-cache's write-back path -
+   the cost profile can therefore differ from a plain DDR store. This probe
+   separates "store the 11-word descriptor" from "advance the bookkeeping". */
+static volatile uint32_t bm_bk_a, bm_bk_b, bm_bk_c, bm_bk_d;
+
+static uint32_t bm_book_probe(uint32_t n, int do_counters, int do_publish) {
+  uint32_t t0 = tick();
+  for (uint32_t i = 0; i < n; i++) {
+    if (do_counters) {
+      bm_bk_a = bm_bk_a + 1u;                  /* r_submitted++ */
+      if ((bm_bk_a & 63u) == 0u) {             /* publish every 64 */
+        if (do_publish) {
+          bm_bk_c = bm_bk_a;                   /* r_cleaned = r_submitted */
+          /* the real path also does sync_cache() here; measured separately */
+        }
+      }
+      bm_bk_b = bm_bk_b;                       /* r_reclaimed touch */
+    }
+  }
+  return tick() - t0;
+}
+
+static void bm_sweep_bookkeeping(void) {
+  static const uint32_t counts[] = { 240u };
+  for (unsigned i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+    uint32_t n = counts[i];
+    uint32_t samples[BM_REPS];
+
+    /* (a) stores only, no bookkeeping */
+    for (unsigned r = 0; r < BM_REPS; r++)
+      samples[r] = bm_book_probe(n, 0, 0);
+    bm_sort(samples, BM_REPS);
+    puts_("\r\nBM k_none");
+    bm_field(" n=", n); bm_field(" t_min=", samples[0]);
+    bm_field(" fl=", 4u);
+    uart_service();
+
+    /* (b) counters only */
+    for (unsigned r = 0; r < BM_REPS; r++)
+      samples[r] = bm_book_probe(n, 1, 0);
+    bm_sort(samples, BM_REPS);
+    puts_("\r\nBM k_counters");
+    bm_field(" n=", n); bm_field(" t_min=", samples[0]);
+    bm_field(" fl=", 4u);
+    uart_service();
+
+    /* (c) counters + publish bookkeeping (no sync_cache) */
+    for (unsigned r = 0; r < BM_REPS; r++)
+      samples[r] = bm_book_probe(n, 1, 1);
+    bm_sort(samples, BM_REPS);
+    puts_("\r\nBM k_counters_pub");
+    bm_field(" n=", n); bm_field(" t_min=", samples[0]);
+    bm_field(" fl=", 4u);
+    uart_service();
+
+    /* (d) the APB read ring_slot() performs when the ring is full */
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t t0 = tick();
+      volatile uint32_t acc = 0;
+      for (uint32_t k = 0; k < 16u; k++) acc += B(0xb8);
+      (void)acc;
+      samples[r] = tick() - t0;
+    }
+    bm_sort(samples, BM_REPS);
+    puts_("\r\nBM k_apb16");
+    bm_field(" n=", 16u); bm_field(" t_min=", samples[0]);
+    bm_field(" fl=", 4u);
+    uart_service();
+
+    /* (e) the APB write ring_commit() performs when publishing */
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t t0 = tick();
+      for (uint32_t k = 0; k < 16u; k++) B(0xb4) = k;
+      samples[r] = tick() - t0;
+    }
+    bm_sort(samples, BM_REPS);
+    puts_("\r\nBM k_apbwr16");
+    bm_field(" n=", 16u); bm_field(" t_min=", samples[0]);
+    bm_field(" fl=", 4u);
+    uart_service();
+  }
+}
+
+/* Pure store-cost probe: writes the same 11-word descriptor pattern N times
+   into a caller-supplied base, with a caller-supplied stride, and returns the
+   tick delta. No engine involvement, no ring bookkeeping - this isolates the
+   memory system's reaction to the write pattern.
+
+   Purpose: test the cache-aliasing hypothesis. The real ring uses a 4 KiB
+   stride inside a 4 KiB 1-way D-cache, so every slot maps to the same sets.
+   By timing the same writes at several strides we can see whether that
+   pattern is actually paying a miss+writeback per descriptor. */
+static uint32_t bm_store_probe(uint32_t base, uint32_t stride, uint32_t n, uint32_t phase) {
+  uint32_t t0 = tick();
+  for (uint32_t i = 0; i < n; i++) {
+    volatile uint32_t *d = (volatile uint32_t *)(uintptr_t)(base + (i & 63u) * stride);
+    /* Same 11 stores ring_emit_blit performs, with a value that depends on the
+       iteration so the compiler cannot fold them away. */
+    uint32_t v = phase + i;
+    d[0] = 1u;       d[1] = v;        d[2] = base;   d[3] = 1u;
+    d[4] = 1u;       d[5] = STRIDE;   d[6] = STRIDE; d[7] = 0xffff8000u;
+    d[8] = 0u;       d[9] = 0u;       d[10] = 32u;
+  }
+  return tick() - t0;
+}
+
+/* Stride sweep. Each stride gets its own 256 KiB window so the buffers do not
+   overlap; 64 slots x stride must fit, hence the size check. */
+static void bm_sweep_cache(void) {
+  static const uint32_t strides[] = { 64u, 128u, 256u, 1024u, 4096u };
+  static const char *const names[] = { "c_s64", "c_s128", "c_s256", "c_s1k", "c_s4k" };
+
+  for (unsigned si = 0; si < sizeof(strides) / sizeof(strides[0]); si++) {
+    uint32_t stride = strides[si];
+    uint32_t need = 64u * stride;
+    uint32_t base = BM_TEX;                    /* reuse the scratch region */
+    if (need > 9u * 0x4000u) continue;         /* does not fit: skip */
+
+    /* Warm the window once so we measure steady state, not first-touch. */
+    (void)bm_store_probe(base, stride, 256u, 0u);
+
+    uint32_t samples[BM_REPS];
+    for (unsigned r = 0; r < BM_REPS; r++)
+      samples[r] = bm_store_probe(base, stride, 240u, (uint32_t)r);
+
+    BmPoint p = {0};
+    p.pixels = 0;
+    p.cmds = 240u;
+    p.flags = 4u;                              /* cpu + no sync: pure stores */
+    p.sub_min = samples[0];
+    for (unsigned r = 1; r < BM_REPS; r++) if (samples[r] < p.sub_min) p.sub_min = samples[r];
+    /* Reuse the summary fields: min/med/max over the store probes. */
+    for (unsigned r = 0; r < BM_REPS; r++) samples[r] = samples[r];
+    {
+      uint32_t tmp[BM_REPS];
+      for (unsigned r = 0; r < BM_REPS; r++) tmp[r] = samples[r];
+      bm_sort(tmp, BM_REPS);
+      p.t_min = tmp[0]; p.t_med = tmp[(BM_REPS - 1u) / 2u]; p.t_max = tmp[BM_REPS - 1u];
+    }
+    p.sub_min = p.t_min;
+    p.wait_min = p.t_med;
+    puts_("\r\nBM ");
+    puts_(names[si]);
+    bm_field(" stride=", stride);
+    bm_field(" n=", 240u);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" t_max=", p.t_max);
+    bm_field(" fl=", 4u);
+    uart_service();
+  }
+}
+
+/* Submit-path sweep: `n` independent one-pixel commands. The engine's per-command
+   work is a few setup cycles, so the measured time is dominated by the CPU side
+   of submission: ring_slot, the descriptor stores, ring_commit and the periodic
+   whole-D-cache publish.
+
+   These are issued with explicit blit() calls rather than through bm_hw_run():
+   that helper splits a rectangle into `h` stripes, so a 1x1 rectangle can only
+   ever produce one command. */
+static void bm_sweep_submit(void) {
+  static const uint32_t counts[] = { 1, 2, 4, 8, 16, 32, 64, 128, 240 };
+  for (unsigned i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+    uint32_t n = counts[i];
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS], waits[BM_REPS];
+
+    p.pixels = n;                  /* 1 px per command */
+    p.cmds = n;                    /* not measured from blit_cmds: fixed here */
+    p.flags = 1u;
+
+    for (unsigned w = 0; w < BM_WARMUP; w++) {
+      blit_batch_begin();
+      for (uint32_t k = 0; k < n; k++)
+        blit(OP_FILL, 0, BM_DST + (k & 63u) * 4u, 1, 1, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+    }
+    uint32_t e0 = B(0x60);
+    uint32_t fl0 = ring_flushes, fn0 = ring_flush_ticks, st0 = ring_stalls;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t done_before = B(0x64);
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      for (uint32_t k = 0; k < n; k++)
+        blit(OP_FILL, 0, BM_DST + (k & 63u) * 4u, 1, 1, 4u, STRIDE, 0xffff8000u, 0, 0);
+      uint32_t t1 = tick();
+      blit_batch_end();
+      bm_hw_drain(done_before, n);
+      uint32_t t2 = tick();
+      subs[r] = t1 - t0;
+      waits[r] = t2 - t1;
+      samples[r] = t2 - t0;
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;   /* per repetition */
+    p.flushes = (ring_flushes - fl0) / BM_REPS;
+    p.flush_ns = (ring_flush_ticks - fn0) / BM_REPS;
+    p.stalls = (ring_stalls - st0) / BM_REPS;
+    p.sub_min = subs[0]; p.wait_min = waits[0];
+    for (unsigned r = 1; r < BM_REPS; r++) {
+      if (subs[r] < p.sub_min) p.sub_min = subs[r];
+      if (waits[r] < p.wait_min) p.wait_min = waits[r];
+    }
+    bm_summarize(samples, BM_REPS, &p);
+    bm_line("s_cmd", &p);
+  }
+}
+
 /* Texture residency: 9 distinct 64x64 textures in one frame. The cache has eight
    small slots plus one large slot, so live>8 is where a reload is unavoidable. */
 static void bm_sweep_textures(void) {
   BmPoint p = {0};
   uint32_t samples[BM_REPS];
-  extern uint32_t eng_cycles;
 
   for (uint32_t live = 1; live <= 9; live++) {
     for (unsigned i = 0; i < BM_WARMUP; i++) {
@@ -278,7 +577,7 @@ static void bm_sweep_textures(void) {
         bm_hw_affine(BM_TEX + (k % live) * 0x4000u, (k & 3u) * 64u, (k >> 2) * 64u);
       blit_batch_end();
     }
-    uint32_t e0 = eng_cycles;
+    uint32_t e0 = B(0x60);
     for (unsigned i = 0; i < BM_REPS; i++) {
       uint32_t done_before = B(0x64);
       uint32_t t0 = tick();
@@ -291,7 +590,7 @@ static void bm_sweep_textures(void) {
     }
     p.pixels = 16u * 64u * 64u;
     p.cmds = 16u;
-    p.eng = eng_cycles - e0;
+    p.eng = (B(0x60) - e0) / BM_REPS;   /* per repetition */
     p.flags = 1u;
     bm_summarize(samples, BM_REPS, &p);
     puts_("\r\nBM tex_live");
@@ -486,11 +785,10 @@ static int bm_live_frame(uint32_t fb) {
   barrier();
   dt_cpu = tick() - t0;
 
-  /* HW panel: engine fills, batched then fenced. */
-  {
-    extern uint32_t eng_cycles;
-    L->eng_cyc = eng_cycles;       /* baseline before this half */
-  }
+  /* HW panel: engine fills, batched then fenced. The engine cycle counter is
+     read straight from B(0x60): eng_cycles is advanced by blit_fence() through a
+     shared baseline and interleaves badly with our own sampling. */
+  L->eng_cyc = B(0x60);
   t0 = tick();
   blit_batch_begin();
   blit(OP_FILL, 0, fb + BM_PLAY_Y0 * STRIDE + BM_PANEL_W * 4u, BM_PANEL_W, BM_PLAY_H,
@@ -502,8 +800,7 @@ static int bm_live_frame(uint32_t fb) {
   blit_batch_end();
   dt_hw = tick() - t0;
   {
-    extern uint32_t eng_cycles;
-    L->eng_cyc = eng_cycles - L->eng_cyc;   /* cycles spent in this HW half */
+    L->eng_cyc = B(0x60) - L->eng_cyc;      /* cycles spent in this HW half */
     /* One conversion, used by both the strip and the verdict, so they can never
        disagree. cycles are 10 ns; hw_us is microseconds. */
     L->eng_pct_x10 = (uint32_t)(((uint64_t)L->eng_cyc * 10000u) /
@@ -726,6 +1023,555 @@ static void bm_live_draw_hud(uint32_t fb) {
   ui_end();
 }
 
+/* ============================ P-series probes ============================
+   Closes the questions the M-series left open. Each block states the question,
+   the probe that answers it, and what result would falsify the current guess. */
+
+/* P9/P2: zero-command baseline. A batch with no commands still runs
+   blit_batch_begin/end, so its cost is the floor every measurement contains.
+   It also gives the fixed part of ring_commit (the publish check runs even at
+   n=0? no - n=0 means no commit calls at all, so this is the pure wrapper). */
+static void bm_p_zero(void) {
+  uint32_t samples[BM_REPS];
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    blit_batch_begin();
+    blit_batch_end();
+    samples[r] = tick() - t0;
+  }
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM q_zero");
+  bm_field(" n=", 0u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 1u);
+  uart_service();
+}
+
+/* P2: ring_slot() + the 11 descriptor stores, WITHOUT ring_commit. This reuses
+   the same slot repeatedly (r_submitted never advances), which is harmless for
+   timing and is the only way to separate "reserve + store" from "commit".
+   full blit() = 264 cyc/item. If (this) is close to 264, ring_commit is cheap
+   and the gap lies elsewhere. */
+static void bm_p_emit_nocommit(void) {
+  uint32_t samples[BM_REPS];
+  extern uint32_t *blit_ring_slot_raw(void);
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    for (uint32_t i = 0; i < 240u; i++) {
+      uint32_t *d = blit_ring_slot_raw();
+      uint32_t v = i;
+      d[0]=1u; d[1]=v; d[2]=BM_DST; d[3]=1u; d[4]=1u;
+      d[5]=STRIDE; d[6]=STRIDE; d[7]=0xffff8000u; d[8]=0u; d[9]=0u; d[10]=32u;
+    }
+    samples[r] = tick() - t0;
+  }
+  uint32_t t_min = samples[0];
+  for (unsigned r = 1; r < BM_REPS; r++) if (samples[r] < t_min) t_min = samples[r];
+  puts_("\r\nBM q_emit_nc");
+  bm_field(" n=", 240u);
+  bm_field(" t_min=", t_min);
+  bm_field(" fl=", 1u);
+  uart_service();
+}
+
+/* P4: sp_flush weak-call cost. ring_slot() calls it unconditionally through a
+   weak reference. The stock build links an empty body, so this measures what an
+   unconditional call into DDR code costs on this core. */
+static void bm_p_spflush(void) {
+  extern void sp_flush(void) __attribute__((weak));
+  uint32_t samples[BM_REPS];
+  if (!sp_flush) { puts_("\r\nBM q_spflush n=0 t_min=0 fl=4"); uart_service(); return; }
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    for (uint32_t i = 0; i < 240u; i++) sp_flush();
+    samples[r] = tick() - t0;
+  }
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM q_spflush");
+  bm_field(" n=", 240u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 1u);
+  uart_service();
+}
+
+/* P1: eng-vs-wall consistency. The M-series printed one case where the engine
+   busy total exceeded the wall time for the same batch, which is physically
+   impossible. Re-run a single big COPY and print wall min/med/max AND the engine
+   delta per repetition, so the two are compared on the same basis.
+   Three repetitions are printed individually to expose any carry-over. */
+static void bm_p_engcheck(void) {
+  uint32_t wall[BM_REPS], engs[BM_REPS];
+
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t done_before = B(0x64);
+    uint32_t e0 = B(0x60);
+    uint32_t cmd0 = blit_cmds;
+    uint32_t t0 = tick();
+    blit_batch_begin();
+    blit(OP_COPY, BM_TEX, BM_DST, 320, 128, 1280u, STRIDE, 0, 0, 0);
+    blit_batch_end();
+    uint32_t done_after = B(0x64);
+    bm_hw_drain(done_before, blit_cmds - cmd0);
+    /* Timestamp AFTER the drain: blit_batch_end() can return before the engine
+       has started, so stopping the clock there measures submission only. */
+    wall[r] = tick() - t0;
+    engs[r] = B(0x60) - e0;
+    /* Record the raw counters so an impossible value can be attributed. */
+    if (r == 0) {
+      puts_("\r\nBM q_diag");
+      bm_field(" cmds=", blit_cmds - cmd0);
+      bm_field(" done0=", done_before);
+      bm_field(" done1=", done_after);
+      bm_field(" e0=", e0);
+      bm_field(" e1=", B(0x60));
+      bm_field(" st58=", B(0x58));
+      bm_field(" fl=", 1u);
+      uart_service();
+    }
+  }
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    puts_("\r\nBM q_engcheck");
+    bm_field(" i=", r);
+    bm_field(" wall=", wall[r]);
+    bm_field(" eng=", engs[r]);
+    bm_field(" fl=", 1u);
+    uart_service();
+  }
+}
+
+/* P3: row-width mechanism. Same pixel count, same descriptor count, only the
+   row width changes. If the cost is per-row AXI overhead, time must scale with
+   the NUMBER OF ROWS; if it scales with pixels alone it does not. The fit below
+   is printed raw so the mechanism can be checked arithmetically.
+
+   16384 px per command, 4 commands, widths 512/256/128/64/32 -> rows 8/16/32/64/128. */
+static void bm_p_rowwidth2(void) {
+  static const uint16_t wl[] = { 512, 256, 128, 64, 32 };
+  for (unsigned i = 0; i < sizeof(wl) / sizeof(wl[0]); i++) {
+    uint32_t w = wl[i];
+    uint32_t h = 16384u / w;
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS];
+
+    if (h < 1u) continue;
+    for (unsigned k = 0; k < BM_WARMUP; k++) {
+      blit_batch_begin();
+      for (uint32_t c = 0; c < 4u; c++) {
+        /* 2x2 grid: y from the vertical slot, x from the horizontal slot, so a
+           64-wide 256-row command still fits the 320x186 panel. */
+        uint32_t gx = (c & 1u) * (w + 2u);
+        uint32_t gy = (c >> 1) * ((h > 90u) ? 91u : (h + 1u));
+        if (gx + w > BM_PANEL_W) gx = 0;
+        if (gy + h > BM_PLAY_H) gy = 0;
+        blit(OP_FILL, 0, BM_DST + gy * STRIDE + gx * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      }
+      blit_batch_end();
+    }
+    blit_sample();
+    uint32_t e0 = B(0x60), c0 = blit_cmds;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t done_before = B(0x64), cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      for (uint32_t c = 0; c < 4u; c++) {
+        /* 2x2 grid: y from the vertical slot, x from the horizontal slot, so a
+           64-wide 256-row command still fits the 320x186 panel. */
+        uint32_t gx = (c & 1u) * (w + 2u);
+        uint32_t gy = (c >> 1) * ((h > 90u) ? 91u : (h + 1u));
+        if (gx + w > BM_PANEL_W) gx = 0;
+        if (gy + h > BM_PLAY_H) gy = 0;
+        blit(OP_FILL, 0, BM_DST + gy * STRIDE + gx * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      }
+      blit_batch_end();
+      uint32_t t1 = tick();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      subs[r] = t1 - t0;
+      samples[r] = (t1 - t0) + (tick() - t1);
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;   /* per repetition */
+    p.cmds = (blit_cmds - c0) / BM_REPS;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS); bm_sort(subs, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u];
+    p.sub_min = subs[0];
+    puts_("\r\nBM q_roww");
+    bm_field(" w=", w);
+    bm_field(" rows=", h);
+    bm_field(" n=", p.cmds);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" eng=", p.eng);
+    bm_field(" sub=", p.sub_min);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
+/* P6: does merging small sprites into wide strips actually help? Same total
+   pixels (16384), same op, only the decomposition changes:
+     64 x 16x16   (a Kit-like enemy pass)
+      4 x 64x64
+      1 x 512x32
+   This is the concrete "should Kit batch its draws" question. */
+static void bm_p_merge(void) {
+  struct { uint32_t w, h, n; const char *tag; } cs[] = {
+    {  16,  16, 64, "g_16x64" },
+    {  64,  64,  4, "g_64x4"  },
+    { 256,  64,  1, "g_256x1" },
+    { 512,  32,  1, "g_512x1" },
+  };
+  for (unsigned i = 0; i < sizeof(cs) / sizeof(cs[0]); i++) {
+    uint32_t w = cs[i].w, h = cs[i].h, n = cs[i].n;
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS];
+
+    for (unsigned k = 0; k < BM_WARMUP; k++) {
+      blit_batch_begin();
+      for (uint32_t c = 0; c < n; c++) {
+        uint32_t x = (c * (w + 1u)) % (BM_PANEL_W - w);
+        uint32_t y = ((c / 4u) * (h + 1u)) % (BM_PLAY_H - h);
+        blit(OP_FILL, 0, BM_DST + y * STRIDE + x * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      }
+      blit_batch_end();
+    }
+    blit_sample();
+    uint32_t e0 = B(0x60), c0 = blit_cmds;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t done_before = B(0x64), cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      for (uint32_t c = 0; c < n; c++) {
+        uint32_t x = (c * (w + 1u)) % (BM_PANEL_W - w);
+        uint32_t y = ((c / 4u) * (h + 1u)) % (BM_PLAY_H - h);
+        blit(OP_FILL, 0, BM_DST + y * STRIDE + x * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      }
+      blit_batch_end();
+      uint32_t t1 = tick();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      subs[r] = t1 - t0;
+      samples[r] = (t1 - t0) + (tick() - t1);
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;   /* per repetition */
+    p.cmds = (blit_cmds - c0) / BM_REPS;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS); bm_sort(subs, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u];
+    p.sub_min = subs[0];
+    puts_("\r\nBM ");
+    puts_(cs[i].tag);
+    bm_field(" n=", p.cmds);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" eng=", p.eng);
+    bm_field(" sub=", p.sub_min);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
+/* ============================ M-series probes ============================
+   One probe per open question. Every number printed below is measured on this
+   board; nothing here is derived from a model. */
+
+/* M1/M3: instruction-count calibration plus 11-vs-20 store comparison.
+   `k_cpi` runs a fixed, unrolled body of 10 independent adds so the cycles per
+   instruction of this core can be established; the store probes are then
+   interpretable as "N instructions" rather than "some memory magic". */
+static uint32_t bm_cpi_body(uint32_t seed) {
+  /* 10 independent adds, no memory, no branches inside the body. */
+  uint32_t a = seed, b2 = seed + 1, c = seed + 2, d = seed + 3, e = seed + 4;
+  a += 1; b2 += 2; c += 3; d += 4; e += 5;
+  a ^= b2; b2 ^= c; c ^= d; d ^= e; e ^= a;
+  return a + b2 + c + d + e;
+}
+
+static void bm_probe_cpi(void) {
+  uint32_t samples[BM_REPS];
+  volatile uint32_t sink = 0;
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    uint32_t acc = 0;
+    for (uint32_t i = 0; i < 240u; i++) acc += bm_cpi_body(i);
+    sink = acc;
+    samples[r] = tick() - t0;
+  }
+  (void)sink;
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM k_cpi");
+  bm_field(" n=", 240u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 4u);
+  uart_service();
+}
+
+/* 20 stores per descriptor, to compare against the 11-store path. */
+static uint32_t bm_store20(uint32_t base, uint32_t stride, uint32_t n, uint32_t phase) {
+  uint32_t t0 = tick();
+  for (uint32_t i = 0; i < n; i++) {
+    volatile uint32_t *d = (volatile uint32_t *)(uintptr_t)(base + (i & 63u) * stride);
+    uint32_t v = phase + i;
+    d[0]=1u; d[1]=v; d[2]=base; d[3]=1u; d[4]=1u; d[5]=STRIDE; d[6]=STRIDE;
+    d[7]=0xffff8000u; d[8]=0u; d[9]=0u; d[10]=32u;
+    d[11]=0u; d[12]=0u; d[13]=0u; d[14]=0u; d[15]=0u;
+    d[16]=0u; d[17]=0u; d[18]=0u; d[19]=0u;
+  }
+  return tick() - t0;
+}
+
+static void bm_probe_st20(void) {
+  uint32_t samples[BM_REPS];
+  (void)bm_store20(BM_TEX, 4096u, 64u, 0u);       /* warm */
+  for (unsigned r = 0; r < BM_REPS; r++)
+    samples[r] = bm_store20(BM_TEX, 4096u, 240u, (uint32_t)r);
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM k_st20");
+  bm_field(" n=", 240u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 4u);
+  uart_service();
+}
+
+/* M7: whole-D-cache flush cost, standalone. */
+static void bm_probe_sync(void) {
+  uint32_t samples[BM_REPS];
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    sync_cache(); barrier();
+    samples[r] = tick() - t0;
+  }
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM k_sync1");
+  bm_field(" n=", 1u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 4u);
+  uart_service();
+
+  for (unsigned r = 0; r < BM_REPS; r++) {
+    uint32_t t0 = tick();
+    for (uint32_t k = 0; k < 16u; k++) { sync_cache(); barrier(); }
+    samples[r] = tick() - t0;
+  }
+  bm_sort(samples, BM_REPS);
+  puts_("\r\nBM k_sync16");
+  bm_field(" n=", 16u);
+  bm_field(" t_min=", samples[0]);
+  bm_field(" fl=", 4u);
+  uart_service();
+}
+
+/* M4b: same pixel count, same descriptor count, different row width.
+   8 descriptors x 2048 px each, issued through the normal ring path.
+   If engine time tracks bytes-per-row (burst size) rather than pixels, the
+   narrow shapes must be slower. */
+static void bm_probe_rowwidth(void) {
+  static const uint16_t dims[][2] = {
+    { 256, 8 }, { 128, 16 }, { 64, 32 }, { 32, 64 }
+  };
+  for (unsigned i = 0; i < sizeof(dims) / sizeof(dims[0]); i++) {
+    uint32_t w = dims[i][0], h = dims[i][1];
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS];
+
+    for (unsigned k = 0; k < BM_WARMUP; k++) {
+      blit_batch_begin();
+      for (uint32_t k2 = 0; k2 < 8u; k2++)
+        blit(OP_FILL, 0, BM_DST + k2 * (h + 1u) * STRIDE, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+    }
+    uint32_t e0 = B(0x60), c0 = blit_cmds;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t done_before = B(0x64), cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      for (uint32_t k2 = 0; k2 < 8u; k2++)
+        blit(OP_FILL, 0, BM_DST + k2 * (h + 1u) * STRIDE, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+      uint32_t t1 = tick();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      subs[r] = t1 - t0;
+      samples[r] = (t1 - t0) + (tick() - t1);
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;   /* per repetition */
+    p.cmds = (blit_cmds - c0) / BM_REPS;
+    p.pixels = 8u * w * h;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS); bm_sort(subs, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u]; p.t_max = samples[BM_REPS - 1u];
+    p.sub_min = subs[0];
+    puts_("\r\nBM r_width");
+    bm_field(" w=", w);
+    bm_field(" h=", h);
+    bm_field(" n=", p.cmds);
+    bm_field(" px=", p.pixels);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" eng=", p.eng);
+    bm_field(" sub=", p.sub_min);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
+/* M5: the live scene's picture cost, with the SAME pixel count but a different
+   number of descriptors. 10 tiles of 64x64 = 40960 px; one 320x128 copy is also
+   40960 px. If per-descriptor overhead dominates, the 10-tile form is slower by
+   the same margin measured in d_copy; if bandwidth dominates, both are equal. */
+static void bm_probe_picture(void) {
+  struct { uint32_t w, h, n, rows; const char *tag; } cases[] = {
+    {  64,  64, 10, 1, "p_tiles10" },   /* 10 x 64x64  = 40960 px */
+    { 320, 128,  1, 1, "p_big1"    },   /* 1 x 320x128 = 40960 px */
+    { 320, 128,  2, 1, "p_big2"    },   /* same, split into 2 stripes */
+    { 320, 128,  10,1, "p_big10"   },   /* same, split into 10 stripes */
+  };
+  for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS];
+    uint32_t w = cases[i].w, h = cases[i].h, n = cases[i].n;
+
+    for (unsigned k = 0; k < BM_WARMUP; k++) {
+      blit_batch_begin();
+      if (n == 10u && w == 64u) {
+        for (uint32_t t = 0; t < 10u; t++)
+          blit(OP_COPY, BM_TEX, BM_DST + (t / 5u) * 64u * STRIDE + (t % 5u) * 64u * 4u,
+               64, 64, 256u, STRIDE, 0, 0, 0);
+      } else {
+        uint32_t rh = h / n; if (!rh) rh = 1;
+        for (uint32_t s = 0; s < n; s++)
+          /* ss must be >= w*4 (blit_dma CHECK). The source window is just
+             scratch for timing, so a per-case stride is fine. */
+          blit(OP_COPY, BM_TEX, BM_DST + s * rh * STRIDE, w, rh, w * 4u, STRIDE, 0, 0, 0);
+      }
+      blit_batch_end();
+    }
+    uint32_t e0 = B(0x60), c0 = blit_cmds;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t done_before = B(0x64), cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      if (n == 10u && w == 64u) {
+        for (uint32_t t = 0; t < 10u; t++)
+          blit(OP_COPY, BM_TEX, BM_DST + (t / 5u) * 64u * STRIDE + (t % 5u) * 64u * 4u,
+               64, 64, 256u, STRIDE, 0, 0, 0);
+      } else {
+        uint32_t rh = h / n; if (!rh) rh = 1;
+        for (uint32_t s = 0; s < n; s++)
+          /* ss must be >= w*4 (blit_dma CHECK). The source window is just
+             scratch for timing, so a per-case stride is fine. */
+          blit(OP_COPY, BM_TEX, BM_DST + s * rh * STRIDE, w, rh, w * 4u, STRIDE, 0, 0, 0);
+      }
+      blit_batch_end();
+      uint32_t t1 = tick();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      subs[r] = t1 - t0;
+      samples[r] = (t1 - t0) + (tick() - t1);
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;   /* per repetition */
+    p.cmds = (blit_cmds - c0) / BM_REPS;
+    p.pixels = 40960u;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS); bm_sort(subs, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u]; p.t_max = samples[BM_REPS - 1u];
+    p.sub_min = subs[0];
+    puts_("\r\nBM ");
+    puts_(cases[i].tag);
+    bm_field(" n=", p.cmds);
+    bm_field(" px=", p.pixels);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" eng=", p.eng);
+    bm_field(" sub=", p.sub_min);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
+/* Demo-mix probe: reproduce the live mode's HW half rectangle-for-rectangle,
+   then time each ingredient separately. This replaces arithmetic done on
+   per-pixel rates with a direct measurement of the actual scene the user sees.
+
+   Ingredients (all inside the HW panel, same coordinates as bm_live_frame):
+     A  one full-panel clear      320 x BM_PLAY_H      -> OP_FILL, 1 descriptor
+     B  5 columns x rows of 64x64  tiles of one texture -> OP_COPY, 5*rows desc
+     C  bm_live.blocks squares of bm_live.size          -> OP_FILL, n descriptors
+
+   Modes: 0 = A+B+C (the real scene), 1 = A+C (no pictures), 2 = A only,
+          3 = B only, 4 = C only. Comparing 0 against 1 isolates B directly. */
+enum { DEMO_ALL = 0, DEMO_NOPIC, DEMO_CLEAR, DEMO_PIC, DEMO_BLOCKS };
+
+static void bm_demo_issue(uint32_t fb, int mode) {
+  uint32_t n = bm_live.blocks;
+  uint32_t size = bm_live.size ? bm_live.size : 16u;
+
+  blit_batch_begin();
+  if (mode == DEMO_ALL || mode == DEMO_NOPIC || mode == DEMO_CLEAR)
+    blit(OP_FILL, 0, fb + BM_PLAY_Y0 * STRIDE + BM_PANEL_W * 4u,
+         BM_PANEL_W, BM_PLAY_H, 4u, STRIDE, 0xff05070cu, 0, 0);
+
+  if (mode == DEMO_ALL || mode == DEMO_PIC) {
+    uint32_t rows = BM_PLAY_H / 64u;
+    for (uint32_t ty = 0; ty < rows; ty++)
+      for (uint32_t tx = 0; tx < BM_TILE_COLS; tx++)
+        blit(OP_COPY, BM_TEX,
+             fb + (BM_PLAY_Y0 + ty * 64u) * STRIDE + (BM_PANEL_W + tx * 64u) * 4u,
+             64, 64, 256u, STRIDE, 0, 0, 0);
+  }
+
+  if (mode == DEMO_ALL || mode == DEMO_NOPIC || mode == DEMO_BLOCKS)
+    for (uint32_t i = 0; i < n; i++)
+      blit(OP_FILL, 0,
+           fb + (BM_PLAY_Y0 + bm_py[i]) * STRIDE + (BM_PANEL_W + bm_px[i]) * 4u,
+           size, size, 4u, STRIDE, 0xffff8000u, 0, 0);
+
+  blit_batch_end();
+}
+
+static void bm_sweep_demo(void) {
+  static const char *const names[] = { "m_all", "m_nopic", "m_clear", "m_pic", "m_blocks" };
+  uint32_t fb = BM_DST + BM_PLAY_Y0 * STRIDE;   /* HW panel origin */
+
+  for (int mode = DEMO_ALL; mode <= DEMO_BLOCKS; mode++) {
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS], waits[BM_REPS];
+
+    for (unsigned w = 0; w < BM_WARMUP; w++) bm_demo_issue(fb, mode);
+
+    uint32_t e0 = B(0x60), c0 = blit_cmds;
+    uint32_t fl0 = ring_flushes, st0 = ring_stalls;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      uint32_t done_before = B(0x64);
+      uint32_t cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      /* Re-issue with the same batching as the live path: the batch boundary is
+         part of what is being measured, so it stays inside the timed region. */
+      bm_demo_issue(fb, mode);
+      uint32_t t1 = tick();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      subs[r] = t1 - t0;
+      waits[r] = tick() - t1;
+      samples[r] = subs[r] + waits[r];
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;   /* per repetition */
+    p.cmds = (blit_cmds - c0) / BM_REPS;
+    p.pixels = 0;
+    p.flags = 1u;
+    p.flushes = (ring_flushes - fl0) / BM_REPS;
+    p.stalls = (ring_stalls - st0) / BM_REPS;
+    bm_sort(samples, BM_REPS); bm_sort(subs, BM_REPS); bm_sort(waits, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u]; p.t_max = samples[BM_REPS - 1u];
+    p.sub_min = subs[0]; p.wait_min = waits[0];
+    puts_("\r\nBM ");
+    puts_(names[mode]);
+    bm_field(" n=", p.cmds);
+    bm_field(" px=", p.pixels);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" t_max=", p.t_max);
+    bm_field(" eng=", p.eng);
+    bm_field(" sub=", p.sub_min);
+    bm_field(" wait=", p.wait_min);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
 /* ---------------------------------------------------------------- entry */
 void gc_run_bench(uint32_t *fbin) {
   uint32_t saved_triple = triple_buffer;
@@ -754,10 +1600,41 @@ void gc_run_bench(uint32_t *fbin) {
   bm_field(" dual=", dual_sample);
   uart_service();
 
+  /* Default live scene first: the demo-mix probe below must measure exactly the
+     scene the user sees, so the parameters and block table are set up here
+     rather than after the sweeps. */
+  bm_live.blocks = 64; bm_live.size = 16; bm_live.images = 3;
+  bm_live.period = 8; bm_live.running = 1; bm_live.cursor = 0;
+  bm_srand(0x5eed1234u);
+  for (uint32_t i = 0; i < BM_MAX_BLOCKS; i++) {
+    bm_px[i] = bm_rand() % (BM_PANEL_W - 8u);
+    bm_py[i] = bm_rand() % (BM_PLAY_H - 8u);
+    bm_dx[i] = 1u + bm_rand() % 3u; bm_dy[i] = 1u + bm_rand() % 3u;
+    if (bm_rand() & 1u) bm_dx[i] = (uint32_t)-((int32_t)bm_dx[i]);
+    if (bm_rand() & 1u) bm_dy[i] = (uint32_t)-((int32_t)bm_dy[i]);
+  }
+
   bm_sweep_area(OP_FILL,  "fill");
   bm_sweep_area(OP_COPY,  "copy");
   bm_sweep_area(OP_BLEND, "blend");
   bm_sweep_cmds();
+  bm_sweep_submit();
+  bm_sweep_cache();
+  bm_sweep_bookkeeping();
+  bm_sweep_call();
+  bm_sweep_looponly();
+  bm_p_zero();
+  bm_p_emit_nocommit();
+  bm_p_spflush();
+  bm_p_engcheck();
+  bm_p_rowwidth2();
+  bm_p_merge();
+  bm_sweep_demo();
+  bm_probe_cpi();
+  bm_probe_st20();
+  bm_probe_sync();
+  bm_probe_rowwidth();
+  bm_probe_picture();
   bm_sweep_textures();
 
   puts_("\r\nBM end\r\n");
@@ -765,15 +1642,6 @@ void gc_run_bench(uint32_t *fbin) {
 
   /* Interactive phase: split screen, D-pad adjusts, A runs/pauses, B resets,
      START leaves. Kept after the scan so a headless run finishes on its own. */
-  bm_live.blocks = 64; bm_live.size = 16; bm_live.images = 3;
-  bm_live.period = 8; bm_live.running = 1; bm_live.cursor = 0;
-  bm_srand(0x5eed1234u);
-  for (uint32_t i = 0; i < BM_MAX_BLOCKS; i++) {
-    bm_px[i] = bm_rand() % 300u; bm_py[i] = bm_rand() % 300u;
-    bm_dx[i] = 1u + bm_rand() % 3u; bm_dy[i] = 1u + bm_rand() % 3u;
-    if (bm_rand() & 1u) bm_dx[i] = (uint32_t)-((int32_t)bm_dx[i]);
-    if (bm_rand() & 1u) bm_dy[i] = (uint32_t)-((int32_t)bm_dy[i]);
-  }
   gc_reset_input();
   gc_uart_report("bench", "live");
 
