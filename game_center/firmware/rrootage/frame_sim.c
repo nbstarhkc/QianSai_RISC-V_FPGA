@@ -530,10 +530,8 @@ static struct { uint32_t upd,build,submit,total,cmds,frag,crc; } perf_rows[PERF_
 #define QUIT_STAGE_NUM STAGE_NUM
 static int g_status = ST_TITLE, g_slcStg, g_slcMode = RR_MODE;
 #ifdef RR_SOA
-static int g_perf_mode, g_perf_n = 128, g_perf_layer = 0, g_perf_size_q8 = 92;
-extern void perf_bullets_setup(int, int, int);
-extern void perf_bullets_step(void);
-extern void perf_disable_bml(void);
+static int g_perf_mode, g_perf_k = 1, g_perf_style = 0;
+extern void rr_perf_spawn(int, int);
 #endif
 static int g_actual_stage, g_actual_mode;
 static int g_goCnt, g_clearCnt, g_titleCnt, g_demoStg;
@@ -619,7 +617,7 @@ static void rr_begin_stage(int stg, int md)
     int pm = md;
 #ifdef RR_SOA
     g_perf_mode = (md == 4);
-    if (g_perf_mode) { pm = 0; g_perf_n = 128; g_perf_layer = 0; }   /* 测试场景复用 NORMAL */
+    if (g_perf_mode) { pm = 0; g_perf_k = 1; g_perf_style = 0; }   /* 测试场景复用 NORMAL */
 #endif
     score=0;
     g_actual_stage = stg; g_actual_mode = md;
@@ -630,7 +628,7 @@ static void rr_begin_stage(int stg, int md)
     init_stage_state(stg);
     createBoss(stageSeed, stageRank, stg / SAME_RANK_STAGE_NUM);
 #ifdef RR_SOA
-    if (g_perf_mode) perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8);
+    if (g_perf_mode) rr_perf_spawn(g_perf_k, g_perf_style);
 #endif
 }
 

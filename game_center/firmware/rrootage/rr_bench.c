@@ -146,6 +146,27 @@ void rr_bench_start(void)
               bench_nbat, K_N, (unsigned)(s_hash >> 32), (unsigned)s_hash);
 }
 
+/* PERF 测试模式：按真实 BML 生成 K 个电池（弹幕 id 由 style 决定）。
+   弹的生成/运动/出屏消失全部由 BML + foe_move_all 负责。 */
+void rr_perf_spawn(int k, int style)
+{
+    int i, shape[3], count;
+    fix_t size[3];
+    int morph[K_N];
+    if (k < 1) k = 1;
+    if (k > K_N) k = K_N;
+    shape[0] = 0; shape[1] = 1; shape[2] = 0;
+    size[0] = BQ(0.4); size[1] = BQ(0.36); size[2] = BQ(0.3);
+    memset(morph, 0, sizeof(morph));
+    count = foe_barrage_count();
+    if (count <= 0) count = 1;
+    for (i = 0; i < k; i++) {
+        int br = (style * 8 + i) % count;
+        foe_add_battery(k_bx[i], k_by[i], BQ(1.0), 512, 0,
+                        (i & 1) ? 1 : -1, morph, 0, 0, BQ(0.9), BQ(1.0),
+                        i & 3, shape, size, 0, 0, br);
+    }
+}
 int rr_bench_active(void) { return s_on; }
 
 void rr_bench_stop(void)

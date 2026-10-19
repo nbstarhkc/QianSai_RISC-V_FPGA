@@ -52,26 +52,27 @@ int rr_game_main(void)
         if(in.ch) rr_diag_key(in.ch);
         if(in.ch=='y'){ rr_bench_start(); g_status=ST_INGAME; }
 #ifdef RR_SOA
-        if (g_perf_mode) {   /* PERF：左右调 N，上下调尺寸，替换显示样式 */
-            if (in.rise & 1) { if (g_perf_n > 128) g_perf_n -= 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
-            if (in.rise & 2) { if (g_perf_n < 1024) g_perf_n += 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
-            if (in.rise & 4) { if (g_perf_size_q8 < 184) g_perf_size_q8 += 46; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
-            if (in.rise & 8) { if (g_perf_size_q8 > 46) g_perf_size_q8 -= 46; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
-            if (in.ch == ',') { g_perf_layer = (g_perf_layer + 4) % 5; g_perf_n = 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
-            if (in.ch == '.') { g_perf_layer = (g_perf_layer + 1) % 5; g_perf_n = 128; perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8); }
+        if (g_perf_mode) {   /* PERF：左右调电池数 K，','/'.' 换弹幕样式 */
+            int changed = 0;
+            if (in.rise & 1) { if (g_perf_k > 1) g_perf_k--; changed = 1; }
+            if (in.rise & 2) { if (g_perf_k < 12) g_perf_k++; changed = 1; }
+            if (in.ch == ',') { g_perf_style = (g_perf_style + 4) % 5; changed = 1; }
+            if (in.ch == '.') { g_perf_style = (g_perf_style + 1) % 5; changed = 1; }
+            if (changed) { foe_init(); rr_perf_spawn(g_perf_k, g_perf_style); }
         }
 #endif
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
 #ifdef RR_SOA
-        if (g_perf_mode) {
+        if (g_perf_mode) {   /* 自动扫：每 5 s 加一个电池，满 12 个换下一种样式 */
             static uint32_t perf_t0;
             uint32_t nowp = blit2_hal_tick();
             if (!perf_t0) perf_t0 = nowp;
-            else if (nowp - perf_t0 > 50000000u) {   /* 5 s/档 */
+            else if (nowp - perf_t0 > 50000000u) {
                 perf_t0 = nowp;
-                g_perf_n += 128;
-                if (g_perf_n > 1024) { g_perf_n = 128; g_perf_layer = (g_perf_layer + 1) % 5; }
-                perf_bullets_setup(g_perf_n, g_perf_layer, g_perf_size_q8);
+                g_perf_k++;
+                if (g_perf_k > 12) { g_perf_k = 1; g_perf_style = (g_perf_style + 1) % 5; }
+                foe_init();
+                rr_perf_spawn(g_perf_k, g_perf_style);
             }
         }
 #endif
@@ -201,13 +202,8 @@ int rr_game_main(void)
 #else
                 uint32_t ft0=0; /* host tick() is ++host_time — do not perturb */
 #endif
-#ifdef RR_SOA
-                if (g_perf_mode && g_perf_layer < 4) perf_disable_bml();
-#endif
                 int nf=foe_move_all((int)logic);
-#ifdef RR_SOA
-                if (g_perf_mode && g_perf_layer < 4) perf_bullets_step();
-#endif
+
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
                 uint32_t ft1=blit2_hal_tick();
 #else
