@@ -348,17 +348,26 @@ extern int foe_live_count(void);
 extern int foe_dominant_cell(int*, int*);
 extern void letter_string_px(uint32_t*, const char*, int, int, int, uint32_t);
 extern void sync_cache(void);
-/* 右带性能面板：直接写帧缓冲（屏幕坐标，绕开引擎映射），文字区每帧刷纯黑。 */
+#define PN_X 560
+#define PN_W 80
+#define PN_H 150
+static uint32_t hud_save[3][PN_W * PN_H] __attribute__((section(".gcram"), aligned(64)));
+static uint8_t hud_saved[3];
+/* 右带性能面板：透明叠加——保存三个缓冲各自的底图，每帧先还原再写字。 */
 static void hud_panel(void)
 {
     uint32_t* fb;
     char b[16];
-    int w = 0, h = 0, f, i, y, n, lx;
+    int w = 0, h = 0, f, i, y, n, lx, bi = -1;
     if (!g_hud_show) return;
     fb = (uint32_t*)(blit2_ddr() + (blit2_fb(g_back_fb) - DDR_BASE));
-    for (y = 0; y < 170; y++) {
+    for (i = 0; i < 3; i++)
+        if (fb == (uint32_t*)(blit2_ddr() + (blit2_fb(i) - DDR_BASE))) bi = i;
+    if (bi < 0) bi = 0;
+    /* 整条右带全高纯黑：引擎偶尔也会画到这条带，透明叠加会和它打架。 */
+    for (y = 0; y < 360; y++) {
         uint32_t* p = fb + y * 640;
-        for (i = 560; i < 640; i++) p[i] = 0;
+        for (i = PN_X; i < 640; i++) p[i] = 0;
     }
     foe_dominant_cell(&w, &h);
 #define HUDPX(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 738 - (int)(n * (sz) * 1.7f);         letter_string_px(fb, (txt), lx, (yy), (sz), (col)); } while (0)

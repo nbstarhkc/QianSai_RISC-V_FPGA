@@ -203,7 +203,6 @@ void rr_diag_key(char c){
     case 'z': { extern uint32_t g_dump_req; g_dump_req=1u; } break;   /* dump 本帧所有已绘制弹 */
     case 'y': rr_bench_stop(); break;
 #ifdef RR_SOA
-    case 'u': { extern uint32_t g_selftest; g_selftest = (g_selftest + 1u) % 3u; rr_printf("[rr] selftest=%u\n", g_selftest); } break;
 #endif
     case 'b':
         rr_diag_ab++;
@@ -841,69 +840,7 @@ extern int g_cli0, g_cli1;      /* draw2_sim.c 的绘制裁剪边界（游戏坐
 /* draw2_sim.c 的绘制原语（本文件不包含那个头，按最小改动就地声明） */
 extern void d2_box(float x, float y, float width, float height, int r, int g, int b);
 extern void d2_set_clip_x(int x0, int x1);
-static void demo_text(const char* s, int x_right, int y, int sz, int r, int g, int b)
+void demo_overlay(void)
 {
-    int n = 0, i, x = x_right;
-    while (s[n]) n++;
-    for (i = n - 1; i >= 0; i--) {          /* 最右字符先画，往左走 */
-        int c = (unsigned char)s[i];
-        if (c != ' ') {
-            int idx;
-            if (c >= '0' && c <= '9') idx = c - '0';
-            else if (c >= 'A' && c <= 'Z') idx = c - 'A' + 10;
-            else if (c >= 'a' && c <= 'z') idx = c - 'a' + 10;
-            else if (c == '.') idx = 36;
-            else if (c == '-') idx = 38;
-            else if (c == '+') idx = 39;
-            else idx = 37;
-            letter_draw(idx, x, y, sz, 0, r, g, b);
-        }
-        x -= (int)((float)sz * 1.7f);
-    }
-}
-#ifdef RR_SOA
-/* 【隔离自检】按 'u' 开关：同参数精灵分别走 CPU 路（d2_shape）与 op9 硬件路
-   （sp_draw_bullet），4 行 x 8 列（行=尺寸/路径，列=弹型）。抓帧后逐列比包围盒与主轴角，
-   可直接查出某个弹型或某档缩放在两条路之间的几何差异。 */
-extern void sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx);
-extern void sp_frame_setup(void);
-extern void sp_flush(void);
-extern void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx);
-extern void d2_clear(int r, int g, int b);
-uint32_t g_selftest = 0u;
-void selftest_draw(void){
-    /* g_selftest: 0=关 1=只画 CPU 路(d2_shape) 2=只画 op9 路(sp_draw_bullet)。
-       两条路用**完全相同的坐标/尺寸/弹型**：分两次抓帧后逐像素 diff，
-       任何差异都只可能来自两条路的绘制行为不同（几何/采样/混合）。
-       布局：8 列(弹型 0..7) x 2 行(尺寸 0.6 / 1.4)，都在场地内、不触裁剪边。 */
-    static const float sizes[2] = { 0.6f, 1.4f };
-    int t, row;
-    if (!g_selftest) return;
-    d2_clear(0, 0, 0);
-    for (row = 0; row < 2; row++) {
-        int py = row ? 320 : 120;                     /* 预 3/4 空间 y → 屏 240 / 90 */
-        for (t = 0; t < 8; t++) {
-            float sx = 100.0f + t * 60.0f;            /* 预空间 x → 屏 155..470 */
-            float wx = (sx - 320.0f) / 38.6274f;
-            float wy = (240.0f - (float)py) / 38.6274f;
-            if (g_selftest == 2) sp_draw_bullet(wx, wy, sizes[row], 0, 0, t, 1);
-            else                 d2_shape(wx, wy, sizes[row], 0, 0, t, 1);
-        }
-    }
-    sp_flush();
-}
-#endif
-void demo_overlay(void){
-    uint32_t now=tick();
-#ifdef RR_SOA
-    selftest_draw();          /* 画在场地带内（此时裁剪未解除） */
-#endif
-    (void)now;                /* 原来的 FPS 读数已删除，只保留 DEMO 徽标 */
-    if (!g_demo) return;
-    {   int s0=g_cli0, s1=g_cli1;
-        d2_set_clip_x(0, FB_W);
-        d2_box(576.0f, 40.0f, 64.0f, 20.0f, 0, 0, 0);
-        demo_text("INV", 636, 44, 11, 255, 255, 255);
-        d2_set_clip_x(s0, s1);
-    }
+    /* 叠加层已清空：FPS 改由右带面板显示，DEMO 文字已删。 */
 }
