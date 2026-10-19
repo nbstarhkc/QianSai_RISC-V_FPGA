@@ -51,6 +51,14 @@ int rr_game_main(void)
         /* n/m/j/o/b drive the descriptor-path diagnostics (see rr_board.h). */
         if(in.ch) rr_diag_key(in.ch);
         if(in.ch=='y'){ rr_bench_start(); g_status=ST_INGAME; }
+#ifdef RR_SOA
+        if (g_perf_mode) {   /* PERF：左右调 N，上下调尺寸（每档 0.5 倍） */
+            if (in.rise & 1) { if (g_perf_n > 128) g_perf_n -= 128; perf_bullets_setup(g_perf_n, g_perf_shape, g_perf_size_q8); }
+            if (in.rise & 2) { if (g_perf_n < 992) g_perf_n += 128; perf_bullets_setup(g_perf_n, g_perf_shape, g_perf_size_q8); }
+            if (in.rise & 4) { if (g_perf_size_q8 > 46) g_perf_size_q8 -= 46; perf_bullets_setup(g_perf_n, g_perf_shape, g_perf_size_q8); }
+            if (in.rise & 8) { if (g_perf_size_q8 < 184) g_perf_size_q8 += 46; perf_bullets_setup(g_perf_n, g_perf_shape, g_perf_size_q8); }
+        }
+#endif
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
         g_in_dx=((in.pad&2)!=0)-((in.pad&1)!=0);
         g_in_dy=((in.pad&8)!=0)-((in.pad&4)!=0);
@@ -165,17 +173,30 @@ int rr_game_main(void)
                里会 invCnt--）。碰撞判定照旧走 player_foe_hit，只是不掉命。 */
             if(g_demo)ship.invCnt=1000;
             if(g_status==ST_INGAME||g_status==ST_CLEAR){
+#ifdef RR_SOA
+                if (g_perf_mode) player_set_input(0, 0, 0);   /* 测试场景：自机不动不开火 */
+#endif
                 player_move(1);player_move_lasers();moveShots();
             }
             SECU(1);
-            moveBoss();SECU(2);
+#ifdef RR_SOA
+            if (!g_perf_mode) moveBoss();   /* PERF：boss 只画不动，不产生脚本弹 */
+#else
+            moveBoss();
+#endif
+            SECU(2);
             {
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
                 uint32_t ft0=blit2_hal_tick();
 #else
                 uint32_t ft0=0; /* host tick() is ++host_time — do not perturb */
 #endif
-                int nf=foe_move_all((int)logic);
+                int nf;
+#ifdef RR_SOA
+                nf = g_perf_mode ? 0 : foe_move_all((int)logic);   /* PERF：不跑 BML */
+#else
+                nf = foe_move_all((int)logic);
+#endif
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
                 uint32_t ft1=blit2_hal_tick();
 #else
