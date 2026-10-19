@@ -266,6 +266,13 @@ static void chips_text(uint32_t fb) {
 #define MP_VAL_X (MP_X+312)       /* right edge of the X column's number */
 #define MP_VAL_Y (MP_X+MP_W-28)   /* right edge of the Y column's number */
 
+/* Three menu-button presses inside HUB_BENCH_WINDOW ticks open the system
+   benchmark. CLINT ticks are 10 ns each, so 400 ms between presses and 1.2 s
+   for the whole gesture are exact. */
+#define HUB_BENCH_GAP    40000000u
+#define HUB_BENCH_WINDOW 120000000u
+static uint32_t hub_bench_tap GC_DDR;    /* ticks of the first press, 0 = idle */
+static uint8_t  hub_bench_count GC_DDR;  /* presses seen so far */
 static int hub_motion GC_DDR;      /* settings page open */
 static int hub_mot_cell GC_DDR;    /* 0..7: row * 2 + axis */
 static int hub_mot_dirty GC_DDR;
@@ -465,7 +472,7 @@ static void hub_body_text(uint32_t fb) {
     uint32_t c=(uf||ax)?0xfff87171u:0xff22c55eu;
     ui_label(fb,W-24-text_w(s),H-36,s,c);
   }
-  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION",0xff4a566du);
+  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION  STARTx3 BENCH",0xff4a566du);
   /* Live stick vectors (Q8) so an unreported axis is visible immediately.
      RX/RY is the motion channel: a Flydigi pad fuses its six-axis and drives
      the right stick on the Xbox wire, so after the pad is configured for
@@ -580,6 +587,28 @@ int gc_run_hub(uint32_t *fbin) {
         if(in.rise&GC_RIGHT) gc_motion_adjust(mot_row(),mot_axis(),+1),hub_mot_dirty=1;
         if(in.rise&GC_A)     { hub_mot_cell=(mot_row()*2)+(mot_axis()^1); }
       }
+    } else if(in.back) {
+      /* START/Back is the menu key: three presses open the benchmark. Games are
+         launched from the list below, so this cannot collide with navigation. */
+      const uint32_t now=tick();
+      if(!hub_bench_count||(uint32_t)(now-hub_bench_tap)>HUB_BENCH_GAP){
+        hub_bench_count=1;hub_bench_tap=now;
+      } else {
+        hub_bench_count++;
+        if(hub_bench_count>=3){
+          hub_bench_count=0;hub_bench_tap=0;
+          report("bench_entry=",1);
+          gc_run_bench(&fb);
+          hub_preview=-1;               /* the bench leaves FB1/FB2 dirty */
+          gc_reset_input();
+        }
+      }
+    } else if(in.ch=='6') {
+      /* Keyboard entry for the system benchmark (the pad gesture is START x3). */
+      report("bench_entry=",1);
+      gc_run_bench(&fb);
+      hub_preview=-1;
+      gc_reset_input();
     } else if(in.ch=='v') {
       /* Rumble test key (low level, short): the host side can only count
          packets, so press it and judge with your hands. */

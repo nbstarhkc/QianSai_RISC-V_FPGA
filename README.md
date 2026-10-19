@@ -115,6 +115,14 @@ bit），四张大厅预览图按各游戏真实画面重拍。细节与验证�
 `python game_center/scripts/make_previews.py` 重建预览表并重新编译；
 `python game_center/scripts/check_previews.py` 可在无板子的情况下校验预览表能正确解压。
 
+## 系统基准测试（bench 支线）
+
+大厅里连按 **START 三次**（或键盘 `6`）进入基准测试：左右分屏，同一份工作分别由
+CPU 软件光栅和引擎绘制，屏上实时显示时间/帧率/像素吞吐/加速比与引擎忙占比；
+手柄可调方块数与尺寸、启动暂停，暂停后可用 `dev.py --grab` 或 JTAG 抓完整截图。
+扫描模式会把各参数点打成机器可读的 `BM` 行，用 `scripts/bench_analyze.py` 出表。
+详见 `docs/bench-system.md`。
+
 ## 玩游戏
 
 1. HDMI TX 连接显示器，USB 连接电脑与开发板。

@@ -1,5 +1,6 @@
 # riscv_hdmi：操作约定与当前状态
 
+更新：2026-10-19 基准测试（`bench/system-bench` 支线）：新增 `firmware/bench.c`，大厅 START x3 或键盘 `6` 进入；扫描 + 左右分屏 CPU/引擎对照，屏上显示全部数据。实测 **fill 引擎 1.96 px/cycle vs CPU 0.062**（32×）、copy 0.96/0.051、blend 0.51/0.005（108×）、**每描述符 1.85 µs**、默认场景 14.8×；主机 `tests/test_bench.c` PASS。见 `docs/bench-system.md`。未综合（本支线只改固件）。
 更新：2026-10-19 板上完成：位流 `c0764136…`（XLR 60,721/60,800、core setup +0.698 ns）+ SoA 应用 `df4f0983…`（4,915,252 B）；五款回归全 PASS、Flash 应用+配置逐字节回读一致且 Flash 启动 PASS（8 项自检 0、35 报告、欠载/AXI 0）。风暴 bench `nf_p50=983` 时 `RRL total≈38.4 ms`（bullet 13.4/foe 12.5/engine 14.7/boss 8.3/ringwait 4.2）；手柄接收器本轮不在线（`pst=00100000`）。物理断电冷启动未测。
 更新：2026-10-19（云端 main 修红：`0e8522c` 的探针变量只在 SoA 树定义，stock/`build_fpga_w2.cmd` 与 host `test_rrootage` 链接失败；已把定义移入 `rr_port.c`、补 `RR_HOST_TEST` 的 `gc_rumble` 桩、同步 USB 测试台/主 XML/`start.S` 清零分支。四道门全绿：stock 4,910,332 B、`test_usb` 5/5、`test_game_center` 5 项、`test_rrootage` 160 组合 PASS。**金标准改为 `desc_hash=45eadcdb4d5e9db3 ops=461995446`**（源自 `c078729` 输入/演示模式，非渲染回归）。未综合、未上板）。
 2026-10-18（云端审查：`origin/main` 最新 `c078729` 的 `3a3364a`+`c078729` 两个提交已复核，结论与三个高优先级问题——左摇杆半量程/SoA 密集表未复位/震动 out_busy 卡死——见 `docs/cloud-review-20261018.md`；只记录、未改源码、未上板复测）。
