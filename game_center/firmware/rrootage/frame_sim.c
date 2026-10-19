@@ -532,7 +532,7 @@ static int g_status = ST_TITLE, g_slcStg, g_slcMode = RR_MODE;
 #ifdef RR_SOA
 static int g_perf_mode, g_perf_n = 128, g_perf_layer = 0, g_perf_size_q8 = 92;
 extern void perf_bullets_setup(int, int, int);
-extern void perf_bullets_tick(void);
+extern void perf_bullets_step(void);
 extern void perf_disable_bml(void);
 #endif
 static int g_actual_stage, g_actual_mode;

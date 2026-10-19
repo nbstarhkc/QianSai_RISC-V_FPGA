@@ -206,7 +206,7 @@ int rr_game_main(void)
 #endif
                 int nf=foe_move_all((int)logic);
 #ifdef RR_SOA
-                if (g_perf_mode && g_perf_layer < 4) perf_bullets_tick();
+                if (g_perf_mode && g_perf_layer < 4) perf_bullets_step();
 #endif
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
                 uint32_t ft1=blit2_hal_tick();

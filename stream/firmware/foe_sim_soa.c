@@ -1101,82 +1101,78 @@ int foe_dominant_cell(int* w, int* h)
     return n;
 }
 
-static int g_pa_n, g_pa_act;
+static int g_pa_target, g_pa_act, g_pa_size_q8, g_pa_ang;
 static short g_pa_vx[FOE_MAX], g_pa_vy[FOE_MAX];
-/* PERF 测试弹幕：boss 位置的同心圆环，真实运动；出界回收，恒为 N 颗。 */
+static const short perf_dirv[64] = {
+    700,0, 687,137, 647,268, 582,389, 495,495, 389,582, 268,647, 137,687,
+    0,700, -137,687, -268,647, -389,582, -495,495, -582,389, -647,268, -687,137,
+    -700,0, -687,-137, -647,-268, -582,-389, -495,-495, -389,-582, -268,-647, -137,-687,
+    0,-700, 137,-687, 268,-647, 389,-582, 495,-495, 582,-389, 647,-268, 687,-137
+};
+/* 从 boss 位置“吐出”一颗：位置在 boss 嘴部，方向按当前角度序列。 */
+static void perf_spawn_one(int ang_idx)
+{
+    Foe* fe = foe_get_next();
+    int idx, di;
+    if (!fe) return;
+    idx = foe_index_of(fe);
+    di = ang_idx & 63;
+    memset(fe, 0, sizeof(Foe));
+    foe_mark(fe, BULLET);
+    fe->shapeType = 1;
+    fe->bshape = 3;
+    if (g_pa_act >= 3) { static const int shp[3] = {3, 0, 5}; fe->bshape = shp[idx % 3]; }
+    fe->color = (g_pa_act >= 1) ? (idx & 3) : 0;
+    fe->bsize_f = (float)g_pa_size_q8 / 256.0f;
+    if (g_pa_act >= 3 && (idx % 3) == 2) fe->bsize_f *= 0.8f;
+    fe->bsize = (fix_t)((double)fe->bsize_f * 281474976710656.0);
+    fe->x = fe->px = 0;          /* boss 嘴部（屏幕上方中央） */
+    fe->y = fe->py = -20000;
+    fe->xReverse = 1;
+    fe->spd = 0; fe->d = 0;
+    g_pa_vx[idx] = perf_dirv[di * 2];
+    g_pa_vy[idx] = perf_dirv[di * 2 + 1];
+    fe->vx = g_pa_vx[idx];
+    fe->vy = g_pa_vy[idx];
+    fe->speedRank = ((fix_t)1) << 48;
+    foe_to_hot(idx);
+    h[idx].kind = (unsigned char)BULLET;
+    foe_live_push(idx);          /* 必须进活跃表，绘制循环才看得见 */
+}
 void perf_bullets_setup(int n, int act, int size_q8)
 {
-    int i, rings = 8, per, r, k;
-    if (act >= 4) n = 0;                    /* 第 5 幕：交给真实 BulletML */
+    int i, k;
+    if (act >= 4) n = 0;
     if (n < 0) n = 0;
     if (n > FOE_MAX - 8) n = FOE_MAX - 8;
     foe_init();
-    g_pa_n = n; g_pa_act = act;
-    per = (n + rings - 1) / rings;
-    if (per < 1) per = 1;
-    for (i = 0; i < n; i++) {
-        Foe* fe = &foes[i];
-        memset(fe, 0, sizeof(Foe));          /* 清掉上个弹位的陈旧字段（limiter/xReverse 等） */
-        r = i / per; k = i % per;
-        if (r >= rings) r = rings - 1;
-        foe_mark(fe, BULLET);
-        fe->shapeType = 1;
-        fe->bshape = 3;
-        if (act >= 3) { static const int shp[3] = {3, 0, 5}; fe->bshape = shp[i % 3]; }
-        fe->color = (act >= 1) ? (i & 3) : 0;
-        fe->bsize_f = (float)size_q8 / 256.0f;
-        if (act >= 3 && (i % 3) == 2) fe->bsize_f *= 0.8f;
-        fe->bsize = (fix_t)((double)fe->bsize_f * 281474976710656.0);
-        {   /* 8 个圈错开半径，铺满场地 */
-            int rad = (r + 1) * 9000;
-            fe->x = fe->px = (int)((long)g_pa_vx[i] * rad / 700);
-            fe->y = fe->py = -20000 + (int)((long)g_pa_vy[i] * rad / 700);
-        }
-        fe->mx = fe->my = fe->vx = fe->vy = 0;
-        {   /* 直接用速度分量给方向：32 等分单位圆 ×700（世界单位/步） */
-            static const short dirv[64] = {
-                700,0, 687,137, 647,268, 582,389, 495,495, 389,582, 268,647, 137,687,
-                0,700, -137,687, -268,647, -389,582, -495,495, -582,389, -647,268, -687,137,
-                -700,0, -687,-137, -647,-268, -582,-389, -495,-495, -389,-582, -268,-647, -137,-687,
-                0,-700, 137,-687, 268,-647, 389,-582, 495,-495, 582,-389, 647,-268, 687,-137
-            };
-            int di = (int)((uint32_t)k * 32u / (uint32_t)per) & 31;
-            g_pa_vx[i] = dirv[di * 2];
-            g_pa_vy[i] = dirv[di * 2 + 1];
-        }
-        fe->d = 0;
-        fe->spd = 0;
-        fe->xReverse = 1;   /* 不置 1 横向速度会被乘 0 */
-        fe->speedRank = ((fix_t)1) << 48;
-        fe->cnt = 0; fe->cntTotal = 0;
-        foe_live_push(i);
-        foe_to_hot(i);
-        h[i].kind = (unsigned char)BULLET;
-    }
-    foe_n_live = (int16_t)n;
+    g_pa_target = n; g_pa_act = act; g_pa_size_q8 = size_q8; g_pa_ang = 0;
+    if (act >= 4) return;
+    /* 首帧从 boss 吐出一整圈，之后按角度序列持续补充 */
+    k = (n + 64 - 1) / 64;
+    if (k < 1) k = 1;
+    for (i = 0; i < n; i++) perf_spawn_one((i / k) & 63);
+    g_pa_ang = 0;
 }
-void perf_bullets_tick(void)
+/* 每步：出屏才移除；缺多少就从 boss 补多少（同屏恒 N）。 */
+void perf_bullets_step(void)
 {
-    int i;
-    for (i = 0; i < g_pa_n; i++) {
-        Foe* fe;
+    int i, live = 0;
+    for (i = 0; i < FOE_MAX; i++) {
+        Foe* fe = &foes[i];
         if (!foe_live_flag[i]) continue;
-        fe = &foes[i];
-        h[i].px = h[i].x; h[i].py = h[i].y;
-        h[i].x += g_pa_vx[i];
-        h[i].y += g_pa_vy[i];
-        if (h[i].x > 90000 || h[i].x < -90000 || h[i].y > 75000 || h[i].y < -75000) {
-            h[i].x = h[i].px = (int)((long)g_pa_vx[i] * 9000 / 700);
-            h[i].y = h[i].py = -20000 + (int)((long)g_pa_vy[i] * 9000 / 700);
-            if (g_pa_act == 2) {
-                /* 旋转：把速度方向转一点 */
-                short vx = g_pa_vx[i], vy = g_pa_vy[i];
-                g_pa_vx[i] = (short)((vx * 251 - vy * 50) >> 8);
-                g_pa_vy[i] = (short)((vx * 50 + vy * 251) >> 8);
-            }
+        if (fe->spc == BATTERY) continue;
+        if (h[i].x > 90000 || h[i].x < -90000 || h[i].y > 78000 || h[i].y < -78000) {
+            foe_remove_forced(fe);          /* 飞出屏外才消失 */
+            foe_live_drop(i);
+            continue;
         }
-        fe->x = h[i].x; fe->y = h[i].y;
-        fe->px = h[i].px; fe->py = h[i].py;
+        live++;
+    }
+    while (live < g_pa_target) {
+        perf_spawn_one(g_pa_ang);
+        g_pa_ang = (g_pa_ang + 1) & 63;
+        live++;
     }
 }
 void perf_disable_bml(void)
