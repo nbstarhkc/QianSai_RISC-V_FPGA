@@ -159,5 +159,24 @@ python tmp/bench_sweep.py  COM11 tmp/bench_sweep.log
 - **金标准哈希更新**：`desc_hash=45eadcdb4d5e9db3 ops=461995446`（旧 `81b3d2084fa82a52 ops=449453444`）。差异来自 `c078729` 的 RT 开火/演示模式，不是本次修复或渲染路径引入。
 - 探针仍常驻热循环（默认中性）；若做正式基线测量，建议用 `#ifdef RR_PERF_PROBE` 包起来。
 
+## 11. 上板验证（2026-10-19，同一提交 85d49af）
+
+**产物身份**
+- 位流 `outflow/riscv_hdmi.bit` sha256 `c0764136b6e92b1637ccccb6ba66e755b928e08896ca7dd42758dba0955121e4`（3,172,446 B）
+- SoA 应用 `app.flash.bin` sha256 `df4f0983539a519cc8c9a6009cdcb696c250e84daa083e145678b9b58452f649`（4,915,284 B = 4,915,252 + 32 B 头）
+- 综合：map/interface/pnr/pgm **全 PASS**；XLR **60,721/60,800**；EFX_LUT4 39,044 / FF 28,820 / RAM10 207 + DPRAM10 48 / DSP48 44 + DSP24 23
+- 时序：core_clk setup **+0.698 ns**、hold +0.026 ns；sdram_clk +0.103 ns；usb_clk48 +11.540 ns
+
+**板测（COM22）**
+- 启动自检：`ST copy24/copy20u/fill24/edge/bledge/blend32` 全 0；`queue/ring/affine/triple_buffer=1`；`usb_pad=1`
+- 五款回归 `test_all_games_board.py`：shmup/qb/ecs/rrootage/kit **全 PASS**，均返回大厅
+- Flash 固化：应用 4,915,252 B @0x200000 + 配置 1,057,502 B @0，均逐字节回读一致；Flash 启动 **PASS**（8 项自检全 0、35 份报告、无欠载/AXI 错误）
+- rRootage 风暴 bench（20 s，`nf_p50=983`、`nf_w3=1024`）：`RRL total` 均值约 **38.4 ms/帧 ≈ 26 fps**；
+  `RRP` 均值 `bullet≈13.4 ms`、`foe≈12.5 ms`、`engine≈14.7 ms`、`boss≈8.3 ms`、`ringwait≈4.2 ms`
+- 手柄接收器本轮**不在线**（`pst=00100000`，0 报告），`test_gamepad_board.py` 因无报告失败；属总线无设备，非固件/位流问题
+- 探针键 `3/5/6/7/9/0` 默认中性，本轮未启用；上述数字即含探针判断的常驻开销
+
+**未验证**：物理断电冷启动（只做了 JTAG 配置后的 Flash 启动）、HDMI 实拍观感、手柄物理操作。
+
 ---
 *本文件是性能记录，不是设计文档；数据随版本变化，重测请先改顶部"版本锚点"。*
