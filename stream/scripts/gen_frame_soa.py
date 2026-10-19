@@ -53,49 +53,35 @@ rep('    { d2_clear(5,7,13); draw_background(); }',
 rep('static void render_frame(void)', '''extern uint32_t g_hud_show, g_hud_fps_x10;
 extern int foe_live_count(void);
 extern int foe_dominant_cell(int*, int*);
-extern void letter_string_px(uint32_t*, const char*, int, int, int, uint32_t);
-extern void sync_cache(void);
-#define PN_X 560
-#define PN_W 80
-#define PN_H 150
-static uint32_t hud_save[3][PN_W * PN_H] __attribute__((section(".gcram"), aligned(64)));
-static uint8_t hud_saved[3];
-/* 右带性能面板：透明叠加——保存三个缓冲各自的底图，每帧先还原再写字。 */
+extern void letter_string_screen(const char*, int, int, int, uint32_t);
+extern void rr_fill_screen(int, int, int, int, uint32_t);
+/* 右带性能面板：用引擎自己的实色命令绘制（与场景同序，无竞争闪烁）。 */
 static void hud_panel(void)
 {
-    uint32_t* fb;
     char b[16];
-    int w = 0, h = 0, f, i, y, n, lx, bi = -1;
+    int w = 0, h = 0, f, n, lx;
     if (!g_hud_show) return;
-    fb = (uint32_t*)(blit2_ddr() + (blit2_fb(g_back_fb) - DDR_BASE));
-    for (i = 0; i < 3; i++)
-        if (fb == (uint32_t*)(blit2_ddr() + (blit2_fb(i) - DDR_BASE))) bi = i;
-    if (bi < 0) bi = 0;
-    /* 整条右带全高纯黑：引擎偶尔也会画到这条带，透明叠加会和它打架。 */
-    for (y = 0; y < 360; y++) {
-        uint32_t* p = fb + y * 640;
-        for (i = PN_X; i < 640; i++) p[i] = 0;
-    }
+    rr_fill_screen(0, 0, 80, 360, 0xFF000000u);      /* 左右边带统一纯黑 */
+    rr_fill_screen(560, 0, 80, 360, 0xFF000000u);
     foe_dominant_cell(&w, &h);
-#define HUDPX(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 738 - (int)(n * (sz) * 1.7f);         letter_string_px(fb, (txt), lx, (yy), (sz), (col)); } while (0)
-    HUDPX("BULLETS", 12, 6, 0xFF8C8CA0u);
+#define HUDS(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 634 - (int)(n * (sz) * 1.7f);         letter_string_screen((txt), lx, (yy), (sz), (col)); } while (0)
+    HUDS("BULLETS", 2, 6, 0xFF8C8CA0u);
     rr_snprintf(b, sizeof(b), "%d", foe_live_count());
-    HUDPX(b, 42, 14, 0xFFEEEEF8u);
-    { uint32_t* p = fb + 50 * 640; for (i = 566; i < 634; i++) p[i] = 0xFF323240u; }
-    HUDPX("FPS", 84, 6, 0xFF8C8CA0u);
+    HUDS(b, 26, 12, 0xFFEEEEF8u);
+    rr_fill_screen(566, 46, 68, 1, 0xFF323240u);
+    HUDS("FPS", 58, 6, 0xFF8C8CA0u);
     f = (int)(g_hud_fps_x10 / 10u);
     if (f > 99) f = 99;
     rr_snprintf(b, sizeof(b), "%d", f);
     {   uint32_t c = 0xFFE05A5Au;
         if (f >= 59) c = 0xFF50E678u;
         else if (f >= 55) c = 0xFFF0D250u;
-        HUDPX(b, 114, 12, c); }
-    { uint32_t* p = fb + 100 * 640; for (i = 566; i < 634; i++) p[i] = 0xFF323240u; }
-    HUDPX("SIZE", 156, 6, 0xFF8C8CA0u);
+        HUDS(b, 80, 10, c); }
+    rr_fill_screen(566, 98, 68, 1, 0xFF323240u);
+    HUDS("SIZE", 110, 6, 0xFF8C8CA0u);
     rr_snprintf(b, sizeof(b), "%dx%d", w, h);
-    HUDPX(b, 186, 8, 0xFF78788Cu);
-#undef HUDPX
-    sync_cache();
+    HUDS(b, 132, 7, 0xFF78788Cu);
+#undef HUDS
 }
 static void render_frame(void)''', 'hud_panel')
 rep('    SEC(6);   /* 6 = HUD/文字 */',

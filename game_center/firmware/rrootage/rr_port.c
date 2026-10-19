@@ -488,6 +488,18 @@ static void rr_pushbench(void){
     }
 }
 
+extern void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t c);
+/* HUD 面板专用：按屏幕坐标直接写实色块（引擎命令，顺序与场景一致）。 */
+void rr_fill_screen(int x,int y,int w,int h,uint32_t c)
+{
+    if(rr_diag_stage)return;
+    if(x<0){w+=x;x=0;}
+    if(y<0){h+=y;y=0;}
+    if(x+w>640)w=640-x;
+    if(y+h>360)h=360-y;
+    if(w>0&&h>0)fill_rect(rr_fb,(uint32_t)x,(uint32_t)y,(uint32_t)w,(uint32_t)h,c);
+}
+
 void blit2_desc_write(int idx,const uint32_t d[20]){
     (void)idx;
     if(rr_diag_stage==3)return;          /* diag: call/loop baseline only */
