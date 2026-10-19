@@ -1097,6 +1097,101 @@ static void bm_probe_backpressure(void) {
   blit_fence();
 }
 
+/* Shape sweep: SAME pixel count, different rectangle aspect. This decides
+   whether engine cost depends only on pixel count (area model) or also on the
+   row geometry (row model). 16384 px in five shapes, single descriptor each. */
+static void bm_probe_shape(void) {
+  static const uint16_t dims[][2] = {
+    { 128, 128 }, { 256, 64 }, { 128, 64 }, { 256, 32 }, { 64, 128 }
+  };
+  for (unsigned i = 0; i < sizeof(dims) / sizeof(dims[0]); i++) {
+    uint32_t w = dims[i][0], h = dims[i][1];
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS], subs[BM_REPS];
+
+    blit_fence();
+    for (unsigned k = 0; k < BM_WARMUP; k++) {
+      blit_batch_begin();
+      blit(OP_FILL, 0, BM_DST, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+    }
+    blit_fence();
+    uint32_t e0 = B(0x60), c0 = blit_cmds;
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();
+      uint32_t done_before = B(0x64), cmd_before = blit_cmds;
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      blit(OP_FILL, 0, BM_DST, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+      uint32_t t1 = tick();
+      bm_hw_drain(done_before, blit_cmds - cmd_before);
+      subs[r] = t1 - t0;
+      samples[r] = (t1 - t0) + (tick() - t1);
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;
+    p.cmds = (blit_cmds - c0) / BM_REPS;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS); bm_sort(subs, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u];
+    p.sub_min = subs[0];
+    puts_("\r\nBM q_shape");
+    bm_field(" w=", w);
+    bm_field(" h=", h);
+    bm_field(" n=", p.cmds);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" eng=", p.eng);
+    bm_field(" sub=", p.sub_min);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
+/* Fill-height sweep at a fixed width: isolates the per-row cost from the
+   per-pixel cost. w=256 fixed, h = 8..192 -> px grows linearly with rows, so a
+   pure-area model predicts a straight line through the origin. */
+static void bm_probe_rows(void) {
+  static const uint16_t hs[] = { 8, 16, 32, 64, 96, 128, 192 };
+  for (unsigned i = 0; i < sizeof(hs) / sizeof(hs[0]); i++) {
+    uint32_t w = 256, h = hs[i];
+    BmPoint p = {0};
+    uint32_t samples[BM_REPS];
+
+    blit_fence();
+    for (unsigned k = 0; k < BM_WARMUP; k++) {
+      blit_batch_begin();
+      blit(OP_FILL, 0, BM_DST, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+    }
+    blit_fence();
+    uint32_t e0 = B(0x60);
+    for (unsigned r = 0; r < BM_REPS; r++) {
+      blit_fence();
+      uint32_t done_before = B(0x64);
+      uint32_t t0 = tick();
+      blit_batch_begin();
+      blit(OP_FILL, 0, BM_DST, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+      blit_batch_end();
+      bm_hw_drain(done_before, 1u);
+      samples[r] = tick() - t0;
+    }
+    p.eng = (B(0x60) - e0) / BM_REPS;
+    p.flags = 1u;
+    bm_sort(samples, BM_REPS);
+    p.t_min = samples[0]; p.t_med = samples[(BM_REPS - 1u) / 2u];
+    puts_("\r\nBM q_rows");
+    bm_field(" w=", w);
+    bm_field(" h=", h);
+    bm_field(" px=", w * h);
+    bm_field(" t_min=", p.t_min);
+    bm_field(" t_med=", p.t_med);
+    bm_field(" eng=", p.eng);
+    bm_field(" fl=", p.flags);
+    uart_service();
+  }
+}
+
 /* ============================ P-series probes ============================
    Closes the questions the M-series left open. Each block states the question,
    the probe that answers it, and what result would falsify the current guess. */
@@ -1311,9 +1406,15 @@ static void bm_p_merge(void) {
     for (unsigned k = 0; k < BM_WARMUP; k++) {
       blit_batch_begin();
       for (uint32_t c = 0; c < n; c++) {
-        uint32_t x = (c * (w + 1u)) % (BM_PANEL_W - w);
-        uint32_t y = ((c / 4u) * (h + 1u)) % (BM_PLAY_H - h);
-        blit(OP_FILL, 0, BM_DST + y * STRIDE + x * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+        /* Real grid: `cols` per row, spaced by the sprite size, rows spaced
+           likewise. Non-overlapping and spread over the panel, like a game. */
+        uint32_t cols = BM_PANEL_W / (w + 1u);
+        if (!cols) cols = 1;
+        uint32_t gx = (c % cols) * (w + 1u);
+        uint32_t gy = (c / cols) * (h + 1u);
+        if (gx + w > BM_PANEL_W) gx = BM_PANEL_W - w;
+        if (gy + h > BM_PLAY_H) gy = BM_PLAY_H - h;
+        blit(OP_FILL, 0, BM_DST + gy * STRIDE + gx * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
       }
       blit_batch_end();
     }
@@ -1325,9 +1426,13 @@ static void bm_p_merge(void) {
       uint32_t t0 = tick();
       blit_batch_begin();
       for (uint32_t c = 0; c < n; c++) {
-        uint32_t x = (c * (w + 1u)) % (BM_PANEL_W - w);
-        uint32_t y = ((c / 4u) * (h + 1u)) % (BM_PLAY_H - h);
-        blit(OP_FILL, 0, BM_DST + y * STRIDE + x * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
+        uint32_t cols = BM_PANEL_W / (w + 1u);
+        if (!cols) cols = 1;
+        uint32_t gx = (c % cols) * (w + 1u);
+        uint32_t gy = (c / cols) * (h + 1u);
+        if (gx + w > BM_PANEL_W) gx = BM_PANEL_W - w;
+        if (gy + h > BM_PLAY_H) gy = BM_PLAY_H - h;
+        blit(OP_FILL, 0, BM_DST + gy * STRIDE + gx * 4u, w, h, 4u, STRIDE, 0xffff8000u, 0, 0);
       }
       blit_batch_end();
       uint32_t t1 = tick();
@@ -1726,6 +1831,8 @@ void gc_run_bench(uint32_t *fbin) {
   bm_p_rowwidth2();
   bm_p_merge();
   bm_probe_backpressure();
+  bm_probe_shape();
+  bm_probe_rows();
   bm_sweep_demo();
   bm_probe_cpi();
   bm_probe_st20();
