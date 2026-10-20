@@ -572,6 +572,11 @@ static inline void foe_sync_appearance(Foe* fe)
     fe->bsize = fe->morphBulletSize[t];
     /* same expression as frame_sim qd_of — must stay in lockstep for bit-identity */
     fe->bsize_f = (float)fe->bsize * (1.0f / 281474976710656.0f);
+    { int _i = foe_index_of(fe);   /* 外观同步到热视图：绘制只读 h[] */
+      if (_i >= 0 && foe_live_flag[_i]) {
+          h[_i].bshape = (unsigned char)fe->bshape;
+          h[_i].bsize_f = fe->bsize_f;
+          h[_i].col = (unsigned char)fe->color; } }
 }
 
 /* foe.cc: *fe = *foe; 再覆盖出生字段 */
@@ -827,7 +832,8 @@ int foe_move_all(int tick)
                 const BmlParser* p = foe_barrage(fe->barrage);
                 if (p) cmd_init_top(c, i, p);
                 /* foe.cc: IKA_ALTERNATE(_SHOT) 的电池换弹幕时翻色 */
-                if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) fe->color ^= 1;
+                if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) { fe->color ^= 1;
+                { int _i2 = foe_index_of(fe); if (_i2 >= 0) h[_i2].col = (unsigned char)fe->color; } }
             }
             {
                 int any = 0;
@@ -1188,36 +1194,34 @@ void foe_draw_bullets(void)
        输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
     if (g_sp_bullets && g_probe_skip != 3) {
         for (i = 0; i < FOE_MAX; i++) {
-            Foe* fe; int a, r; float dsz;
+            int a, r; float dsz;
             if (!foe_live_flag[i]) continue;
-            fe = &foes[i];
-            if (fe->spc == BATTERY) continue;
+            if (h[i].kind == (unsigned char)BATTERY) continue;
             a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
-            dsz = fe->bsize_f;
+            dsz = h[i].bsize_f;
             r = sp_make_words((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                               -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                              dsz, a, h[i].cnt, fe->bshape,
-                              fe->color % BULLET_COLOR_NUM, &sp_rec[4 * n]);
+                              dsz, a, h[i].cnt, (int)h[i].bshape,
+                              (int)h[i].col % BULLET_COLOR_NUM, &sp_rec[4 * n]);
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
                 d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                          -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                         dsz, a, h[i].cnt, fe->bshape, fe->color % BULLET_COLOR_NUM); }
+                         dsz, a, h[i].cnt, (int)h[i].bshape, (int)h[i].col % BULLET_COLOR_NUM); }
         }
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
         for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
         sp_flush(); rr_perf_accum(); }   /* 尾批 + 测量终点 */
     else {
         for (i = 0; i < FOE_MAX; i++) {
-            Foe* fe; int a;
+            int a;
             if (!foe_live_flag[i]) continue;
-            fe = &foes[i];
-            if (fe->spc == BATTERY) continue;
+            if (h[i].kind == (unsigned char)BATTERY) continue;
             a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
             d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                      -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                     fe->bsize_f, a, h[i].cnt, fe->bshape,
-                     fe->color % BULLET_COLOR_NUM);
+                     h[i].bsize_f, a, h[i].cnt, (int)h[i].bshape,
+                     (int)h[i].col % BULLET_COLOR_NUM);
         }
     }
 }

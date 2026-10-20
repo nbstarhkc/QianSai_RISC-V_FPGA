@@ -382,40 +382,54 @@ void foe_draw_bullets(void)
        输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
     if (g_sp_bullets && g_probe_skip != 3) {
         for (i = 0; i < FOE_MAX; i++) {
-            Foe* fe; int a, r; float dsz;
+            int a, r; float dsz;
             if (!foe_live_flag[i]) continue;
-            fe = &foes[i];
-            if (fe->spc == BATTERY) continue;
+            if (h[i].kind == (unsigned char)BATTERY) continue;
             a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
-            dsz = fe->bsize_f;
+            dsz = h[i].bsize_f;
             r = sp_make_words((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                               -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                              dsz, a, h[i].cnt, fe->bshape,
-                              fe->color % BULLET_COLOR_NUM, &sp_rec[4 * n]);
+                              dsz, a, h[i].cnt, (int)h[i].bshape,
+                              (int)h[i].col % BULLET_COLOR_NUM, &sp_rec[4 * n]);
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
                 d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                          -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                         dsz, a, h[i].cnt, fe->bshape, fe->color % BULLET_COLOR_NUM); }
+                         dsz, a, h[i].cnt, (int)h[i].bshape, (int)h[i].col % BULLET_COLOR_NUM); }
         }
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
         for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
         sp_flush();''' + _ACCUM + r''' }   /* 尾批 + 测量终点 */
     else {
         for (i = 0; i < FOE_MAX; i++) {
-            Foe* fe; int a;
+            int a;
             if (!foe_live_flag[i]) continue;
-            fe = &foes[i];
-            if (fe->spc == BATTERY) continue;
+            if (h[i].kind == (unsigned char)BATTERY) continue;
             a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
             d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
                      -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                     fe->bsize_f, a, h[i].cnt, fe->bshape,
-                     fe->color % BULLET_COLOR_NUM);
+                     h[i].bsize_f, a, h[i].cnt, (int)h[i].bshape,
+                     (int)h[i].col % BULLET_COLOR_NUM);
         }
     }
 }
 '''
+
+def rep2(old, new, tag):
+    global text
+    if old not in text:
+        raise SystemExit('gen_foe_soa: ' + tag + ' not found')
+    text = text.replace(old, new, 1)
+rep2('    fe->bsize_f = (float)fe->bsize * (1.0f / 281474976710656.0f);',
+     '    fe->bsize_f = (float)fe->bsize * (1.0f / 281474976710656.0f);' + chr(10) +
+     '    { int _i = foe_index_of(fe);   /* 外观同步到热视图：绘制只读 h[] */' + chr(10) +
+     '      if (_i >= 0 && foe_live_flag[_i]) {' + chr(10) +
+     '          h[_i].bshape = (unsigned char)fe->bshape;' + chr(10) +
+     '          h[_i].bsize_f = fe->bsize_f;' + chr(10) +
+     '          h[_i].col = (unsigned char)fe->color; } }', 'hot_appearance')
+rep2('if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) fe->color ^= 1;',
+     'if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) { fe->color ^= 1;' + chr(10) +
+     '                { int _i2 = foe_index_of(fe); if (_i2 >= 0) h[_i2].col = (unsigned char)fe->color; } }', 'ika_sync')
 
 DST.parent.mkdir(parents=True, exist_ok=True)
 # 【2026-10-18 修·审查 H2】SoA 的密集活跃表在换关/回标题时没有清零：
