@@ -12,6 +12,16 @@
 /* 演示模式：手柄 Y 或串口 'i' 切换。开着时 rr_loop 每帧钉自机无敌、把
    nowait 置 1（关掉"活弹 >180 就把逻辑间隔爬向 32ms"的原版降速），
    并在屏幕右上角叠加 FPS/DEMO。默认 0，不动正常玩法。 */
+#ifndef RR_SOA
+/* AoS/宿主构建没有 SoA 的逐颗探针：给诊断键提供占位定义，保证标准构建可链接。 */
+int g_probe_noang, g_probe_seq, g_probe_draw, g_probe_noread, g_probe_nostore;
+int g_probe_nodiv1, g_probe_nodiv2;
+float g_probe_scale = 1.0f;
+uint32_t g_probe_t_fill, g_probe_t_emit, g_probe_t_deg, g_probe_t_degn, g_probe_t_mw;
+uint32_t g_probe_nfill, g_probe_nfall;
+uint32_t g_probe_t_commit, g_probe_t_commitn, g_probe_t_slot, g_probe_t_slotn;
+uint32_t g_probe_t_store, g_probe_t_n;
+#endif
 uint32_t g_demo = 0u;
 uint32_t g_hud_show = 1u;      /* 右带性能面板（h 键切换，所有关卡显示） */
 uint32_t g_hud_fps_x10 = 600u; /* 3 帧平滑后的 fps*10 */
