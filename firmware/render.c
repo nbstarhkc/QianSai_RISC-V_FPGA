@@ -45,6 +45,10 @@ static const uint8_t *glyph(char c) {
    dirty D-cache lines from overwriting subsequent DMA work in the same row. */
 static unsigned ui_text,software,force_software;
 uint32_t gpu_text=1,lightning_slices=1,gem_cache=1;
+/* Cached visible-element counts, maintained by the loops that already visit
+   every element with the same margins kit_live_count() used to rescan. The
+   storage is in kit/runtime.c so host tests can link it without the renderer. */
+extern uint32_t kit_vis_enemies,kit_vis_shots,kit_vis_drops;
 uint32_t diag_enemy_marker_us=0,diag_enemy_render_us=0,diag_enemy_visible_sum=0,diag_frames=0;
 static uint32_t ascii_pixels[sizeof(font_bits)/sizeof(font_bits[0])][64]
  __attribute__((section(".font_bss"),aligned(64)));
@@ -493,6 +497,7 @@ static void stage_sample(unsigned idx){
  stage_mk=m; stage_bc=b;
 }
 void draw_world(uint32_t fb,int sw){
+ kit_vis_enemies=kit_vis_shots=kit_vis_drops=0;
  ui_text=0;software=(unsigned)sw||force_software;tile_begin(fb,software);blit_batch_begin();blit_sample();unsigned start=eng_cycles;stage_ep=eng_cycles;unsigned ct=tick();
  /* Cached 256x256 terrain, macro-modulated (v3c) - v3d tile-grouped: the 100x100 packed world
     map (kit_ground_macro: gain byte + warm byte per 32px world block, derived
@@ -575,6 +580,7 @@ cpu_terrain+=tick()-ct;ct=tick();
   if(!kenemies[i].alive)continue;
   int32_t ex=kenemies[i].x,ey=kenemies[i].y;
   int x=ex/KQ-kg.cam_x,y=ey/KQ-kg.cam_y;if(x< -64||x>W+64||y< -64||y>H+64)continue;
+  if(x>-48&&x<KVIEW_W+48&&y>-48&&y<KVIEW_H+48)kit_vis_enemies++;
   uint32_t k=(uint32_t)(ey-depth_origin);
   order[n]=(uint16_t)i;keys[n]=k;counts[k&511]++;n++;
  }
@@ -626,7 +632,11 @@ cpu_terrain+=tick()-ct;ct=tick();
   KProp *p=&kprops[i];unsigned age=p->alive?0:21-p->fade;
   if(p->alive||age<18)visual_identity(fb,p->alive?KIT_PROP_BASE:KIT_PROP_DEATH+age,p->x-kg.cam_x*KQ,p->y-kg.cam_y*KQ,0xffffffffu);
  }
- for(unsigned i=0;i<KD_MAX;i++)if(kdrops[i].alive)drop_sprite(fb,&kdrops[i]);
+ for(unsigned i=0;i<KD_MAX;i++)if(kdrops[i].alive){
+  int x=kdrops[i].x/KQ-kg.cam_x,y=kdrops[i].y/KQ-kg.cam_y;
+  if(x>-24&&x<KVIEW_W+24&&y>-24&&y<KVIEW_H+24)kit_vis_drops++;
+  drop_sprite(fb,&kdrops[i]);
+ }
  cpu_shadow+=tick()-ct;stage_sample(2);
  {extern void rr_perf_accum1(void)__attribute__((weak));if(rr_perf_accum1)rr_perf_accum1();}
  /* Low-opacity trails stay behind the combatants so silhouettes remain clear. */
@@ -648,7 +658,11 @@ cpu_terrain+=tick()-ct;ct=tick();
  cpu_body+=cpu_enemy_render;stage_sample(4);
  if(no_midfence)blit_sample();else blit_fence();cost_enemy+=eng_cycles-start;start=eng_cycles;
  tile_phase(2);ct=tick();
- for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive){projectile_sprite(fb,&kprojectiles[i]);calls_copy++;}
+ for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive){
+  int x=kprojectiles[i].x/KQ-kg.cam_x,y=kprojectiles[i].y/KQ-kg.cam_y;
+  if(x>-32&&x<KVIEW_W+32&&y>-32&&y<KVIEW_H+32)kit_vis_shots++;
+  projectile_sprite(fb,&kprojectiles[i]);calls_copy++;
+ }
  for(unsigned i=0;i<KFX_MAX;i++)if(keffects[i].life&&keffects[i].sprite!=0xffff)world_sprite(fb,keffects[i].sprite,keffects[i].x,keffects[i].y,0);
  cpu_projfx+=tick()-ct;
  unsigned f0=0;

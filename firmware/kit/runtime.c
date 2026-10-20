@@ -677,7 +677,14 @@ __attribute__((section(".text.ddr"))) void kit_input(char key){
   default:break;
  }
 }
-__attribute__((section(".text.ddr"))) unsigned kit_live_count(void){unsigned n=1;for(unsigned e=0;e<KE_MAX;e++)if(kenemies[e].alive){int x=kenemies[e].x/KQ-kg.cam_x,y=kenemies[e].y/KQ-kg.cam_y;n+=(x>-48&&x<KVIEW_W+48&&y>-48&&y<KVIEW_H+48);}
+/* Visible-element counters live here (not in render.c) so the host tests that
+   link runtime.c without the renderer still resolve kit_live_count. */
+uint32_t kit_vis_enemies,kit_vis_shots,kit_vis_drops;
+__attribute__((section(".text.ddr"))) unsigned kit_live_count(void){return 1u+kit_vis_enemies+kit_vis_shots+kit_vis_drops;}
+/* Reference implementation: the original full scan. Kept so the phase report can
+   prove the cached count is identical once per report without paying the scan
+   every frame. */
+__attribute__((section(".text.ddr"))) unsigned kit_live_count_scan(void){unsigned n=1;for(unsigned e=0;e<KE_MAX;e++)if(kenemies[e].alive){int x=kenemies[e].x/KQ-kg.cam_x,y=kenemies[e].y/KQ-kg.cam_y;n+=(x>-48&&x<KVIEW_W+48&&y>-48&&y<KVIEW_H+48);}
  for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive){int x=kprojectiles[i].x/KQ-kg.cam_x,y=kprojectiles[i].y/KQ-kg.cam_y;n+=(x>-32&&x<KVIEW_W+32&&y>-32&&y<KVIEW_H+32);}
  for(unsigned i=0;i<KD_MAX;i++)if(kdrops[i].alive){int x=kdrops[i].x/KQ-kg.cam_x,y=kdrops[i].y/KQ-kg.cam_y;n+=(x>-24&&x<KVIEW_W+24&&y>-24&&y<KVIEW_H+24);}
  return n;

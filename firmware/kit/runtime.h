@@ -94,4 +94,5 @@ uint16_t kit_offer_icon(unsigned id);
 int32_t kit_curve(const KitWave *wave,int32_t t);
 unsigned kit_nearest(int32_t x,int32_t y,unsigned exclude,unsigned max_distance);
 unsigned kit_live_count(void);
+unsigned kit_live_count_scan(void);   /* O(n) reference, used to verify the cached count */
 #endif
