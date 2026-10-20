@@ -326,7 +326,7 @@ static void grid_submit(const uint32_t* d){
         q[2]=rr_fb+d[8]*4;q[3]=d[16];q[4]=480;q[6]=2560;
         memcpy(q+10,t,6*4);q[16]=2;q[17]=1;
         int x,y;if(!map_rect(q,&a,&x,&y))continue;map_matrix(&a,q,x,y);
-        blit_affine(addr,rr_fb,&a,(vh<<16)|uh,0x40000000u);
+        blit_affine(addr,rr_fb,&a,(vh<<16)|uh,0xC1000000u);   /* grid + afop=copy：不读目的地（原版语义就是 keyed overwrite） */
     }
 }
 /* 'v' submission microbenchmark: one fixed 16x16 affine descriptor, timed over
