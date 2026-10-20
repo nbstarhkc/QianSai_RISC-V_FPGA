@@ -87,6 +87,23 @@ static void render_frame(void)''', 'hud_panel')
 rep('    SEC(6);   /* 6 = HUD/文字 */',
     '    hud_panel();' + chr(10) + '    SEC(6);   /* 6 = HUD/文字 */', 'hud_call')
 
+def rep(old, new, tag):
+    global text
+    if old not in text:
+        raise SystemExit('gen_frame_soa: ' + tag + ' not found')
+    text = text.replace(old, new, 1)
+rep('    if((blit2_ext_features & 1u) && g_bg_tiled) {', '#ifdef RR_SOA' + chr(10) +
+    '    { int _bi; for (_bi = 0; _bi < 14; _bi++) g_bg_snap[_bi] = *(volatile uint32_t*)(0xF8100210u + 4u * _bi); }' + chr(10) +
+    '#endif' + chr(10) +
+    '    if((blit2_ext_features & 1u) && g_bg_tiled) {', 'bg_snap')
+rep('    SEC(0);', '#ifdef RR_SOA' + chr(10) +
+    '    { int _bi; for (_bi = 0; _bi < 14; _bi++) { uint32_t _n = *(volatile uint32_t*)(0xF8100210u + 4u * _bi); g_bg_ev[_bi] += _n - g_bg_snap[_bi]; } g_bg_fr++; }' + chr(10) +
+    '#endif' + chr(10) +
+    '    SEC(0);', 'bg_accum')
+rep('uint32_t g_sec[16];', 'uint32_t g_sec[16];' + chr(10) +
+    'uint32_t g_bg_ev[14]; static uint32_t g_bg_snap[14]; uint32_t g_bg_fr;' + chr(10) +
+    'void rr_bg_perf_reset(void){ int i; for(i=0;i<14;i++) g_bg_ev[i]=0; g_bg_fr=0; }', 'bg_decl')
+
 DST.parent.mkdir(parents=True, exist_ok=True)
 DST.write_text(text, encoding='utf-8')
 print(f'wrote {DST}')

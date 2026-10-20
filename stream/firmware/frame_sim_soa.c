@@ -308,6 +308,8 @@ uint32_t g_p_lin, g_p_num, g_p_impl, g_p_ref, g_p_spd, g_p_dir;
 uint32_t g_p_fmul, g_p_fdiv, g_t_vm;
 #endif
 uint32_t g_sec[16];
+uint32_t g_bg_ev[14]; static uint32_t g_bg_snap[14]; uint32_t g_bg_fr;
+void rr_bg_perf_reset(void){ int i; for(i=0;i<14;i++) g_bg_ev[i]=0; g_bg_fr=0; }
 /* Per-frame maxima (ticks) over the telemetry window. Averages hide explosion
    spikes; RRPX reports these so we tune worst-case frames, not mean FPS. */
 uint32_t g_sec_max[16];
@@ -387,6 +389,9 @@ static void render_frame(void)
 #endif
     if (getenv("RR_BOSS_ONLY")) { d2_clear(5,7,13); draw_boss_engine(); SEC(1); return; }
 #ifdef RR_BOARD
+#ifdef RR_SOA
+    { int _bi; for (_bi = 0; _bi < 14; _bi++) g_bg_snap[_bi] = *(volatile uint32_t*)(0xF8100210u + 4u * _bi); }
+#endif
     if((blit2_ext_features & 1u) && g_bg_tiled) {
         d2_set_clear_color(5,7,13);
         /* 游戏内两侧是静态底色：只写场地。换状态后必须先做满 4 帧全宽 —— 三缓冲有 3 块
@@ -411,6 +416,9 @@ static void render_frame(void)
     } else
 #endif
     { if (g_probe_skip != 4) { d2_clear(5,7,13); draw_background(); } }
+#ifdef RR_SOA
+    { int _bi; for (_bi = 0; _bi < 14; _bi++) { uint32_t _n = *(volatile uint32_t*)(0xF8100210u + 4u * _bi); g_bg_ev[_bi] += _n - g_bg_snap[_bi]; } g_bg_fr++; }
+#endif
     SEC(0);
 #ifdef RR_BG_AUDIT
     return;

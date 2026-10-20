@@ -774,6 +774,14 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
         g_sec[4]/(100u*count),g_sec[5]/(100u*count),g_sec[6]/(100u*count),g_sec[7]/(100u*count),
         g_sec[8]/(100u*count),g_sec[9]/(100u*count),g_sec[10]/(100u*count),g_sec[11]/(100u*count),
         g_sec[12]/(100u*count),g_sec[13]/(100u*count),g_sec[14]/(100u*count),g_sec[15]/(100u*count));
+#ifdef RR_SOA
+    { extern uint32_t g_bg_ev[14]; extern uint32_t g_bg_fr; extern void rr_bg_perf_reset(void);
+      unsigned nf2 = g_bg_fr ? g_bg_fr : 1u;
+      rr_printf("RRB bg busy=%u samp=%u cache=%u rwait=%u rdat=%u arb=%u wblk=%u wbeat=%u waitb=%u awb=%u wpend=%u sfeed=%u frames=%u\n",
+        g_bg_ev[0]/nf2,g_bg_ev[1]/nf2,g_bg_ev[2]/nf2,g_bg_ev[3]/nf2,g_bg_ev[4]/nf2,g_bg_ev[5]/nf2,
+        g_bg_ev[6]/nf2,g_bg_ev[7]/nf2,g_bg_ev[8]/nf2,g_bg_ev[9]/nf2,g_bg_ev[10]/nf2,g_bg_ev[11]/nf2,g_bg_fr);
+      rr_bg_perf_reset(); }
+#endif
     /* Same split, but only the part of each section spent blocked on the ring. */
     if(g_sp_bullets)rr_perf_report();
     rr_printf("RRS us/frame bg=%u boss=%u laser=%u frag=%u ship=%u bullet=%u hud=%u"
