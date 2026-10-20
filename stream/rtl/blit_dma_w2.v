@@ -143,8 +143,6 @@ wire [31:0] cache_u_b = grid_mode?(grid_hit_b?32'd0:32'h00010000):sample_u_b;
 wire [31:0] cache_v_b = grid_mode?32'd0:sample_v_b;
 // Grid BG uses the same 2-issue path (two UV lookups per clock).
 wire dual_sample = affine && cfg_flags[13];
-// add[31]=1 afop=copy：不读目的地（原版 grid 是 keyed overwrite）
-wire no_bg = affine && cfg_add[31] && (cfg_add[26:24]==3'd1);
 wire sample_feed_b = sample_feed && dual_sample && sample_room2;
 sprite_cache texture_cache(
  .clk(clk),.reset(reset),.start(state==CACHE_START),.force_reload(cfg_flags[8]),
@@ -564,7 +562,7 @@ always @(posedge clk) begin
         * 旧 ink 门（二值行免读的 A/B 基线）。eager 模式所有行等自己的 bg 读退休才释放块
         * （块不得在读在途时复用——stale RLAST 竞态在结构上不存在）。 */
        b_pending[r_buf]<=1;b_sample_done[r_buf]<=0;b_bg_done[r_buf]<=0;
-       b_gen[r_buf]<=b_gen[r_buf]+2'd1; b_bg_request[r_buf]<=cfg_flags[14] && !no_bg;
+       b_gen[r_buf]<=b_gen[r_buf]+2'd1; b_bg_request[r_buf]<=cfg_flags[14];
        b_beats[r_buf]<=chunk8;b_dst[r_buf]<=r_dst; b_lane[r_buf]<=r_dst[3:2];
        r_index<=0;sample_received<=0;sample_partial<=0;sample_nonzero<=0;r_state<=R_SAMPLE;
       end
@@ -605,21 +603,21 @@ always @(posedge clk) begin
        if(tint_pixel[31:24]!=0)sample_nonzero<=1;
        if(tint_pixel[31:24]!=0 && (tint_pixel[31:24]!=255 || (cfg_add[31] && cfg_add[26:24]>=4)))begin
         sample_partial<=1;
-        if(!sample_partial&&!r_fatal&&!cfg_flags[14]&&!no_bg)b_bg_request[r_buf]<=1;  /* eager 已在 alloc 请求，勿重复发读 */
+        if(!sample_partial&&!r_fatal&&!cfg_flags[14])b_bg_request[r_buf]<=1;  /* eager 已在 alloc 请求，勿重复发读 */
        end
       end
       if(tint_valid_b)begin
        if(tint_pixel_b[31:24]!=0)sample_nonzero<=1;
        if(tint_pixel_b[31:24]!=0 && (tint_pixel_b[31:24]!=255 || (cfg_add[31] && cfg_add[26:24]>=4)))begin
         sample_partial<=1;
-        if(!sample_partial&&!r_fatal&&!cfg_flags[14]&&!no_bg)b_bg_request[r_buf]<=1;  /* eager 已在 alloc 请求，勿重复发读 */
+        if(!sample_partial&&!r_fatal&&!cfg_flags[14])b_bg_request[r_buf]<=1;  /* eager 已在 alloc 请求，勿重复发读 */
        end
       end
       // Flag 10 holds the sampler for an identical-pixel serial A/B.
       // Normal operation prepares later rows while DDR fills earlier ones.
       if(sample_received==r_beats)begin
        if(r_fatal)r_state<=R_DONE;
-       else if(no_bg||!cfg_flags[10]||!sample_partial||b_bg_done[r_buf])r_state<=R_PUBLISH;
+       else if(!cfg_flags[10]||!sample_partial||b_bg_done[r_buf])r_state<=R_PUBLISH;
       end
      end
      R_PUBLISH: if(r_fatal)r_state<=R_DONE;else begin
