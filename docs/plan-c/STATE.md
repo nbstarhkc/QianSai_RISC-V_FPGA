@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 00:25（当前会话；下一轮定时任务从本文件续跑）
+更新：2026-10-22 00:26（定时任务轮次）
 阶段：M2 — 普通关卡绘制/几何（进行中）
-下一动作：`d2_shape`/`emit_cell` 与线段/三角形路径定点化；`rr_fastmath.h` 的
-`d2_sqrt_d`/`d2_div_d` 换整数实现，并测爆炸帧；宿主 A/B 后构建。
+下一动作：`d2_shape`/`emit_cell` 的逐精灵几何定点化（CPU 回退/异形/激光/线段）。
+`rr_fastmath.h` 的 double 开方/除法已换整数（本轮完成）；剩余 F 侧在 draw2。
 
 ## 已完成
 
@@ -19,13 +19,25 @@
   - 固件 4,964,108 B，sha256
     `85c1ee91c8fcd69735c217ca743b1c18aa30fcc344e423925e7048e8d9eafd9c`，
     烧写回读一致（`logs/flash_20261022_001611`）。
+- M2 第二片：`rr_fastmath.h` 去 double
+  - `d2_isqrt64` 改纯整数 `rr_isqrt64_ref`（32 轮位循环），删掉 fsqrt.d + 两步校正；
+  - `d2_div_d(int64_t n, int32_t d)` 改整数 64/32 除法（d==0 显式返回 0），
+    更新 `draw2_sim.c` 的 5 个调用点；
+  - `tests/test_rr_fastmath.c` 改为整数签名：55 万组 isqrt（穷举 7 万 + 随机
+    40 万 + 完全平方邻域）+ 120 万组除法全部 PASS（zig cc 宿主）；
+  - 固件 4,963,868 B（比上一版小 208 B），sha256
+    `a158f949e2cb291bd0741b014b0986b72f01bf3c54a6053e18d056f197314a18`，
+    烧写回读一致（`logs/flash_20261022_002455`）。
+  - 代价：RV32 上这两条路径变成软件循环（约 160/300 周期），爆炸帧的
+    加速器（sqrt/div）归到 M4/M5；板端帧率待 UART 恢复后测。
 
 ## 待用户验证
 
 - **UART 输入在 flash 后无响应**（COM11/COM12 发键无效；板子停在大厅
   `GC hub idle`）。需要重插 USB 或冷启动；之后：
   - 元素场景：`auto_bench.py COM11` 跑 16/14 尺寸，确认 950/1100 仍 60 fps；
-  - 普通关卡：进 rRootage 正常关卡，确认画面一致、帧率不降；
+  - 普通关卡：进 rRootage 正常关卡，确认画面一致、帧率不降；特别看爆炸帧
+    （线段/三角形路径已改整数，预期 CPU 略升、需 M4 加速器补回）；
   - 冷启动后的功能只有用户能做。
 
 ## 已知约束/风险
@@ -43,7 +55,7 @@
 
 - `docs/plan-c/M0-baseline.md`、`M1-fixedpoint.md`
 - `scripts/perf/check_sp_fix.py`（宿主 A/B）
-- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/flash_m1.log`、`tmp/flash_m2.log`
+- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/flash_m1.log`、`tmp/flash_m2.log`、`tmp/flash_m2f.log`
 - 基线性能：`docs/perf-element-20261021.md`
 
 ## 备注

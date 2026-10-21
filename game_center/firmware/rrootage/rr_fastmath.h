@@ -1,10 +1,13 @@
-/* rr_fastmath.h — 线段/三角形路径上的宽整数运算，用硬件双精度单元做等价实现。
+/* rr_fastmath.h — 线段/三角形路径上的宽整数运算（方案 C：去 double）。
  *
- * 背景：emit_line_c 原来每条线要 4 次 __divdi3（32 轮软件除法、每次约 300 周期）
- * 加一次 32 轮位循环开方；爆炸帧每帧几百条碎片线，仅这一项就是毫秒级，是
- * "boss 弹幕/爆炸时卡"的直接来源。板上有硬件双精度单元，下面两个函数在
- * 各自文档化的取值范围内与整数实现逐位一致；tests/test_rr_fastmath.c 用
- * 随机输入逐一复核（含边界与退化情形）。
+ * 背景：emit_line_c 每条线要 4 次 64/32 除法加一次 64 位开方；爆炸帧每帧
+ * 几百条碎片线，仅这一项就是毫秒级，是"boss 弹幕/爆炸时卡"的直接来源。
+ * 原实现借硬件双精度单元（fsqrt.d / 硬件 fdiv）绕开 __divdi3 和位循环；
+ * 方案 C 去掉 D 扩展后改回纯整数：d2_isqrt64 走 32 轮位循环，d2_div_d 走
+ * 64/32 整数除法，两者在文档化的取值范围内与原 double 实现逐位一致。
+ * tests/test_rr_fastmath.c 用随机输入逐一复核（含边界与退化情形）。
+ * 代价：RV32 上这两条路径是软件循环（约 160 / 300 周期），M4 需要用释放
+ * 出的逻辑做 sqrt/div 加速器，否则爆炸帧会回退。
  */
 #ifndef RR_FASTMATH_H
 #define RR_FASTMATH_H
@@ -30,24 +33,18 @@ static inline uint64_t rr_isqrt64_ref(uint64_t x);   /* 定义在文件末尾 */
  * 那条路径本来就精确。 */
 static inline uint32_t d2_isqrt64(uint64_t x)
 {
-    uint32_t r;
-    if (x >= ((uint64_t)1 << 54)) return (uint32_t)rr_isqrt64_ref(x);
-    r = (uint32_t)d2_sqrt_d((double)x);
-    while (r && (uint64_t)r * r > x) r--;
-    while ((uint64_t)(r + 1) * (r + 1) <= x) r++;
-    return r;
+    return (uint32_t)rr_isqrt64_ref(x);
 }
 
 /* n/d 向零取整后按 int32 回绕 —— 与原实现 (int32_t)((int64_t)n/d) 完全一致。
- * 要求 n 在 double 里精确、|n| < 2^53、d != 0。
- * 证明：设 v=n/d 为精确有理数、r=fl(v)，则 |r-v| ≤ |v|·2^-53 =
- * (|n|/d)·2^-53 < 1/d；而 v 到截断方向整数的距离 ≥ 1/d，所以不可能跨过
- * 整数边界；v 本身是整数时 IEEE 除法精确返回它。因此 (int64_t)r 与整数
- * 商逐位相同，再转 int32 就是同一个回绕值（近退化三角形的 inv_det 会走到
- * 这里，原实现同样是回绕而不是饱和）。 */
-static inline int32_t d2_div_d(double n, int32_t d)
+ * 原先用 double 做商（|n| < 2^53 时与整数逐位相同），去 D 后改回整数。
+ * d == 0 在原实现里是 inf/nan 的未定义转换；这里显式返回 0，调用方约定
+ * d != 0。整数 64/32 除法在 RV32 上是 libgcc 软件循环（约 300 周期），
+ * M4 的加速器要覆盖它。 */
+static inline int32_t d2_div_d(int64_t n, int32_t d)
 {
-    return (int32_t)(int64_t)(n / (double)d);
+    if (d == 0) return 0;
+    return (int32_t)(n / (int64_t)d);
 }
 
 /* 参考实现（整数版），仅供主机回归比对。 */

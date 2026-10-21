@@ -919,13 +919,13 @@ static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2,
             invkf = (int32_t)(((int64_t)dpf << 16) / Lf);
         }
 #else
-        uxf = d2_div_d((double)dxf * 65536.0, Lf);
-        uyf = d2_div_d((double)dyf * 65536.0, Lf);
+        uxf = d2_div_d((int64_t)dxf * 65536, Lf);
+        uyf = d2_div_d((int64_t)dyf * 65536, Lf);
         /* 必须用除法而不是"乘倒数"：Lf 恰为 D2_PX_FIX 的整数倍时（如 Lf=dpf
            ⇒ kf=65536），两次舍入的乘积会落到 65535.999… 而截断成 65535，
            包围盒随之少 1 像素。除法在整数结果上是精确的（见 rr_fastmath.h）。 */
-        kf = d2_div_d((double)Lf * 65536.0, D2_PX_FIX);
-        invkf = d2_div_d(D2_PX_FIX_65536, Lf);
+        kf = d2_div_d((int64_t)Lf * 65536, D2_PX_FIX);
+        invkf = d2_div_d((int64_t)D2_PX_FIX * 65536, Lf);
 #endif
 #ifdef RR_LINEMATH_CHECK
         {   /* 同一次运行内直接比对整数实现，定位任何一位差异 */
@@ -1024,7 +1024,7 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
 #ifdef RR_LEGACY_LINEMATH
     inv_det = (int32_t)(((int64_t)1 << 32) / detf);
 #else
-    inv_det = d2_div_d(4294967296.0, detf);
+    inv_det = d2_div_d((int64_t)1 << 32, detf);
 #endif
 #ifdef RR_LINEMATH_CHECK
     {

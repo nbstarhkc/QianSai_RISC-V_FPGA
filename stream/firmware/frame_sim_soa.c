@@ -28,8 +28,8 @@ static inline uint32_t bp_tick(void) { return 0u; }
 #endif
 #include <math.h>
 #endif
-/* PERF mode state. Declared before boss_sim.c because setFoeBattery() reads
-   g_perf_program to force the boss's batteries onto a custom BML program. */
+/* PERF mode state. The element-table scene keeps the normal boss/stage/HUD;
+   only the barrage content comes from elem_step()/elem_draw(). */
 int g_perf_mode;
 #ifdef RR_SOA
 /* PERF element scene (stream firmware only). The boss/stage/HUD are the normal
@@ -681,9 +681,9 @@ static void rr_begin_stage(int stg, int md)
     lives = 2; gameOver = 0; shipUsed = 0;
     init_stage_state(stg);
 #ifdef RR_SOA
-    /* PERF: a normal boss stage whose batteries are forced onto the custom
-       BML program for the selected tier. Boss structure, rank, battery layout,
-       movement and HUD are the normal-stage ones. */
+    /* PERF: a normal boss stage. The boss's BML batteries are suppressed
+       below; the element table supplies the barrage. The tier only selects
+       the look (g_perf_look). */
     if (g_perf_mode) {
         if (g_perf_style < 0 || g_perf_style > 4) g_perf_style = 0;
         rr_perf_apply(g_perf_style);
