@@ -62,8 +62,15 @@ static void gc_rumble_send(uint8_t left,uint8_t right) {
       USB_GAMEPAD_RUMBLE_CMD_PACK(GC_RUMBLE_PID,GC_RUMBLE_EP,GC_RUMBLE_DATA1));
   usb_gamepad_write(USB_GAMEPAD_RUMBLE,USB_GAMEPAD_RUMBLE_LEVEL(right,left));
 }
+/* Present means the controller ID still answers; VALID means the last poll
+   actually completed. An unplugged/re-enumerating receiver keeps the ID but
+   clears VALID, and queueing a level then leaves it pending for the next link
+   (the pad buzzes once on reconnect). */
+static int gc_rumble_link_ok(void) {
+  return usb_gamepad_present() && (usb_gamepad_state()&USB_GAMEPAD_VALID);
+}
 void gc_rumble(uint8_t left,uint8_t right) {
-  if(!usb_gamepad_present()) return;
+  if(!gc_rumble_link_ok()) return;
   if(left>GC_RUMBLE_MAX) left=GC_RUMBLE_MAX;
   if(right>GC_RUMBLE_MAX) right=GC_RUMBLE_MAX;
   gc_rum_l=left; gc_rum_r=right; gc_rum_frames=GC_RUMBLE_FRAMES;
@@ -72,11 +79,11 @@ void gc_rumble(uint8_t left,uint8_t right) {
 /* Immediate silence: for the panic key, and for anything that must not leave the
    pad buzzing. */
 void gc_rumble_stop(void) {
-  if(!usb_gamepad_present()) return;
+  if(!gc_rumble_link_ok()) return;
   gc_rum_frames=0; gc_rum_l=0; gc_rum_r=0; gc_rum_release=GC_RUMBLE_RELEASE;
 }
 void gc_rumble_poll(void) {
-  if(!usb_gamepad_present()) { gc_rum_frames=0; gc_rum_release=0; return; }
+  if(!gc_rumble_link_ok()) { gc_rum_frames=0; gc_rum_release=0; return; }
   if(gc_rum_frames) {
     gc_rum_frames--;
     gc_rumble_send(gc_rum_l,gc_rum_r);
@@ -191,15 +198,20 @@ int gc_motion_decode(const uint8_t in[GC_MOTION_TAIL]) {
    direction state in the caller. The A counter is dropped while the link is
    down because re-enumeration resets it in hardware, and a stale latch would
    turn that reset into a phantom confirmation. */
+static void gc_pad_clear_axes(void) {
+  gc_pad_ax=gc_pad_ay=gc_pad_rx=gc_pad_ry=0;
+  gc_pad_rt=gc_pad_lt=0;
+  gc_mot_x=gc_mot_y=0;
+}
 GcPad gc_gamepad(void) {
   GcPad out={0,0,0,0,0,0,0};
-  if(!usb_gamepad_present()) { gc_pad_seen=0; gc_pad_prev_pad=0; return out; }
+  if(!usb_gamepad_present()) { gc_pad_seen=0; gc_pad_prev_pad=0; gc_pad_clear_axes(); return out; }
   uint32_t state=usb_gamepad_state();
   uint16_t buttons=(uint16_t)usb_gamepad_read(USB_GAMEPAD_BUTTONS);
   uint32_t axes=usb_gamepad_read(USB_GAMEPAD_LEFT_AXIS);
   gc_pad_reports=USB_GAMEPAD_STATE_REPORTS(state);
   gc_pad_errors=USB_GAMEPAD_LINK_ERRORS(usb_gamepad_read(USB_GAMEPAD_TRIGGERS));
-  if(!(state&USB_GAMEPAD_VALID)) { gc_pad_seen=0; gc_pad_prev_pad=0; return out; }
+  if(!(state&USB_GAMEPAD_VALID)) { gc_pad_seen=0; gc_pad_prev_pad=0; gc_pad_clear_axes(); return out; }
   uint8_t had=gc_pad_seen;
   uint16_t count=USB_GAMEPAD_A_COUNT(state);
   uint8_t xcount=USB_GAMEPAD_X_COUNT(state);

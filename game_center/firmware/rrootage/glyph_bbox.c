@@ -5,7 +5,7 @@
 
 int main(void)
 {
-    int idx, lts;
+    int lts;
     for (lts = 8; lts <= 12; lts += 2) {
         int gi, worst_lo = 0, worst_hi = 0, worst_w = 0;
         for (gi = 0; gi < 40; gi++) {

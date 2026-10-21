@@ -82,6 +82,21 @@ int main(void) {
   in = poll_bytes(0, 0); assert(in.ax == 0 && in.ay == 0);
   REG(USB_GAMEPAD_LEFT_AXIS) = 0;
   in = poll_bytes(0, 0); assert(in.ax == 0 && in.ay == 0);
+  /* Unplugging must not leave the hub/settings readout on the last stick
+     vector; games get a zeroed out.ax/ay either way, but gc_gamepad_axis_x()
+     is the diagnostic path. */
+  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | (1u << 24);
+  REG(USB_GAMEPAD_LEFT_AXIS) = ((uint32_t)0x40u << 24) | ((uint32_t)0x7Fu << 16);
+  in = poll_bytes(0, 0); assert(in.ax == 254 && gc_gamepad_axis_x() == 254);
+  REG(USB_GAMEPAD_STATE) = 0;
+  in = poll_bytes(0, 0); assert(in.ax == 0 && gc_gamepad_axis_x() == 0 && gc_gamepad_axis_y() == 0);
+  /* A receiver that is enumerated but not VALID (unplugged, re-enumerating)
+     must not queue a stale rumble packet for the next connection. */
+  REG(USB_GAMEPAD_RUMBLE_CMD) = 0x11111111u;
+  REG(USB_GAMEPAD_RUMBLE) = 0x22222222u;
+  gc_rumble(100, 100);
+  assert(REG(USB_GAMEPAD_RUMBLE_CMD) == 0x11111111u);
+  assert(REG(USB_GAMEPAD_RUMBLE) == 0x22222222u);
   gc_reset_input();
   assert(gc_isqrt(0) == 0 && gc_isqrt(1) == 1 && gc_isqrt(0xffffffffu) == 65535);
   for (uint32_t n = 0; n < 100000; n += 13) {

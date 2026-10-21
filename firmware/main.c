@@ -348,6 +348,9 @@ void gc_run_kit(uint32_t *fbin) {
    report(" chit=",B(0x94));report(" cmiss=",B(0x98));
   {extern void rr_perf_report1(const char*)__attribute__((weak));extern void rr_perf_report2(const char*)__attribute__((weak));if(rr_perf_report1)rr_perf_report1("shad");if(rr_perf_report2)rr_perf_report2("body");}
    report(" alive=",live_count());
+   /* Once per phase: prove the O(1) cached count equals the original full scan
+      (same ±48/±32/±24 margins). Costs one scan per 60 frames, not per frame. */
+   report(" lvchk=",(kit_live_count_scan()==kit_live_count())?1u:0u);
    report("  enemies=",count_enemies());
    report("  bullets=",count_bullets());
    report("  drops=",count_drops());

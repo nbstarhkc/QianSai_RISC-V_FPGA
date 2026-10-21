@@ -8,7 +8,7 @@ reg psel=0,penable=0,pwrite=0;
 wire [31:0] prdata;
 wire pready,pslverror;
 wire [3:0] depth_cfg_o; // depth-probe RW slot; this TB leaves it at the reset default
-perf_monitor dut(.*);
+perf_monitor dut(.*, .lat_sum_i(28'h1234567), .lat_n_i(20'h12345), .lat_max_i(12'h456));
 reg running=0;
 reg [31:0] expected[0:31];
 reg [31:0] elapsed=0;
@@ -59,6 +59,9 @@ reg [31:0] before_read;
 initial begin
  repeat(3)@(negedge clk);reset=0;
  apb(0,0,0,value);if(value!==32'h50455231)$fatal(1,"PER1 signature");
+ apb(0,8'h94,0,value);if(value!==32'h01234567)$fatal(1,"lat_sum readback %h",value);
+ apb(0,8'h98,0,value);if(value!==32'h00012345)$fatal(1,"lat_n readback %h",value);
+ apb(0,8'h9c,0,value);if(value!==32'h00000456)$fatal(1,"lat_max readback %h",value);
  check_frozen();
  control(1);
  for(i=0;i<4096;i=i+1)begin

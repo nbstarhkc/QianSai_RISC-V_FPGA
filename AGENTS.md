@@ -1,5 +1,9 @@
 # riscv_hdmi：操作约定与当前状态
 
+更新：2026-10-21 main 合入 bench demo 并通过板上全矩阵：`firmware/bench.c` 可从大厅键盘 `6` 或 START×3 进入；扫描后按 `m` 跑 4 块数 × 5 尺寸 × 固定/随机 = **40 格**。main 仍是 **64 槽环 + 32 位引擎**，bench 的 256 槽/64 位 w2 引擎和 `blit_fill_list` 未合（64 槽下批量会等满环，已改回逐条提交）。main 位流 `8f6af478…`（XLR 48,462/60,800、mem 238/256、core setup +0.079 ns），应用 4,950,156 B；40 格全部 `chk=0`/underflow 0。数据见 `docs/bench-main-20261021.md`、`logs/main_demo_matrix.json`。main 同时含 2026-10-21 审计修复（手柄断链清轴、无 VALID 不排震动、lightning spans、测试台/测试修复）。未写 Flash。
+
+更新：2026-10-20 从 bench 支线合并三项非 demo 优化（**bench demo 未合**）：① `ring_emit_blit` 的 op1..3 只写前 11 个描述符字（11..19 是 affine-only），240 条提交 −7.1%；② `ring_flush_all` 等 `B(0x64)` 完成计数（队列空闲≠完成；修前启动 92/60 帧、战斗 4/1380 帧早返回，修后 0，性能不变）；③ `kit_live_count` 改为在 `draw_world` 的剔除/渲染循环里缓存可见计数（敌人 ±48/弹 ±32/掉落 ±24），`hud_live` 0.55/1.08→0.00 ms，`lvchk` 每 phase 用旧全扫描校验。未合：`bench.c`/bench 入口、mode 7、随机矩形/`&` 地面键、HUD 计时、直方图（这些留在 `bench/system-bench`）。main 未综合、未上板、未写 Flash。
+
 更新：2026-10-19 板上完成：位流 `c0764136…`（XLR 60,721/60,800、core setup +0.698 ns）+ SoA 应用 `df4f0983…`（4,915,252 B）；五款回归全 PASS、Flash 应用+配置逐字节回读一致且 Flash 启动 PASS（8 项自检 0、35 报告、欠载/AXI 0）。风暴 bench `nf_p50=983` 时 `RRL total≈38.4 ms`（bullet 13.4/foe 12.5/engine 14.7/boss 8.3/ringwait 4.2）；手柄接收器本轮不在线（`pst=00100000`）。物理断电冷启动未测。
 更新：2026-10-19（云端 main 修红：`0e8522c` 的探针变量只在 SoA 树定义，stock/`build_fpga_w2.cmd` 与 host `test_rrootage` 链接失败；已把定义移入 `rr_port.c`、补 `RR_HOST_TEST` 的 `gc_rumble` 桩、同步 USB 测试台/主 XML/`start.S` 清零分支。四道门全绿：stock 4,910,332 B、`test_usb` 5/5、`test_game_center` 5 项、`test_rrootage` 160 组合 PASS。**金标准改为 `desc_hash=45eadcdb4d5e9db3 ops=461995446`**（源自 `c078729` 输入/演示模式，非渲染回归）。未综合、未上板）。
 2026-10-18（云端审查：`origin/main` 最新 `c078729` 的 `3a3364a`+`c078729` 两个提交已复核，结论与三个高优先级问题——左摇杆半量程/SoA 密集表未复位/震动 out_busy 卡死——见 `docs/cloud-review-20261018.md`；只记录、未改源码、未上板复测）。

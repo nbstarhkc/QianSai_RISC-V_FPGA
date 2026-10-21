@@ -465,7 +465,7 @@ static void hub_body_text(uint32_t fb) {
     uint32_t c=(uf||ax)?0xfff87171u:0xff22c55eu;
     ui_label(fb,W-24-text_w(s),H-36,s,c);
   }
-  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION",0xff4a566du);
+  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION  STARTx3 BENCH",0xff4a566du);
   /* Live stick vectors (Q8) so an unreported axis is visible immediately.
      RX/RY is the motion channel: a Flydigi pad fuses its six-axis and drives
      the right stick on the Xbox wire, so after the pad is configured for
@@ -532,6 +532,13 @@ static void hub_audit(uint32_t fb) {
   report("  at=",(first_x<<16)|(first_y&0xffffu));
 }
 
+/* Three menu-button presses inside 1.2 s open the system benchmark; keyboard 6
+   is the direct entry. CLINT ticks are 10 ns. */
+#define HUB_BENCH_GAP    40000000u
+#define HUB_BENCH_WINDOW 120000000u
+static uint32_t hub_bench_tap GC_DDR;
+static uint8_t  hub_bench_count GC_DDR;
+
 int gc_run_hub(uint32_t *fbin) {
   uint32_t fb=*fbin;
   if(!hub_stars_done) { hub_stars_init(); hub_stars_done=1; }
@@ -579,6 +586,25 @@ int gc_run_hub(uint32_t *fbin) {
         if(in.rise&GC_LEFT)  gc_motion_adjust(mot_row(),mot_axis(),-1),hub_mot_dirty=1;
         if(in.rise&GC_RIGHT) gc_motion_adjust(mot_row(),mot_axis(),+1),hub_mot_dirty=1;
         if(in.rise&GC_A)     { hub_mot_cell=(mot_row()*2)+(mot_axis()^1); }
+      }
+    } else if(in.ch=='6') {
+      report("bench_entry=",1);
+      gc_run_bench(&fb);
+      hub_preview=-1;
+      gc_reset_input();
+    } else if(in.back) {
+      const uint32_t now=tick();
+      if(!hub_bench_count||(uint32_t)(now-hub_bench_tap)>HUB_BENCH_GAP){
+        hub_bench_count=1;hub_bench_tap=now;
+      } else {
+        hub_bench_count++;
+        if(hub_bench_count>=3){
+          hub_bench_count=0;hub_bench_tap=0;
+          report("bench_entry=",1);
+          gc_run_bench(&fb);
+          hub_preview=-1;
+          gc_reset_input();
+        }
       }
     } else if(in.ch=='v') {
       /* Rumble test key (low level, short): the host side can only count

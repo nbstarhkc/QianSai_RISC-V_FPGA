@@ -313,7 +313,11 @@ static void ring_flush_all(void){
   ring_flushes++; ring_flush_ticks+=tick()-t;
  }
  uint32_t target=r_base+r_submitted,t=tick();
- while(B(0x58)&0x11fu){
+ /* Queue-idle is NOT completion: the DDR fetcher can still have the tail in
+    flight. Wait for the completion counter too, otherwise present() may flip a
+    buffer while its last descriptors are still being written (measured: 92/60
+    frames on launch, 4/1380 in combat before this fix). */
+ while((B(0x58)&0x11fu) || (int32_t)(B(0x64)-target)<0){
   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
   if(tick()-t>200000000u){
    report(" f_tg=",target);report(" f_cp=",B(0x64));report(" f_st=",B(0x58));
@@ -327,12 +331,16 @@ static void ring_flush_all(void){
 }
 /* Descriptor builders (cold, DDR text). The hot blit()/blit_affine() reduce to one call. */
 __attribute__((section(".text.ddr")))
+/* Fill/copy/blend descriptors only differ from affine ones in the first eleven
+   words: words 11..19 land in the DMA's 0x70..0x90 registers (texture size, u/v,
+   du/dv, ru/rv, tint, add), and blit_dma reads those only when cfg_op==4. Leaving
+   stale values there is harmless for op 1..3, so writing the nine words is pure
+   submit cost (measured -7.1% for a 240-command batch). */
 static void ring_emit_blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
                            uint32_t ss,uint32_t ds,uint32_t color,uint32_t key,uint32_t flags){
  uint32_t* s=ring_slot();
  s[0]=op;s[1]=src;s[2]=dst;s[3]=w;s[4]=h;s[5]=ss;s[6]=ds;
  s[7]=color;s[8]=key;s[9]=flags;s[10]=burst_cap;
- s[11]=0;s[12]=0;s[13]=0;s[14]=0;s[15]=0;s[16]=0;s[17]=0;s[18]=0;s[19]=0;
  ring_commit(); blit_cmds++;
  if(!queue_batch)blit_fence();
 }
