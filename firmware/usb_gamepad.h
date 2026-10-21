@@ -73,6 +73,9 @@
 
 /* The upper half of STATE increments on every A rising edge. */
 #define USB_GAMEPAD_A_COUNT(s)  ((uint8_t)(((s) >> 24) & 0xffu))
+/* X has a 2-bit tap counter in the two spare game_state bits (s[15:14]); the
+   software renderer can run at a few fps, so a tap must survive one long frame. */
+#define USB_GAMEPAD_X_COUNT(s)  ((uint8_t)(((s) >> 14) & 0x3u))
 /* The right-axis word carries a single 16-bit axis, so only X has a macro. */
 #define USB_GAMEPAD_AXIS_X(v)   ((int16_t)((v) & 0xffffu))
 

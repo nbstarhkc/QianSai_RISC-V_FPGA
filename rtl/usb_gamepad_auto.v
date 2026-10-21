@@ -55,6 +55,13 @@ module usb_gamepad_auto #(
     reg [2:0] out_tries;
     reg toggle;
     reg [7:0] a_count;
+    /* X taps between CPU polls: the Kit's software renderer can run at a few
+       frames per second, so a normal tap can start and end inside one frame.
+       The A button already has a hardware counter for exactly this; mirror it
+       for X with the two spare bits in game_state so the render toggle can
+       never be lost. 2 bits are enough: one tap changes the value, and four
+       taps between two polls are not a realistic input. */
+    reg [1:0] x_count;
     reg left_q, right_q, up_q, down_q;
     reg [63:0] packet_payload;
     reg [7:0] packet_pid, response_pid;
@@ -67,7 +74,7 @@ module usb_gamepad_auto #(
     wire signed [15:0] new_lx={buffer[7],buffer[6]};
     wire signed [15:0] new_ly={buffer[9],buffer[8]};
     assign debug_state=state;
-    assign game_state={a_count[7:0], state, 2'b0, (valid && buttons[12]),
+    assign game_state={a_count[7:0], state, x_count, (valid && buttons[12]),
                        (valid && down_q), (valid && up_q),
                        (valid && right_q), (valid && left_q), valid};
 
@@ -97,7 +104,7 @@ module usb_gamepad_auto #(
             io_return<=0; delay_return<=0; packet_return<=0;
             millis<=0; ms_div<=0; wake_ms<=0; packet_start<=0; next_poll<=0; last_good<=0;
             value<=0; control<=32'he8; enum_step<=0; config_value<=1; address<=0;
-            retries<=0; failures<=0; toggle<=0; a_count<=0; configured<=0;
+            retries<=0; failures<=0; toggle<=0; a_count<=0; x_count<=0; configured<=0;
             out_busy<=0; out_ack<=0; out_ok<=0; out_fail<=0; out_tries<=0;
             reports<=0; errors<=0; packet_payload<=0; packet_pid<=0; response_pid<=0;
             packet_in<=0; packet_data1<=0; packet_ok<=0; packet_ep<=0;
@@ -180,6 +187,9 @@ module usb_gamepad_auto #(
                             rx<={buffer[11],buffer[10]}; ry<={buffer[13],buffer[12]};
                             lt<=buffer[4]; rt<=buffer[5];
                             if(buffer[3][4] && !buttons[12]) a_count<=a_count+1'b1;
+                            /* buttons is the PREVIOUS value here (non-blocking),
+                               so buttons[14] is the old X bit: a clean edge. */
+                            if(buffer[3][6] && !buttons[14]) x_count<=x_count+2'd1;
                             left_q<=buffer[2][2] || new_lx < (left_q ? -16'sd4096 : -16'sd8192);
                             right_q<=buffer[2][3] || new_lx > (right_q ? 16'sd4096 : 16'sd8192);
                             up_q<=buffer[2][0] || new_ly > (up_q ? 16'sd4096 : 16'sd8192);

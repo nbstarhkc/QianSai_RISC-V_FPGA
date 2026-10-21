@@ -121,6 +121,10 @@ void handle_input(void){
    if(gp.rise&(GC_RIGHT|GC_DOWN))kit_input('d');
  }
  if(gp.rise&GC_A)kit_input('f');
+ /* Gamepad X: the same action as the 't' key - switch between the CPU
+    software renderer and the BitBlt engine mid-game.  The HUD already shows
+    which backend is live and the last measured fps for each. */
+ if(gp.rise&GC_X){ sw_mode=!sw_mode; report(" sw=",sw_mode); }
  /* The Kit only hands the display back to the launcher from its own main menu,
     and that path is the Q key handler, not kit_input(): kit_input('q') in
     K_MAIN is a no-op, which is why the gamepad could never leave the Kit. */
