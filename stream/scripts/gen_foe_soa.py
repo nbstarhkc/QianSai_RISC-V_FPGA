@@ -301,6 +301,92 @@ static inline int sp_make_words(float x, float y, float size, int d, int cnt,
     return 1;
 }
 
+/* ---- M1 fixed-point hot draw: screen map + precomputed scale ------------
+   K = D2_PX / FIELD_SCREEN_RATIO. sx = 320 + wx*K, sy = 240 + wy*K (wy is
+   already the signed world y). Only the float path's stepwise rounding can
+   differ, at most +-1 px; the round-half-away-from-zero rule is preserved.
+   sc_fix/inv_fix are computed once when a bullet is created, never per draw. */
+#define SP_K_Q32 ((int32_t)16590342)   /* round(38.6274/10000 * 2^32) */
+static inline int sp_scale_fix(float size, int type, int ci,
+                               int32_t* scf, int32_t* invf)
+{
+    const D2Cell* c;
+    float sc;
+    if (type < 0 || type > 7) return 2;
+    ci &= 3;
+    c = sp_cell(type, ci);
+    if (!c) return 2;
+    if (size == 0.0f) return 2;
+    sc = size / c->nominal;
+    if (sc == 0.0f) return 2;
+    if (sc > 8.0f || sc < -8.0f || (sc > -0.125f && sc < 0.125f)) return 0;
+    if (c->w < 1 || c->w > 64 || c->h < 1 || c->h > 64) return 0;
+    if (c->addr & 3u) return 0;
+    *scf = (int32_t)(sc * 65536.0f);
+    *invf = (int32_t)(65536.0f / sc);
+    return 1;
+}
+static inline int sp_make_words_fx(int wx, int wy, int32_t sc_fix, int32_t inv_fix,
+                                   int d, int cnt, int type, int ci, uint32_t* out)
+{
+    int64_t sxq = ((int64_t)320 << 16) + (((int64_t)wx * SP_K_Q32) >> 16);
+    int64_t syq = ((int64_t)240 << 16) + (((int64_t)wy * SP_K_Q32) >> 16);
+    const D2Cell* c;
+    int ang, cx, cy;
+    ci &= 3;
+    switch (type) {
+    case 0: case 2: case 5: ang = d & 1023; break;
+    case 1: ang = (cnt * 23) & 1023; break;
+    case 3: ang = (cnt * 37) & 1023; break;
+    case 4: ang = (cnt * 53) & 1023; break;
+    default: ang = (cnt * 13) & 1023; break;
+    }
+    if (type < 0 || type > 7) return 2;
+    c = sp_cell(type, ci);
+    if (!c) return 2;
+    if (c->w < 1 || c->w > 64 || c->h < 1 || c->h > 64) return 0;
+    if (c->addr & 3u) return 0;
+    cx = sxq >= 0 ? (int)((sxq + 32768) >> 16) : -(int)(((-sxq) + 32768) >> 16);
+    cy = syq >= 0 ? (int)((syq + 32768) >> 16) : -(int)(((-syq) + 32768) >> 16);
+    out[0] = ((uint32_t)(uint16_t)cy << 16) | (uint32_t)(uint16_t)cx;
+    out[1] = (uint32_t)sc_fix;
+    out[2] = (uint32_t)inv_fix;
+    out[3] = (255u << 15) | ((uint32_t)((type * 4 + ci) & 31) << 10)
+           | (uint32_t)(ang & 1023);
+    return 1;
+}
+
+/* ---- M2: normal-stage draw via the fixed path ---------------------------
+   The bullet's size/cell pair repeats across the pool, so a 64-slot
+   direct-mapped cache turns the two per-bullet float divisions into one
+   key compare. A miss computes the exact same float sc/inv as before and
+   evicts; correctness never depends on a hit. Key = size bits ^ cell hash. */
+#define SP_SC_CACHE 64
+static int32_t  sp_cs[SP_SC_CACHE], sp_cinv[SP_SC_CACHE];
+static uint32_t sp_ckey[SP_SC_CACHE];
+static inline int sp_make_words_c(int wx, int wy, float size,
+                                  int d, int cnt, int type, int ci, uint32_t* out)
+{
+    union { float f; uint32_t u; } u;
+    uint32_t key, h;
+    int32_t sc, inv;
+    int r;
+    u.f = size;
+    key = (u.u ^ ((uint32_t)(((type & 7) * 4 + (ci & 3))) * 0x9e3779b1u)) | 1u;
+    h = (key ^ (key >> 15)) & (SP_SC_CACHE - 1);
+    if (sp_ckey[h] != key) {
+        r = sp_scale_fix(size, type, ci, &sc, &inv);
+        if (r != 1) return r;
+        sp_ckey[h] = key;
+        sp_cs[h] = sc;
+        sp_cinv[h] = inv;
+    } else {
+        sc = sp_cs[h];
+        inv = sp_cinv[h];
+    }
+    return sp_make_words_fx(wx, wy, sc, inv, d, cnt, type, ci, out);
+}
+
 int foe_live_count(void) { return (int)foe_n_live; }
 /* HUD：本帧数量最多的弹形状的 cell 尺寸（普通关卡弹型混装时给"多数派"）。 */
 int foe_dominant_cell(int* w, int* h)
@@ -423,15 +509,13 @@ void foe_draw_bullets(void)
               } }
             { extern int g_probe_samecell;
               if (g_probe_samecell) {
-                  r = sp_make_words((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
-                                    -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
-                                    0.36f, a, ds[i].cnt, 3, 0, &sp_rec[4 * n]);
+                  r = sp_make_words_c(ds[i].x, ds[i].y, 0.36f,
+                                      a, ds[i].cnt, 3, 0, &sp_rec[4 * n]);
                   if (r == 1) n++;
                   continue;
               } }
-            r = sp_make_words((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
-                              -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
-                              dsz, a, ds[i].cnt, shp, col, &sp_rec[4 * n]);
+            r = sp_make_words_c(ds[i].x, ds[i].y, dsz,
+                                a, ds[i].cnt, shp, col, &sp_rec[4 * n]);
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
                 d2_shape((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
@@ -505,9 +589,10 @@ ELEM = r'''
    The boss/stage/player/HUD stay the normal ones; only the barrage content is
    this table. No BulletML, no foe-pool scan, no get_deg in the draw path:
    update = x+=vx; y+=vy; draw = 4-word record -> op9 ring. */
-#define ELEM_MAX 4096
-typedef struct { int x,y,vx,vy; int16_t ang; uint16_t cnt; float size;
-                 unsigned char shape,col,pad[2]; } Elem;
+#define ELEM_MAX 2048
+typedef struct { int x,y,vx,vy; int16_t ang; uint16_t cnt;
+                 int32_t sc_fix, inv_fix;
+                 unsigned char shape,col,fx_ok,pad; } Elem;
 static Elem el[ELEM_MAX];
 static int el_n, el_target=900, el_pattern=0, el_ang=0, el_auto_t=0, el_bench=0;
 static float el_size=0.4f;
@@ -561,7 +646,9 @@ static void elem_add(int ox,int oy)
     vx=(c*spd)>>8; vy=(s*spd)>>8;
     e=&el[el_n++];
     e->x=ox; e->y=oy; e->vx=vx; e->vy=vy; e->ang=(int16_t)ang;
-    e->cnt=0; e->size=el_size; e->shape=0; e->col=(unsigned char)(el_tick&3);
+    e->cnt=0; e->shape=0; e->col=(unsigned char)(el_tick&3);
+    e->fx_ok = (unsigned char)(sp_scale_fix(el_size, 0, (int)e->col,
+                                            &e->sc_fix, &e->inv_fix) == 1);
 }
 void elem_step(int ox,int oy)
 {
@@ -591,10 +678,10 @@ void elem_draw(void)
     for (i=0;i<el_n;i++) {
         uint32_t w[4];
         Elem* e=&el[i];
-        int r=sp_make_words((float)e->x/(float)FIELD_SCREEN_RATIO,
-                            -(float)e->y/(float)FIELD_SCREEN_RATIO,
-                            e->size, e->ang, (int)e->cnt,
-                            (int)e->shape, (int)e->col, w);
+        int r;
+        if (!e->fx_ok) continue;
+        r=sp_make_words_fx(e->x, e->y, e->sc_fix, e->inv_fix,
+                           e->ang, (int)e->cnt, (int)e->shape, (int)e->col, w);
         if (r==1) sp_emit_words(w);
     }
     sp_flush();

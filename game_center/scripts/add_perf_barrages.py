@@ -1,4 +1,4 @@
-"""Append the PERF tier programs to the rRootage barrage blob.
+"""Synchronise the rRootage barrage blob/table from the pristine base.
 
 The first 68 entries are the original rRootage programs and must keep their
 offsets.  The new programs are appended under mode "perf"; that name is not in
@@ -17,11 +17,7 @@ ASSETS = ROOT / 'game_center/assets/rrootage'
 BLOB = ASSETS / 'barrage.bin'
 BASE = ASSETS / 'barrage.base.bin'
 TABLE = ROOT / 'game_center/firmware/rrootage/barrage_table.h'
-PERF = [
-    ('perf', 0, 't0_ring.xml', ASSETS / 'perf_bml/t0_ring.bml'),
-    ('perf', 1, 't2_ring_rot.xml', ASSETS / 'perf_bml/t2_ring_rot.bml'),
-    ('perf', 2, 't4_split.xml', ASSETS / 'perf_bml/t4_split.bml'),
-]
+PERF = []  # Plan C: the element-table scene replaced the BML tier scene.
 ENTRY = re.compile(r'\{"([^"]*)",(\d+),"([^"]*)",(\d+)u,(\d+)u\}')
 
 

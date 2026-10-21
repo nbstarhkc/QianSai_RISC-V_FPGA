@@ -157,16 +157,15 @@ void rr_bench_start(void)
  * 和外观变量因此是隔离的。
  *
  * 弹的生成、运动、出屏消失全部由 BML + foe_move_all 负责，和正常关卡一致。 */
-int g_perf_program = -1;    /* forced barrage index; -1 = normal stage */
 int g_perf_look;            /* 0=off 1=4-color cycle 2=shape/size mix */
 unsigned g_perf_look_n;     /* per-frame drawn-bullet counter (pool order) */
-typedef struct { const char* name; int program; int look_mode; } PerfTier;
+typedef struct { const char* name; int look_mode; } PerfTier;
 static const PerfTier perf_tiers[5] = {
-    { "T0 RING",  68, 0 },
-    { "T1 COLOR", 68, 1 },
-    { "T2 ROT",   69, 0 },
-    { "T3 MIX",   69, 2 },
-    { "T4 SPLIT", 70, 0 },
+    { "T0 RING",  0 },
+    { "T1 COLOR", 1 },
+    { "T2 ROT",   0 },
+    { "T3 MIX",   2 },
+    { "T4 SPLIT", 0 },
 };
 const char* rr_perf_tier_name(int tier)
 {
@@ -176,13 +175,11 @@ const char* rr_perf_tier_name(int tier)
 void rr_perf_apply(int tier)
 {
     if (tier < 0) {
-        g_perf_program = -1;
         g_perf_look = 0;
         g_perf_look_n = 0;
         return;
     }
     if (tier > 4) tier = 4;
-    g_perf_program = perf_tiers[tier].program;
     g_perf_look = perf_tiers[tier].look_mode;
     g_perf_look_n = 0;
 }

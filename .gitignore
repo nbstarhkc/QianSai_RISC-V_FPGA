@@ -92,3 +92,6 @@ __pycache__/
 stream/work_syn_w2/
 stream/work_syn_exp/
 stream/work_pnr_w2/
+
+# --- Plan C run lock (per-host, not part of the repo) ---
+docs/plan-c/.lock
