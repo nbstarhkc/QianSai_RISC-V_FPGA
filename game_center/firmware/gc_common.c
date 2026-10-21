@@ -13,6 +13,7 @@ static uint32_t gc_uart_count GC_DDR;
 /* FPGA USB gamepad: the autonomous host keeps its own 16-bit A-press counter,
    so a short press that starts and ends between polls still fires once. */
 static uint16_t gc_pad_acnt GC_DDR;
+static uint8_t  gc_pad_xcnt GC_DDR;
 static uint8_t  gc_pad_seen GC_DDR;
 static uint16_t gc_pad_prev_btn GC_DDR;
 static uint8_t  gc_pad_prev_pad GC_DDR;
@@ -183,7 +184,8 @@ int gc_motion_decode(const uint8_t in[GC_MOTION_TAIL]) {
 /* One APB snapshot read per rendered frame. Maps the receiver onto the same
    bit language the keyboard uses:
      A            -> GC_A  (confirm / fire)
-     B and X      -> GC_B  (secondary / pause / mode)
+     B            -> GC_B  (secondary / pause / mode)
+     X            -> GC_X  (SURVIVOR render-backend toggle)
      Start, Back  -> back  (the Q / ESC action, rising edge only)
    A missing or disconnected receiver reports nothing, which also clears held
    direction state in the caller. The A counter is dropped while the link is
@@ -200,15 +202,20 @@ GcPad gc_gamepad(void) {
   if(!(state&USB_GAMEPAD_VALID)) { gc_pad_seen=0; gc_pad_prev_pad=0; return out; }
   uint8_t had=gc_pad_seen;
   uint16_t count=USB_GAMEPAD_A_COUNT(state);
+  uint8_t xcount=USB_GAMEPAD_X_COUNT(state);
   uint16_t rising=had ? (uint16_t)(buttons&~gc_pad_prev_btn) : 0;
   if(had&&count!=gc_pad_acnt) out.rise|=GC_A;   /* counter never skips a tap */
-  gc_pad_acnt=count; gc_pad_prev_btn=buttons; gc_pad_seen=1;
+  /* X: same idea. The Kit can be rendering at 3-5 fps in software mode, so a
+     tap sampled only through the held bits is routinely lost. */
+  if(had&&xcount!=gc_pad_xcnt) out.rise|=GC_X;
+  gc_pad_acnt=count; gc_pad_xcnt=xcount; gc_pad_prev_btn=buttons; gc_pad_seen=1;
   if(state&USB_GAMEPAD_LEFT)  out.pad|=GC_LEFT;
   if(state&USB_GAMEPAD_RIGHT) out.pad|=GC_RIGHT;
   if(state&USB_GAMEPAD_UP)    out.pad|=GC_UP;
   if(state&USB_GAMEPAD_DOWN)  out.pad|=GC_DOWN;
   if(state&USB_GAMEPAD_A_HELD) out.pad|=GC_A;
-  if(buttons&(USB_GAMEPAD_BTN_B|USB_GAMEPAD_BTN_X)) out.pad|=GC_B;
+  if(buttons&USB_GAMEPAD_BTN_B) out.pad|=GC_B;
+  if(buttons&USB_GAMEPAD_BTN_X) out.pad|=GC_X;   /* SURVIVOR 软/硬渲染切换 */
   if(buttons&USB_GAMEPAD_BTN_Y) out.pad|=GC_Y;   /* rRootage 演示模式切换 */
   /* Analogue left stick. The hardware already applies hysteresis for the
      digital direction bits; the vector needs its own dead zone so a resting
