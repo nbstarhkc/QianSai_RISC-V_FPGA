@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 03:03（定时任务轮次）
+更新：2026-10-22 04:02（定时任务轮次）
 阶段：M3 — BML 梯度去 double（进行中）
-下一动作：板端固定 seed 的 BML 关卡片段对拍（待 UART）；并清 `bml_vm.c` 里
-`rr_wide`（double）的剩余小整数用法。
+下一动作：M4 — SoC 去 D（FPEXT=0）的配置生成与资源报告；板端固定 seed
+对拍仍待 UART。
 
 ## 已完成
 
@@ -83,6 +83,14 @@
   - 固件 4,951,004 B，sha256
     `f72dc2bee29137abf5521e6ea5dbc79db49e0a3450e120bcad6487cc08880886`，
     烧写回读一致（`logs/flash_20261022_030249`）。
+- M3 第二片：BML 里最后 6 处 double 乘法
+  - `dir*term` / `bml_number*term` / `val*term` 原来经 `(rr_wide)`（板端 double）
+    再截断；改成 `int64 * int64` 精确乘。旧 double 在 dir≈2^56 时只有 53 位
+    有效，乘 term 后会丢低位；整数路径与 PC 的精确语义一致；
+  - 板端 BML 的 `rr_wide` 现在只剩 PC 分支与注释，板端不再有这些 double；
+  - 固件 4,950,812 B，sha256
+    `e0faf0f45b5d79bf03a34670ed0d5659ae6010b5688ede20e9bcd310f63a6d08`，
+    烧写回读一致（`logs/flash_20261022_040120`）。
 
 ## 待用户验证
 

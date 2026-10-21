@@ -697,7 +697,7 @@ static void bml_run_change_direction(BmlImpl* im)
         if (type == BML_T_sequence) {
             im->cold->cd.firstX = im->actTurn; im->cold->cd.lastX = finalTurn;
             im->cold->cd.firstY = dirFirst;
-            im->cold->cd.lastY = dirFirst + (fix_t)((rr_wide)dir * term);
+            im->cold->cd.lastY = dirFirst + (fix_t)(dir * (fix_t)term);
         } else {
             fix_t sp1 = dir - dirFirst;
             fix_t sp2 = (sp1 > 0) ? sp1 - 360 * FIX_ONE : sp1 + 360 * FIX_ONE;
@@ -722,7 +722,7 @@ static void bml_run_change_speed(BmlImpl* im)
     if (type != BML_T_sequence) {
         spd = bml_get_speed(im, spdNode);
     } else {
-        spd = (fix_t)((rr_wide)bml_number(im, spdNode) * term)
+        spd = (fix_t)(bml_number(im, spdNode) * (fix_t)term)
               + im->runner->get_bullet_speed(im->runner);
     }
     im->cold->cs.firstX = im->actTurn;
@@ -750,7 +750,7 @@ static void bml_run_accel(BmlImpl* im)
             fix_t val = bml_number(im, vnode);
             int typ = p->nodes[vnode].type;
             fix_t finalSpd;
-            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
+            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)(val * (fix_t)term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
             im->cold->ax.firstX = im->actTurn; im->cold->ax.lastX = finalTurn;
@@ -765,7 +765,7 @@ static void bml_run_accel(BmlImpl* im)
             fix_t val = -bml_number(im, hnode);
             int typ = p->nodes[hnode].type;
             fix_t finalSpd;
-            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
+            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)(val * (fix_t)term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
             im->cold->ay.firstX = im->actTurn; im->cold->ay.lastX = finalTurn;
@@ -781,7 +781,7 @@ static void bml_run_accel(BmlImpl* im)
             fix_t val = bml_number(im, hnode);
             int typ = p->nodes[hnode].type;
             fix_t finalSpd;
-            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
+            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)(val * (fix_t)term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
             im->cold->ax.firstX = im->actTurn; im->cold->ax.lastX = finalTurn;
@@ -796,7 +796,7 @@ static void bml_run_accel(BmlImpl* im)
             fix_t val = bml_number(im, vnode);
             int typ = p->nodes[vnode].type;
             fix_t finalSpd;
-            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)((rr_wide)val * term);
+            if (typ == BML_T_sequence) finalSpd = firstSpd + (fix_t)(val * (fix_t)term);
             else if (typ == BML_T_relative) finalSpd = firstSpd + val;
             else finalSpd = val;
             im->cold->ay.firstX = im->actTurn; im->cold->ay.lastX = finalTurn;
