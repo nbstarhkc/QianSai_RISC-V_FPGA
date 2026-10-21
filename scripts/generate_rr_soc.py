@@ -39,7 +39,7 @@ def main():
     settings.parent.mkdir(parents=True)
     conf = json.loads((ROOT/'ip/soc/settings.json').read_text(encoding='utf-8'))
     conf['conf']['FPU'] = "1'b1"
-    conf['conf']['FPEXT'] = "1'b1"
+    conf['conf']['FPEXT'] = "1'b0"
     conf['conf']['BARREL_SHIFTER'] = "1'b1"
     conf['conf']['OCRSize'] = str(args.ocr_kib*1024)
     conf['conf']['ICacheSize'] = str(args.icache_kib*1024)

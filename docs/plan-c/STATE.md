@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 04:02（定时任务轮次）
-阶段：M3 — BML 梯度去 double（进行中）
-下一动作：M4 — SoC 去 D（FPEXT=0）的配置生成与资源报告；板端固定 seed
-对拍仍待 UART。
+更新：2026-10-22 04:25（定时任务轮次）
+阶段：M4 — SoC 去 D 评估（进行中）
+下一动作：清掉剩余 double（Boss 的 Q()/printf 的 %f/帧统计），让 F-only
+固件能链接；板端固定 seed 对拍仍待 UART。
 
 ## 已完成
 
@@ -91,6 +91,16 @@
   - 固件 4,950,812 B，sha256
     `e0faf0f45b5d79bf03a34670ed0d5659ae6010b5688ede20e9bcd310f63a6d08`，
     烧写回读一致（`logs/flash_20261022_040120`）。
+- M4 第一探针：F-only（FPEXT=0）
+  - `scripts/generate_rr_soc.py` 改成 FPEXT=0，用 Efinity IPM 生成了官方
+    F-only SoC 候选：`logs/rr_soc_f_only`（GenerateIP ok，netlist 仍含
+    `FpuCore`，即 F 在、D 不在）；
+  - 把 `ip/soc/settings.json` 临时切 FPEXT=0 后，固件按 `rv32imf/ilp32f`
+    编译，但链接 **超 8704 B**：剩余 double（Boss 的 `Q((double))`、
+    `printf("%f")`、帧统计）在 F-only 下走 libgcc 软双精度，代码体积直接
+    吃掉了 5 MB 窗口余量；
+  - 结论：**F-only 的前置条件是先把应用里剩余 double 清零**，不是只改 SoC；
+    settings 已恢复 FPEXT=1，避免主树构建被破坏。
 
 ## 待用户验证
 
