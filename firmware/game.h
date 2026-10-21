@@ -78,6 +78,10 @@ void fail(uint32_t code);
 void send_frame(void);
 void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
           uint32_t ss,uint32_t ds,uint32_t color,uint32_t key,uint32_t flags);
+/* Compact fill list: one CPU call writes a batch of FILL descriptors into the
+ * DDR command ring. Entries are 8 B: x,y (u16), w,h (u8), pad. `base` is the
+ * panel's top-left pixel (fb + y0*stride + x0*4); dst = base + y*stride + x*4. */
+typedef struct { uint16_t x, y; uint8_t w, h, pad[2]; } BlitRect;
 void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t c);
 uint32_t present(uint32_t fb);
 void present_wait(void);
@@ -153,6 +157,8 @@ extern uint32_t gc_hold_request;
 void gc_hold_for_capture(uint32_t fb);
 /* --- game_center/firmware: ported games + launcher --- */
 int  gc_run_hub(uint32_t *fb);
+/* System benchmark: launcher START x3 or keyboard '6'. */
+void gc_run_bench(uint32_t *fb);
 void gc_run_shmup(uint32_t *fb);
 void gc_run_qb(uint32_t *fb);
 void gc_run_ecs(uint32_t *fb);
