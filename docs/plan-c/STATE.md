@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 01:03（定时任务轮次）
+更新：2026-10-22 01:10（用户交互轮次）
 阶段：M2 — 普通关卡绘制/几何（进行中）
-下一动作：`d2_shape` 的 w2s 定点化 + `emit_cell`/Boss 几何（屏幕坐标 Q16）。
-scale 除法缓存已落（本条已完成）。
+下一动作：`emit_cell`（标题/回退）与 `emit_cell_rs`/`d2_line` 的剩余 float；随后 M3。
+`d2_shape`/Boss/激光/自机/星形的屏幕映射已改 Q16（本条已完成）。
 
 ## 已完成
 
@@ -51,6 +51,15 @@ scale 除法缓存已落（本条已完成）。
   - 数值与旧路径逐位相同（同一 float 表达式）；固件 4,963,340 B，sha256
     `6eeb20a97c5970a8b61c8534584dfcd79990ad372e9bdce3db376a121c058480`，
     烧写回读一致（`logs/flash_20261022_010245`）。
+- M2 第五片：世界→屏幕改 Q16（`draw2_sim.c`）
+  - 新增 `w2sx_q/w2sy_q`（z==0 走 1，z!=0 的透视比也是整数），
+    `emit_cell_ang` 的屏幕坐标参数改成 s16.16；d2_shape、d2_laser、
+    d2_ship_shape、d2_shot、d2_star、d2_core 全部改传 Q16；
+  - 宿主 A/B（`scripts/perf/check_shape_fx.py`，50 万组）：屏幕像素 0.105%
+    差 1 px，无 >1 px；
+  - 固件 4,964,108 B，sha256
+    `e1abe1687f5200959ceb48929f0008523ce16362a333927c3b72c4028d63f11e`，
+    烧写回读一致（`logs/flash_20261022_010858`）。
 
 ## 待用户验证
 
@@ -75,8 +84,8 @@ scale 除法缓存已落（本条已完成）。
 ## 证据
 
 - `docs/plan-c/M0-baseline.md`、`M1-fixedpoint.md`
-- `scripts/perf/check_sp_fix.py`、`check_frag_fx.py`（宿主 A/B）
-- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/build_m2e2.log`、`tmp/flash_*.log`
+- `scripts/perf/check_sp_fix.py`、`check_frag_fx.py`、`check_shape_fx.py`（宿主 A/B）
+- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/build_m2e2.log`、`tmp/build_m2f2.log`、`tmp/flash_*.log`
 - 基线性能：`docs/perf-element-20261021.md`
 
 ## 备注

@@ -705,7 +705,7 @@ static void emit_cell_rs(const char* name, float sx, float sy, float rot_deg, fl
  * 全程整数（矩阵 s16.16）：正变换查表 × scale，反变换有解析解
  * （M = R(θ)·s 时 det = s²、M⁻¹ = R(θ)/s），所以只需要 1 次浮点除法算 1/s、
  * 几次 float→int；不再有每命令 ~35 次的软浮点库调用。 */
-static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float scale,
+static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, float scale,
                           int alpha, int afop)
 {
     int cx, cy, sc_fix, inv_fix;
@@ -718,7 +718,8 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
     if (!c || scale == 0.0f) return;
     g_n_ec++;
     if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放退回浮点路径 */
-        emit_cell(c, sx, sy, d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
+        emit_cell(c, (float)sxq * (1.0f / 65536.0f), (float)syq * (1.0f / 65536.0f),
+                  d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
                   d2_sinf(ang) * scale, d2_cosf(ang) * scale, alpha, afop, -1);
         return;
     }
@@ -758,8 +759,8 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
             c_ia=ia; c_ib=ib; c_ic=ic; c_id=id; c_inv=inv_fix;
         }
     }
-    cx = (int)(sx + (sx < 0 ? -0.5f : 0.5f));
-    cy = (int)(sy + (sy < 0 ? -0.5f : 0.5f));
+    cx = sxq >= 0 ? (int)((sxq + 32768) >> 16) : -(int)(((-sxq) + 32768) >> 16);
+    cy = syq >= 0 ? (int)((syq + 32768) >> 16) : -(int)(((-syq) + 32768) >> 16);
     {   int px, py;
         px = cx + ((a * (-c->ax) + b * (-c->ay)) >> 16);
         py = cy + ((cc * (-c->ax) + d * (-c->ay)) >> 16);
@@ -813,6 +814,28 @@ static void emit_cell_ang(const D2Cell* c, float sx, float sy, int ang, float sc
  * 每次投影的浮点库调用砍掉三分之一。 */
 static inline float w2sx(float x, float z) { return 320.0f + x * D2_PX * (z == 0.0f ? 1.0f : 15.0f / (15.0f - z)); }
 static inline float w2sy(float y, float z) { return 240.0f - y * D2_PX * (z == 0.0f ? 1.0f : 15.0f / (15.0f - z)); }
+/* Q16 版本（方案 C）：与上面同式，z==0 走 1.0；z!=0 的透视比也是整数。 */
+static inline int32_t w2s_ratio_q(float z)
+{
+    int32_t zq, den;
+    if (z == 0.0f) return 65536;
+    zq = (int32_t)(z * 65536.0f);
+    den = (15 << 16) - zq;
+    if (den <= 0) return 0x40000000;             /* 原版得到 inf/NaN，最终被剔除 */
+    return (int32_t)(((int64_t)15 << 32) / den);
+}
+static inline int32_t w2sx_q(float x, float z)
+{
+    int32_t rq = w2s_ratio_q(z);
+    if (rq == 0x40000000) return rq;
+    return (320 << 16) + mul16(mul16((int32_t)(x * 65536.0f), D2_PX_FIX), rq);
+}
+static inline int32_t w2sy_q(float y, float z)
+{
+    int32_t rq = w2s_ratio_q(z);
+    if (rq == 0x40000000) return rq;
+    return (240 << 16) - mul16(mul16((int32_t)(y * 65536.0f), D2_PX_FIX), rq);
+}
 
 /* ---------------- screen.c 的原语 ---------------- */
 #define LINE_SPLIT_PX  48.0f    /* 每段最多这么长（屏幕像素） */
@@ -1086,29 +1109,29 @@ void d2_star(int f, float x, float y, float z, int r, int g, int b, float size)
 {
     /* screen.c: drawStar —— 贴 star/smoke 的四边形，size 是半边长（世界单位） */
     const D2Cell* c = g_star_c[f ? 1 : 0];
-    float sx = w2sx(x, z), sy = w2sy(y, z);
+    int32_t sxq = w2sx_q(x, z), syq = w2sy_q(y, z);
     float scale;
     int alpha;
     if (!c) return;
     scale = (2.0f * size) / c->nominal;        /* cell nominal 是四边形跨度 */
     alpha = (r > 255 ? 255 : (r < 0 ? 0 : r)); /* 原版用 (r,g,b)=(df,df,df) */
     (void)g; (void)b;
-    emit_cell_ang(c, sx, sy, 0, scale, alpha, AF_ADD);
+    emit_cell_ang(c, sxq, syq, 0, scale, alpha, AF_ADD);
 }
 
 void d2_core(float x, float y, int cnt, int r, int g, int b)
 {
     /* screen.c: drawCore —— 中心方块 + 四环；环按 cnt 自转/摆动，颜色随受击态 */
-    float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);
+    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
     int i;
     int dmg = !(r == 240 && g == 240 && b == 120);
-    emit_cell_ang(g_core_c[dmg ? 1 : 0], sx, sy, 0, 1.0f, 255, AF_ADD);
+    emit_cell_ang(g_core_c[dmg ? 1 : 0], sxq, syq, 0, 1.0f, 255, AF_ADD);
     for (i = 0; i < 4; i++) {
-        float cy = sy + (0.5f - 0.2f * i) * D2_PX;      /* 原版 cy = y - CORE_HEIGHT*2.5 + i*CORE_HEIGHT */
+        int32_t cyq = syq + (int32_t)((0.5f - 0.2f * i) * D2_PX * 65536.0f);
         int d1 = (cnt * (4 + i)) & 1023;
         int d2v = (sctbl_shared((cnt * (5 + i)) & 1023) / 4) & 1023;
         int frame = (d2v / 256) % 4;
-        emit_cell_ang(g_ring_c[frame][dmg ? 1 : 0], sx, cy, d1, 1.0f, 255, AF_ADD);
+        emit_cell_ang(g_ring_c[frame][dmg ? 1 : 0], sxq, cyq, d1, 1.0f, 255, AF_ADD);
     }
 }
 
@@ -1120,7 +1143,8 @@ void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorI
     /* 与 Python 合成器一致：cell 名 = bullet_t{shape}_c{color%4}，scale = size/0.36。
      * colorIdx 直接来自游戏层（foe.cc 的 bulletColor 下标），不再从 RGB 反推。 */
     const D2Cell* c;
-    float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);
+    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
+    int sx = sxq >> 16, sy = syq >> 16;
     int ci = (colorIdx & 3);
     int ang;
     /* 角度本来就只有 1024 档（游戏的角度单位），直接算整数下标查表 */
@@ -1146,7 +1170,7 @@ void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorI
         if (sx < -pad || sx > (float)FB_W + pad || sy < -pad || sy > (float)FB_H + pad) return;
 #ifdef RR_MM_DIAG   /* dump 诊断（默认关） */
 #endif
-        emit_cell_ang(c, sx, sy, ang, sc, 255, D2_BULLET_AFOP);
+        emit_cell_ang(c, sxq, syq, ang, sc, 255, D2_BULLET_AFOP);
     }
 }
 
@@ -1159,19 +1183,19 @@ void d2_laser(float x, float y, float width, float height,
               int c0, int c1, int c2, int c3, int cnt, int t)
 {
     int h = (c0 / 32) % 8;
-    float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);
+    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
     (void)width; (void)height; (void)c1; (void)c2; (void)c3; (void)cnt;
-    emit_cell_ang(g_laser_c[t % 3][h], sx, sy, 0, 1.0f, 255, AF_ADD);
+    emit_cell_ang(g_laser_c[t % 3][h], sxq, syq, 0, 1.0f, 255, AF_ADD);
 }
 
 void d2_ship_shape(float x, float y, float d, int inv)
 {
-    float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);
-    if (inv) { emit_cell_ang(g_ship_inv_c, sx, sy, 0, 1.0f, 255, AF_ADD); return; }
+    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
+    if (inv) { emit_cell_ang(g_ship_inv_c, sxq, syq, 0, 1.0f, 255, AF_ADD); return; }
     {
         int phase = ((int)(d / 11.25f)) % 4;
         if (phase < 0) phase += 4;
-        emit_cell_ang(g_ship_c[phase], sx, sy, 0, 1.0f, 255, AF_ADD);
+        emit_cell_ang(g_ship_c[phase], sxq, syq, 0, 1.0f, 255, AF_ADD);
     }
 }
 
@@ -1181,14 +1205,14 @@ void d2_ship_shape(float x, float y, float d, int inv)
 void d2_shot(float x, float y, float d, int color, float width, float height)
 {
     const D2Cell* c = g_shot_c[color % 3];
-    float px = w2sx(x, 0.0f), py = w2sy(y, 0.0f);
+    int32_t pxq = w2sx_q(x, 0.0f), pyq = w2sy_q(y, 0.0f);
     float sc;
     int ang;
     (void)width;
     if (!c) return;
     sc = (2.0f * height) / c->nominal;
     ang = (int)(d * (1024.0f / 360.0f));    /* 弹的 d 是角度 float，量化到 1024 档 */
-    emit_cell_ang(c, px, py, ang, sc, 240, AF_ADD);
+    emit_cell_ang(c, pxq, pyq, ang, sc, 240, AF_ADD);
 }
 
 uint32_t g_n_fragcall;
