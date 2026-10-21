@@ -85,6 +85,36 @@ static inline uint64_t rr_u128_div64(rr_u128v n, uint64_t d, rr_u128v* rem)
     return q.lo;
 }
 
+/* 128/64 除法，返回完整 128 位商（rr_u128_div64 只返回低 64 位）。 */
+static inline rr_u128v rr_u128_div64_v(rr_u128v n, uint64_t d)
+{
+    rr_u128v q = { 0, 0 };
+    rr_u128v r = { 0, 0 };
+    int i;
+    if (!d) return q;
+    if (!n.hi) { q.lo = n.lo / d; return q; }
+    if (!(d & (d - 1))) {
+        unsigned shift = (unsigned)__builtin_ctzll(d);
+        q.lo = shift ? ((n.lo >> shift) | (n.hi << (64 - shift))) : n.lo;
+        q.hi = shift ? (n.hi >> shift) : 0;
+        return q;
+    }
+    RW_CNT(udiv);
+    for (i = 127; i >= 0; i--) {
+        uint64_t in = (i >= 64) ? ((n.hi >> (i - 64)) & 1u) : ((n.lo >> i) & 1u);
+        r.hi = (r.hi << 1) | (r.lo >> 63);
+        r.lo = (r.lo << 1) | in;
+        if (r.hi || r.lo >= d) {
+            uint64_t borrow = (r.lo < d) ? 1u : 0u;
+            r.lo -= d;
+            r.hi -= borrow;
+            if (i >= 64) q.hi |= (uint64_t)1 << (i - 64);
+            else q.lo |= (uint64_t)1 << i;
+        }
+    }
+    return q;
+}
+
 /* Q16.48 乘法，round-half-away-from-zero（= bml_f_mul 的精确实现） */
 static inline int64_t rr_fix_mul(int64_t a, int64_t b)
 {

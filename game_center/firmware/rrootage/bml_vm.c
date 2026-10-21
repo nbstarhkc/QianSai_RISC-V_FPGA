@@ -345,7 +345,11 @@ static fix_t bml_number(const BmlImpl* im, uint32_t node)
 static bml_grad_t lin_grad(int firstX, int lastX, fix_t firstY, fix_t lastY)
 {
     int dx = lastX - firstX;
-    if (dx == 0) return 0;                  /* lin_get 在 dx==0 时直接返回 lastY */
+    if (dx == 0) {                          /* lin_get 在 dx==0 时直接返回 lastY */
+        bml_grad_t z;
+        z.lo = 0; z.hi = 0;
+        return z;
+    }
     /* 复刻原版"先算 gradient 再乘"：gradient = dy/dx（Q16.48 截断），
      * value = firstY + gradient*(x-firstX)。1/3 这种除不尽的 gradient 会略小于
      * 精确值，乘回 dx 后仍略小于 dy —— 与原版 double 同侧，于是
@@ -356,9 +360,24 @@ static bml_grad_t lin_grad(int firstX, int lastX, fix_t firstY, fix_t lastY)
      * gradient 乘回 15 帧后，只有前者的舍入能把结果拉回精确的 0.125
      * （side_cracker 的 64 vs 63 就是这一位）。 */
 #ifdef RR_BOARD
-    /* 板端：用 double 复刻 double（2^-56 的有效精度足以把 0.125 这类值拉回整数，
-     * 见上面的注释；Q16.48 整数路径才是不够的那个）。 */
-    return (rr_wide)(lastY - firstY) * 18446744073709551616.0 / (rr_wide)dx;
+    /* 板端：128 位整数 Q16.112，与 PC 的 __int128 逐位一致（不再用 double）。 */
+    {
+        int64_t dy = lastY - firstY;
+        int neg = ((dy < 0) != (dx < 0));
+        uint64_t uy = (uint64_t)(dy < 0 ? -dy : dy);
+        uint64_t udx = (uint64_t)(dx < 0 ? -dx : dx);
+        rr_u128v n, q;
+        bml_grad_t g;
+        n.lo = 0; n.hi = uy;
+        q = rr_u128_div64_v(n, udx);
+        if (neg) {
+            g.lo = ~q.lo + 1u;
+            g.hi = (int64_t)(~q.hi + (g.lo == 0 ? 1u : 0u));
+        } else {
+            g.lo = q.lo; g.hi = (int64_t)q.hi;
+        }
+        return g;
+    }
 #else
     return ((rr_wide)(lastY - firstY) << 64) / dx;
 #endif
@@ -371,9 +390,33 @@ static fix_t lin_get(int firstX, int lastX, fix_t firstY, fix_t lastY,
     fix_t v;
     if (lastX == firstX) return lastY;      /* 原版 gradient 为 inf/nan；退化 */
 #ifdef RR_BOARD
-    /* ×2^-64 与原先的 /2^64 逐位相同：两者都是对同一个精确实数
-     * (g*t + 2^63)·2^-64 的正确舍入（2 的幂缩放），只是 fmul 比 fdiv 快得多。 */
-    v = (fix_t)((g * (rr_wide)(x - firstX) + 9223372036854775808.0) * 0x1p-64);
+    /* (g*t + 2^63) >> 64，全整数；g 的 128 位乘 t 后再取高 64 位。 */
+    {
+        int64_t xd = (int64_t)(x - firstX);
+        int neg = ((g.hi < 0) != (xd < 0));
+        uint64_t gl, gh, ux, vlo;
+        rr_u128v p_lo, p_hi, w;
+        if (g.hi < 0) {
+            gl = ~g.lo + 1u;
+            gh = (uint64_t)(~g.hi + (gl == 0 ? 1u : 0u));
+        } else {
+            gl = g.lo; gh = (uint64_t)g.hi;
+        }
+        ux = (uint64_t)(xd < 0 ? -xd : xd);
+        p_lo = rr_u128_mul(gl, ux);
+        p_hi = rr_u128_mul(gh, ux);
+        w.lo = p_hi.lo + p_lo.hi;
+        w.hi = p_hi.hi + ((w.lo < p_lo.hi) ? 1u : 0u);
+        (void)vlo;
+        if (neg) {                          /* 128-bit two's complement */
+            w.lo = ~w.lo + 1u;
+            w.hi = (uint64_t)(~(int64_t)w.hi + (w.lo == 0 ? 1u : 0u));
+        }
+        /* signed (w + 2^63) >> 64: add first, then take the high word */
+        w.lo += 0x8000000000000000ULL;
+        if (w.lo < 0x8000000000000000ULL) w.hi += 1u;
+        v = (fix_t)(int64_t)w.hi;
+    }
 #else
     v = (fix_t)((g * (x - firstX) + ((rr_wide)1 << 63)) >> 64);
 #endif

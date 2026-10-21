@@ -1,10 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 02:20（用户交互轮次）
-阶段：M2 — 普通关卡绘制/几何（进行中）
-下一动作：M3 — BML `lin_grad`/`lin_get` 的 128 位 Q16.112 整数化（板端当前 double）。
-d2 热路径已全部整数：剩余 float 只有标题的 1 个 `d2_title_logo`（冷）和
-`emit_cell_ang` 的 |scale|>8 回退（罕见）；`emit_cell_rs` 无调用者。
+更新：2026-10-22 03:03（定时任务轮次）
+阶段：M3 — BML 梯度去 double（进行中）
+下一动作：板端固定 seed 的 BML 关卡片段对拍（待 UART）；并清 `bml_vm.c` 里
+`rr_wide`（double）的剩余小整数用法。
 
 ## 已完成
 
@@ -74,6 +73,16 @@ d2 热路径已全部整数：剩余 float 只有标题的 1 个 `d2_title_logo`
     `emit_cell_ang` 的 |scale|>8 浮点回退（超契约弹，罕见）；`emit_cell_rs` 无调用者。
   - 因此 d2 的逐精灵热路径（弹的回退、Boss/自机/激光/自机弹/星形/核心/碎片/
     线段）已经全是 Q16/整数；下一块是 BML 的 double 梯度（M3）。
+- M3 第一片：BML 梯度换 128 位整数
+  - `bml_grad_t` 板端从 double 改成 `{uint64 lo; int64 hi}`（Q16.112 有符号）；
+  - `lin_grad` 用新的 `rr_u128_div64_v`（完整 128 位商）做 `(dy<<64)/dx`；
+    `lin_get` 做带符号的 128 位乘 + `+2^63` + 算术右移；
+  - 宿主 A/B（`scripts/perf/check_bml_grad.py`，50 万组随机段）先抓到一个真实
+    差异：负梯度时符号加在右移之后会差 1，已改成"先带符号加 2^63 再取高 64 位"；
+    修正后 50 万组全部 PASS；
+  - 固件 4,951,004 B，sha256
+    `f72dc2bee29137abf5521e6ea5dbc79db49e0a3450e120bcad6487cc08880886`，
+    烧写回读一致（`logs/flash_20261022_030249`）。
 
 ## 待用户验证
 
@@ -98,8 +107,8 @@ d2 热路径已全部整数：剩余 float 只有标题的 1 个 `d2_title_logo`
 ## 证据
 
 - `docs/plan-c/M0-baseline.md`、`M1-fixedpoint.md`
-- `scripts/perf/check_sp_fix.py`、`check_frag_fx.py`、`check_shape_fx.py`（宿主 A/B）
-- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/build_m2e2.log`、`tmp/build_m2f2.log`、`tmp/build_m2g2.log`、`tmp/flash_*.log`
+- `scripts/perf/check_sp_fix.py`、`check_frag_fx.py`、`check_shape_fx.py`、`check_bml_grad.py`（宿主 A/B）
+- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/build_m2e2.log`、`tmp/build_m2f2.log`、`tmp/build_m2g2.log`、`tmp/build_m3c.log`、`tmp/flash_*.log`
 - 基线性能：`docs/perf-element-20261021.md`
 
 ## 备注

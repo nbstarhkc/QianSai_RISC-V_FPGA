@@ -36,7 +36,9 @@ typedef int64_t fix_t;
 /* LinearFunc 的 gradient 类型：与 rr_wide.h 的 rr_wide 一致（板端 double，
  * PC 端 __int128），这里单独 typedef 以免 bml_vm.h 依赖 rr_wide.h。 */
 #ifdef RR_BOARD
-typedef double bml_grad_t;
+/* 128 位有符号 Q16.112 梯度（低 64 位小数 + 高 64 位整数/符号），
+   与 PC 的 __int128 路径逐位一致；原先是 double。 */
+typedef struct { uint64_t lo; int64_t hi; } bml_grad_t;
 #else
 typedef __int128 bml_grad_t;
 #endif
