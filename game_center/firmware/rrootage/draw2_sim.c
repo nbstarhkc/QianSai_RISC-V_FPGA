@@ -963,7 +963,8 @@ void d2_line(float x1, float y1, float z1, float x2, float y2, float z2,
              int r, int g, int b, int a)
 {
     (void)r; (void)g; (void)b; (void)a;
-    emit_line_c(g_line_c, w2sx(x1, z1), w2sy(y1, z1), w2sx(x2, z2), w2sy(y2, z2), a);
+    emit_line_fx(g_line_c, w2sx_q(x1, z1), w2sy_q(y1, z1),
+                 w2sx_q(x2, z2), w2sy_q(y2, z2), a);
 }
 
 void d2_line_part(float x1, float y1, float z1, float x2, float y2, float z2,
@@ -971,9 +972,9 @@ void d2_line_part(float x1, float y1, float z1, float x2, float y2, float z2,
 {
     float f = (float)len / 256.0f;
     (void)r; (void)g; (void)b; (void)a;
-    emit_line_c(g_line_c, w2sx(x1, z1), w2sy(y1, z1),
-                w2sx(x1 + (x2 - x1) * f, z1 + (z2 - z1) * f),
-                w2sy(y1 + (y2 - y1) * f, z1 + (z2 - z1) * f), a);
+    emit_line_fx(g_line_c, w2sx_q(x1, z1), w2sy_q(y1, z1),
+                 w2sx_q(x1 + (x2 - x1) * f, z1 + (z2 - z1) * f),
+                 w2sy_q(y1 + (y2 - y1) * f, z1 + (z2 - z1) * f), a);
 }
 
 /* ---- 整数三角形发射（通用 2x2 仿射）----

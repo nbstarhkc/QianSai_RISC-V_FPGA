@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 01:10（用户交互轮次）
+更新：2026-10-22 02:02（定时任务轮次）
 阶段：M2 — 普通关卡绘制/几何（进行中）
-下一动作：`emit_cell`（标题/回退）与 `emit_cell_rs`/`d2_line` 的剩余 float；随后 M3。
-`d2_shape`/Boss/激光/自机/星形的屏幕映射已改 Q16（本条已完成）。
+下一动作：`emit_cell`（标题/回退）与 `emit_cell_rs` 的剩余 float；随后 M3。
+`d2_line`/`d2_line_part` 也已改 Q16（本条已完成）。
 
 ## 已完成
 
@@ -60,6 +60,14 @@
   - 固件 4,964,108 B，sha256
     `e1abe1687f5200959ceb48929f0008523ce16362a333927c3b72c4028d63f11e`，
     烧写回读一致（`logs/flash_20261022_010858`）。
+- M2 第六片：`d2_line`/`d2_line_part` 改 Q16 + 构建改 `-Oz`
+  - Boss 线/激光线直接用 `w2sx_q/w2sy_q` 与 `emit_line_fx`，不再经 float 包装；
+  - 5 MB 窗口再次被 512 B 顶住，把固件优化从 `-Os` 换成 `-Oz`：app 从
+    4,964,108 降到 **4,949,900 B**（腾出约 14 KB），代价是热代码可能略慢，
+    板端帧率待 UART 恢复后 A/B；
+  - 固件 sha256
+    `166464fd9c2075c3b90181d93b5562449e0cf3ac369f64207abfeaf3ff0a66e9`，
+    烧写回读一致（`logs/flash_20261022_020152`）。
 
 ## 待用户验证
 
@@ -85,7 +93,7 @@
 
 - `docs/plan-c/M0-baseline.md`、`M1-fixedpoint.md`
 - `scripts/perf/check_sp_fix.py`、`check_frag_fx.py`、`check_shape_fx.py`（宿主 A/B）
-- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/build_m2e2.log`、`tmp/build_m2f2.log`、`tmp/flash_*.log`
+- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/build_m2e2.log`、`tmp/build_m2f2.log`、`tmp/build_m2g2.log`、`tmp/flash_*.log`
 - 基线性能：`docs/perf-element-20261021.md`
 
 ## 备注
