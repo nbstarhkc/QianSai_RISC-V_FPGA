@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 00:26（定时任务轮次）
+更新：2026-10-22 00:37（用户交互轮次）
 阶段：M2 — 普通关卡绘制/几何（进行中）
-下一动作：`d2_shape`/`emit_cell` 的逐精灵几何定点化（CPU 回退/异形/激光/线段）。
-`rr_fastmath.h` 的 double 开方/除法已换整数（本轮完成）；剩余 F 侧在 draw2。
+下一动作：`d2_shape`/`emit_cell` 的逐精灵几何定点化（Boss/自机/激光/回退弹）。
+碎片/线段热路径已改 Q16（本条已完成）；`rr_fastmath` 的 double 已清。
 
 ## 已完成
 
@@ -30,6 +30,19 @@
     烧写回读一致（`logs/flash_20261022_002455`）。
   - 代价：RV32 上这两条路径变成软件循环（约 160/300 周期），爆炸帧的
     加速器（sqrt/div）归到 M4/M5；板端帧率待 UART 恢复后测。
+- M2 第三片：碎片/线段发射定点化（`draw2_sim.c`）
+  - 新增 `emit_line_fx`（s16.16 端点、整数剔除、整数分段）与薄包装 `emit_line_c`；
+  - `d2_frag` 的世界→屏幕（含 z 透视 `15/(15-z)`）、`width*D2_PX`、sin/cos、
+    端点全部 Q16；新增 `d2_sinf_q` 保持旧 `d2_sinf` 的（历史）角度约定，
+    不"顺手修正"碎片角度；
+  - 分段循环从每段 4 次 int64 除法改成 2 次 + 增量（同时更快）；
+  - 删除 `rr_port` 的 FPU/整数微基准与 `rr_fastmath.h` 的 `d2_sqrt_d`：
+    **位流里的 `fsqrt.d` 已消失**（剩 BML 的 double 在 M3 处理）；
+  - 宿主 A/B（`scripts/perf/check_frag_fx.py`，50 万组）：端点像素仅 0.145%
+    差 1 px，Q16 最大偏差 685（0.0105 px），无 >1 px；
+  - 固件 4,963,244 B（比上一版小 624 B），sha256
+    `4911a3e939dc64cbd993da3c5aec54a279a8978eceb203c4d4e0a0d3b68f35f8`，
+    烧写回读一致（`logs/flash_20261022_003650`）。
 
 ## 待用户验证
 
@@ -37,7 +50,7 @@
   `GC hub idle`）。需要重插 USB 或冷启动；之后：
   - 元素场景：`auto_bench.py COM11` 跑 16/14 尺寸，确认 950/1100 仍 60 fps；
   - 普通关卡：进 rRootage 正常关卡，确认画面一致、帧率不降；特别看爆炸帧
-    （线段/三角形路径已改整数，预期 CPU 略升、需 M4 加速器补回）；
+    （碎片/线段已全程 Q16；sqrt/div 是软件循环，M4 加速器补回）；
   - 冷启动后的功能只有用户能做。
 
 ## 已知约束/风险
@@ -54,8 +67,8 @@
 ## 证据
 
 - `docs/plan-c/M0-baseline.md`、`M1-fixedpoint.md`
-- `scripts/perf/check_sp_fix.py`（宿主 A/B）
-- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/flash_m1.log`、`tmp/flash_m2.log`、`tmp/flash_m2f.log`
+- `scripts/perf/check_sp_fix.py`、`check_frag_fx.py`（宿主 A/B）
+- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/flash_m1.log`、`tmp/flash_m2.log`、`tmp/flash_m2f.log`、`tmp/flash_m2d.log`
 - 基线性能：`docs/perf-element-20261021.md`
 
 ## 备注

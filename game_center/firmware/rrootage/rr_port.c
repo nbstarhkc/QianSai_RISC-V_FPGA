@@ -397,66 +397,6 @@ static void rr_pushbench(void){
         rr_printf("[rr] pushbench alu_ilp %u ticks/op\n",(t1-t0)/2000u);
         sink=v+a+b+c+d; (void)sink;
     }
-    /* FPU vs integer op costs: the line path replaced __divdi3 + a bit-serial
-       isqrt with fsqrt.d/fdiv.d. If the FPU is emulated (or slow), this shows it
-       immediately, together with the Q16.48 -> float conversions the fragment
-       loop does four times per fragment. */
-    {
-        volatile double vd=1.5;
-        double xd=3.25, yd=1.75;
-        uint32_t t0,t1;
-        volatile int32_t sink2=0;
-        t0=tick();
-        for(int i=0;i<2000;i++){ vd=xd/yd; xd=vd+(double)(i&7); }
-        t1=tick();
-        rr_printf("[rr] bench fdiv.d %u ticks/op\n",(t1-t0)/2000u);
-        xd=1.5;
-        t0=tick();
-        for(int i=0;i<2000;i++){ vd=d2_sqrt_d(xd+(double)(i&7)); }
-        t1=tick();
-        rr_printf("[rr] bench fsqrt.d %u ticks/op\n",(t1-t0)/2000u);
-        t0=tick();
-        for(int i=0;i<2000;i++){ vd=xd*yd; xd=vd+(double)(i&7); }
-        t1=tick();
-        rr_printf("[rr] bench fmul.d %u ticks/op\n",(t1-t0)/2000u);
-        {
-            volatile int32_t vi=0;
-            t0=tick();
-            for(int i=0;i<2000;i++){ vi=(int32_t)(xd+(double)i); }
-            t1=tick();
-            rr_printf("[rr] bench fcvt.w.d %u ticks/op\n",(t1-t0)/2000u);
-            sink2=vi;
-        }
-        {
-            volatile float vf=0.0f;
-            int64_t q=123456789012345LL;
-            t0=tick();
-            for(int i=0;i<2000;i++){ vf=(float)(q+i); }
-            t1=tick();
-            rr_printf("[rr] bench i64->f32 %u ticks/op\n",(t1-t0)/2000u);
-            sink2=(int32_t)vf;
-        }
-        {
-            volatile uint64_t vs=0;
-            t0=tick();
-            for(int i=0;i<2000;i++){ vs=rr_isqrt64_ref((uint64_t)(1234567890123LL+i)); }
-            t1=tick();
-            rr_printf("[rr] bench isqrt64_int %u ticks/op\n",(t1-t0)/2000u);
-            sink2=(int32_t)vs;
-        }
-        {
-            volatile int64_t vq=0;
-            int64_t n=123456789012345LL;
-            int32_t dd2=2531485;
-            t0=tick();
-            for(int i=0;i<2000;i++){ vq=n/(dd2+(i&7)); }
-            t1=tick();
-            rr_printf("[rr] bench i64/i32 div %u ticks/op\n",(t1-t0)/2000u);
-            sink2=(int32_t)vq;
-        }
-        sink2=(int32_t)vd;
-        (void)sink2;
-    }
     for(int stage=3;stage>=1;stage--){
         rr_diag_stage=stage;
         uint32_t t0=tick();

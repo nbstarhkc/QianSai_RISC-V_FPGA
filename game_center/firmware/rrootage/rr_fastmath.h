@@ -13,18 +13,6 @@
 #define RR_FASTMATH_H
 #include <stdint.h>
 
-#ifdef RR_HOST_TEST
-#include <math.h>
-static inline double d2_sqrt_d(double x) { return sqrt(x); }
-#else
-static inline double d2_sqrt_d(double x)
-{
-    double r;
-    __asm__("fsqrt.d %0,%1" : "=f"(r) : "f"(x));
-    return r;
-}
-#endif
-
 static inline uint64_t rr_isqrt64_ref(uint64_t x);   /* 定义在文件末尾 */
 
 /* floor(sqrt(x))。x < 2^54 时走硬件双精度：转换误差 ≤ 1 ulp、fsqrt.d 正确

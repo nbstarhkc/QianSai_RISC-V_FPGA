@@ -140,6 +140,9 @@ static inline float d2_cosf(int a){int i=a&255,q=(a>>8)&3;float v=(q&1)?g_sin102
 static inline float d2_sinf(int a){int i=a&255,q=(a>>8)&3;float v=(q&1)?g_cos1024[i]:g_sin1024[i];return (q==2||q==3)?-v:v;}
 static inline int32_t d2_cosi(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_sinq[i]:g_cosq[i];return (q==1||q==2)?-v:v;}
 static inline int32_t d2_sini(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_cosq[i]:g_sinq[i];return (q==2||q==3)?-v:v;}
+/* 旧 d2_sinf 的整数等价：它的 v 选择与 d2_sini 不同（历史实现）。碎片线的
+   角度要逐位保持旧行为，不能顺手"修正"成 d2_sini。 */
+static inline int32_t d2_sinf_q(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_sinq[i]:g_cosq[i];return (q==2||q==3)?-v:v;}
 static inline int32_t mul16(int32_t x, int32_t y) { return (int32_t)(((int64_t)x * y) >> 16); }
 /* 性能诊断计数器（每帧清一次） */
 uint32_t g_n_ec, g_n_sq, g_n_line, g_n_box;
@@ -853,122 +856,79 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
    g_lt1 = 转换+开方，g_lt2 = 3 次除法，g_lt3 = 包围盒+描述符+提交。 */
 uint32_t g_lt1,g_lt2,g_lt3,g_ln;
 #endif
-static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2, int alpha)
+/* 方案 C M2：线段/碎片按 s16.16 端点发射。旧的浮点版本只留薄包装，
+   给 d2_line / d2_emit 等尚未定点化的调用方；碎片热路径直接进这里。 */
+static void emit_line_fx(const D2Cell* c, int32_t x1f, int32_t y1f,
+                         int32_t x2f, int32_t y2f, int alpha)
 {
-    float dx, dy;
-    int nseg, i;
-    int32_t x1f, y1f, x2f, y2f, dxf, dyf, Lf, uxf, uyf, kf, invkf;
-    int Lpx;
-#ifdef RR_LINE_SPLIT
-    int smp; uint32_t tA=0,tB=0,tC=0,tD=0;
-#endif
+    int32_t dxf, dyf, Lf, uxf, uyf, kf, invkf;
+    int Lpx, nseg, i;
     g_n_line++;
     if (!c) return;
-#ifdef RR_LINE_SPLIT
-    smp=((g_n_line&15u)==0u);
-    if(smp)tA=blit2_hal_tick();
-#endif
-    {   /* 出屏剔除放在 sqrt/分段/bbox 之前：整条线（含贴图高度方向的最大延伸）都在屏外
-         * 就直接丢。板上实测爆炸帧 1024 次 emit_cell 有 896 次是算完 bbox 才判出界。 */
-        float pad = (float)c->h + 4.0f;
-        float lo_x = (x1 < x2 ? x1 : x2) - pad, hi_x = (x1 < x2 ? x2 : x1) + pad;
-        float lo_y = (y1 < y2 ? y1 : y2) - pad, hi_y = (y1 < y2 ? y2 : y1) + pad;
-        if (hi_x < 0.0f || lo_x > (float)FB_W || hi_y < 0.0f || lo_y > (float)FB_H) return;
+    {   /* 出屏剔除：贴图高度方向的 pad 用整数 Q16，和旧浮点版同义 */
+        int32_t pad = (int32_t)(c->h + 4) << 16;
+        int32_t lo_x = (x1f < x2f ? x1f : x2f) - pad;
+        int32_t hi_x = (x1f < x2f ? x2f : x1f) + pad;
+        int32_t lo_y = (y1f < y2f ? y1f : y2f) - pad;
+        int32_t hi_y = (y1f < y2f ? y2f : y1f) + pad;
+        if (hi_x < 0 || lo_x > ((int32_t)FB_W << 16) ||
+            hi_y < 0 || lo_y > ((int32_t)FB_H << 16)) return;
     }
-    dx = x2 - x1; dy = y2 - y1;
-    x1f = (int32_t)(x1 * 65536.0f); y1f = (int32_t)(y1 * 65536.0f);
-    x2f = (int32_t)(x2 * 65536.0f); y2f = (int32_t)(y2 * 65536.0f);
     dxf = x2f - x1f; dyf = y2f - y1f;
     {
         int64_t ls = (int64_t)dxf * dxf + (int64_t)dyf * dyf;
-#ifdef RR_LEGACY_LINEMATH
-        Lf = (int32_t)rr_isqrt64((uint64_t)ls);          /* 旧：位循环开方 */
-#else
-        Lf = (int32_t)d2_isqrt64((uint64_t)ls);          /* s16.16 长度 */
-#endif
+        Lf = (int32_t)d2_isqrt64((uint64_t)ls);
     }
-    if (Lf < 32768) return;                              /* < 0.5 px：与原 L<0.5 同义 */
+    if (Lf < 32768) return;
     Lpx = (int)(Lf >> 16);
-#ifdef RR_LINE_SPLIT
-    if(smp)tB=blit2_hal_tick();
-#endif
-    {   /* ux,uy = d/L；k = L/D2_PX；invk = D2_PX/L —— 整条线只做 3 次整数除法 */
-#ifdef RR_LEGACY_LINEMATH
-        {   /* 旧：4 次 __divdi3 */
-            int32_t dpf = (int32_t)(D2_PX * 65536.0f);
-            uxf = (int32_t)(((int64_t)dxf * 65536) / Lf);
-            uyf = (int32_t)(((int64_t)dyf * 65536) / Lf);
-            kf = (int32_t)(((int64_t)Lf << 16) / dpf);
-            invkf = (int32_t)(((int64_t)dpf << 16) / Lf);
-        }
-#else
-        uxf = d2_div_d((int64_t)dxf * 65536, Lf);
-        uyf = d2_div_d((int64_t)dyf * 65536, Lf);
-        /* 必须用除法而不是"乘倒数"：Lf 恰为 D2_PX_FIX 的整数倍时（如 Lf=dpf
-           ⇒ kf=65536），两次舍入的乘积会落到 65535.999… 而截断成 65535，
-           包围盒随之少 1 像素。除法在整数结果上是精确的（见 rr_fastmath.h）。 */
-        kf = d2_div_d((int64_t)Lf * 65536, D2_PX_FIX);
-        invkf = d2_div_d((int64_t)D2_PX_FIX * 65536, Lf);
-#endif
-#ifdef RR_LINEMATH_CHECK
-        {   /* 同一次运行内直接比对整数实现，定位任何一位差异 */
-            int32_t dpf = (int32_t)(D2_PX * 65536.0f);
-            int64_t ls2 = (int64_t)dxf * dxf + (int64_t)dyf * dyf;
-            int32_t rLf = (int32_t)rr_isqrt64_ref((uint64_t)ls2);
-            int32_t ruxf = (int32_t)(((int64_t)dxf * 65536) / Lf);
-            int32_t ruyf = (int32_t)(((int64_t)dyf * 65536) / Lf);
-            int32_t rkf = (int32_t)(((int64_t)Lf << 16) / dpf);
-            int32_t rinvkf = (int32_t)(((int64_t)dpf << 16) / Lf);
-            if (rLf != Lf || ruxf != uxf || ruyf != uyf || rkf != kf || rinvkf != invkf)
-                printf("LINEMATH MISMATCH dxf=%d dyf=%d Lf=%d/%d uxf=%d/%d uyf=%d/%d kf=%d/%d invkf=%d/%d\n",
-                       dxf, dyf, Lf, rLf, uxf, ruxf, uyf, ruyf, kf, rkf, invkf, rinvkf);
-        }
-#endif
-    }
-#ifdef RR_LINE_SPLIT
-    if(smp)tC=blit2_hal_tick();
-#endif
-    /* 斜线按包围盒付费（45° 长线 ≈ L²/2）。沿长度切成 k 段、每段取贴图 v 子矩形，
-     * 面积约降 1/k；贴图沿长度均匀（只有最起点 1 texel 透明端），所以视觉无缝。 */
+    uxf = d2_div_d((int64_t)dxf * 65536, Lf);
+    uyf = d2_div_d((int64_t)dyf * 65536, Lf);
+    kf = d2_div_d((int64_t)Lf * 65536, D2_PX_FIX);
+    invkf = d2_div_d((int64_t)D2_PX_FIX * 65536, Lf);
     if (rr_diag_nosplit || getenv("RR_LINE_NOSPLIT")) nseg = 1;
-    else nseg = (int)((float)Lpx / LINE_SPLIT_PX) + 1;
+    else nseg = Lpx / 48 + 1;
     if (nseg > LINE_SPLIT_MAX) nseg = LINE_SPLIT_MAX;
 #ifdef RR_FRAG_PROF
     g_n_seg += (uint32_t)nseg;
 #endif
     if (nseg <= 1) {
-        emit_seg_i(c, (int32_t)((x1 + x2) * 32768.0f), (int32_t)((y1 + y2) * 32768.0f),
-                   uxf, uyf, kf, invkf, alpha);
-#ifdef RR_LINE_SPLIT
-        if(smp){tD=blit2_hal_tick();g_lt1+=tB-tA;g_lt2+=tC-tB;g_lt3+=tD-tC;g_ln++;}
-#endif
+        emit_seg_i(c, (x1f + x2f) >> 1, (y1f + y2f) >> 1, uxf, uyf, kf, invkf, alpha);
         return;
     }
-    for (i = 0; i < nseg; i++) {
-        float t0 = (float)i / (float)nseg, t1 = (float)(i + 1) / (float)nseg;
-        int v0 = (int)(t0 * (float)c->h + 0.5f);
-        int v1 = (int)(t1 * (float)c->h + 0.5f);
-        float sx1 = x1 + dx * t0, sy1 = y1 + dy * t0;
-        float sx2 = x1 + dx * t1, sy2 = y1 + dy * t1;
-        D2Cell sub = *c;
-        if (v1 - v0 < 1) v1 = v0 + 1;
-        if (v1 > c->h) v1 = c->h;
-        if (v0 >= v1) continue;
-        {   /* 分段后逐段剔除：该段整体在屏外（含贴图高度方向的延伸）就跳过，不建命令 */
-            float pad = (float)c->h + 4.0f;
-            if ((sx1 < -pad && sx2 < -pad) || (sx1 > (float)FB_W + pad && sx2 > (float)FB_W + pad) ||
-                (sy1 < -pad && sy2 < -pad) || (sy1 > (float)FB_H + pad && sy2 > (float)FB_H + pad))
-                continue;
+    {
+        int32_t dxs = (int32_t)(((int64_t)dxf) / nseg);
+        int32_t dys = (int32_t)(((int64_t)dyf) / nseg);
+        int32_t xs = x1f, ys = y1f;
+        for (i = 0; i < nseg; i++) {
+            int v0 = (int)(((int64_t)i * c->h + nseg / 2) / nseg);
+            int v1 = (int)(((int64_t)(i + 1) * c->h + nseg / 2) / nseg);
+            int32_t sx1 = xs, sy1 = ys, sx2, sy2;
+            int32_t pad = (int32_t)(c->h + 4) << 16;
+            D2Cell sub = *c;
+            if (i == nseg - 1) { sx2 = x2f; sy2 = y2f; }
+            else { xs += dxs; ys += dys; sx2 = xs; sy2 = ys; }
+            if (v1 - v0 < 1) v1 = v0 + 1;
+            if (v1 > c->h) v1 = c->h;
+            if (v0 >= v1) { xs = sx2; ys = sy2; continue; }
+            if ((sx1 < -pad && sx2 < -pad) ||
+                (sx1 > ((int32_t)FB_W << 16) + pad && sx2 > ((int32_t)FB_W << 16) + pad) ||
+                (sy1 < -pad && sy2 < -pad) ||
+                (sy1 > ((int32_t)FB_H << 16) + pad && sy2 > ((int32_t)FB_H << 16) + pad)) {
+                xs = sx2; ys = sy2; continue;
+            }
+            sub.addr = c->addr + (uint32_t)v0 * (uint32_t)c->w * 4u;
+            sub.ay = c->ay - v0;
+            sub.h = v1 - v0;
+            emit_seg_i(&sub, (sx1 + sx2) >> 1, (sy1 + sy2) >> 1, uxf, uyf, kf, invkf, alpha);
+            xs = sx2; ys = sy2;
         }
-        sub.addr = c->addr + (uint32_t)v0 * (uint32_t)c->w * 4u;
-        sub.ay = c->ay - v0;
-        sub.h = v1 - v0;
-        emit_seg_i(&sub, (int32_t)((sx1 + sx2) * 32768.0f), (int32_t)((sy1 + sy2) * 32768.0f),
-                   uxf, uyf, kf, invkf, alpha);
     }
-#ifdef RR_LINE_SPLIT
-    if(smp){tD=blit2_hal_tick();g_lt1+=tB-tA;g_lt2+=tC-tB;g_lt3+=tD-tC;g_ln++;} 
-#endif
+}
+
+static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2, int alpha)
+{
+    emit_line_fx(c, (int32_t)(x1 * 65536.0f), (int32_t)(y1 * 65536.0f),
+                 (int32_t)(x2 * 65536.0f), (int32_t)(y2 * 65536.0f), alpha);
 }
 
 static void emit_line(float x1, float y1, float x2, float y2, const char* cellname, int alpha)
@@ -1215,40 +1175,50 @@ uint32_t g_n_line_s;    /* 抽样次数 */
 void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
              int d1, int d2, int cp, int cidx)
 {
+    const D2Cell* c = (cp >= 0 && cp < 8) ? g_frag_c[cp][cidx & 1] : NULL;
+    int32_t sxq, syq, wpxq, exq, eyq;
+    int ang;
+    (void)r; (void)g; (void)b; (void)a; (void)d2;
     g_n_fragcall++;
 #ifdef RR_FRAG_PROF
     g_n_fragdraw++;
 #endif
     g_n_fragdraw2++;
 #ifdef RR_FRAG_NOOP
-    /* 诊断：只跑碎片循环 + Q16.48→float + 参数传递，不画。用来把"爆炸帧的
-       CPU 成本"拆成"循环/数据读取"和"线段几何"两半。 */
-    (void)x;(void)y;(void)z;(void)width;(void)r;(void)g;(void)b;(void)a;
+    (void)x;(void)y;(void)z;(void)width;
     (void)d1;(void)d2;(void)cp;(void)cidx;
     return;
 #endif
-    /* frag.c: drawRollLine —— 以 (x,y,z) 为中心、绕 Z 转 d1、长 2*width 的线段 */
-    const D2Cell* c = (cp >= 0 && cp < 8) ? g_frag_c[cp][cidx & 1] : NULL;
-    float sx, sy, wpx, ex, ey;
-    int ang;
-    (void)r; (void)g; (void)b; (void)a; (void)d2;
     if (width <= 0.0f) return;             /* 消散末帧：整段退化，原 L<0.5 同义 */
-    sx = w2sx(x, z); sy = w2sy(y, z);
-    /* 贴图高 ~2px，整条线在屏外就丢 —— 在 sin/cos 与 emit_line 之前 */
-    if (sx < -8.0f || sx > (float)FB_W + 8.0f || sy < -8.0f || sy > (float)FB_H + 8.0f) return;
+    {   /* 世界->屏幕（Q16）：sx = 320 + x*D2_PX*r，r = 15/(15-z)；z==0 时 r=1 */
+        int32_t xq = (int32_t)(x * 65536.0f);
+        int32_t yq = (int32_t)(y * 65536.0f);
+        int32_t rq = 65536;
+        if (z != 0.0f) {
+            int32_t zq = (int32_t)(z * 65536.0f);
+            int32_t den = (15 << 16) - zq;
+            if (den <= 0) return;          /* 原版这里得到 inf/NaN，最终也是丢弃 */
+            rq = (int32_t)(((int64_t)15 << 32) / den);
+        }
+        sxq = (320 << 16) + mul16(mul16(xq, D2_PX_FIX), rq);
+        syq = (240 << 16) - mul16(mul16(yq, D2_PX_FIX), rq);
+    }
+    if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
+        syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) return;
     ang = d1 & 1023;
-    wpx = width * D2_PX;
-    ex = d2_sinf(ang) * wpx; ey = -d2_cosf(ang) * wpx;
+    wpxq = mul16((int32_t)(width * 65536.0f), D2_PX_FIX);
+    exq = mul16(d2_sinf_q(ang), wpxq);
+    eyq = -mul16(d2_cosi(ang), wpxq);
     if (!c) c = g_line_c;                  /* 该配色没预烘就退回白线 */
 #ifdef RR_FRAG_SAMPLE
     if ((g_n_fragdraw2 & 7u) == 0u) {          /* 每 8 个抽一个，扰动 1/8 */
         uint32_t t0 = blit2_hal_tick();
-        emit_line_c(c, sx - ex, sy - ey, sx + ex, sy + ey, a);
+        emit_line_fx(c, sxq - exq, syq - eyq, sxq + exq, syq + eyq, a);
         g_t_line_s += blit2_hal_tick() - t0;
         g_n_line_s++;
     } else
 #endif
-    emit_line_c(c, sx - ex, sy - ey, sx + ex, sy + ey, a);
+    emit_line_fx(c, sxq - exq, syq - eyq, sxq + exq, syq + eyq, a);
 }
 
 /* rr.c drawTitleBoard：把 title 贴图铺到 (350,78)-(470,114) 那块矩形。 */
