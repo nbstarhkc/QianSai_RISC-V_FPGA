@@ -146,26 +146,45 @@ void rr_bench_start(void)
               bench_nbat, K_N, (unsigned)(s_hash >> 32), (unsigned)s_hash);
 }
 
-/* PERF 测试模式：按真实 BML 生成 K 个电池（弹幕 id 由 style 决定）。
-   弹的生成/运动/出屏消失全部由 BML + foe_move_all 负责。 */
-void rr_perf_spawn(int k, int style)
+/* PERF 测试模式：把 Boss 的电池强制到定制 BML 程序上。
+ *
+ * 程序 68..70 是 PC 端编译、追加进 barrage.bin 的 perf 目录 BML
+ * （game_center/scripts/add_perf_barrages.py）。Boss 的结构、rank、电池布局、
+ * 移动、HUD 全部保持正常关卡那一套，只有 setFoeBattery 选中的弹幕程序被替换。
+ *
+ * T1/T3 的“颜色循环 / 形状尺寸交替”在绘制时按弹的池序分配（g_perf_look），
+ * 所以同一条发射器就能给出同屏质量差异，不需要为了颜色多开电池——数量变量
+ * 和外观变量因此是隔离的。
+ *
+ * 弹的生成、运动、出屏消失全部由 BML + foe_move_all 负责，和正常关卡一致。 */
+int g_perf_program = -1;    /* forced barrage index; -1 = normal stage */
+int g_perf_look;            /* 0=off 1=4-color cycle 2=shape/size mix */
+unsigned g_perf_look_n;     /* per-frame drawn-bullet counter (pool order) */
+typedef struct { const char* name; int program; int look_mode; } PerfTier;
+static const PerfTier perf_tiers[5] = {
+    { "T0 RING",  68, 0 },
+    { "T1 COLOR", 68, 1 },
+    { "T2 ROT",   69, 0 },
+    { "T3 MIX",   69, 2 },
+    { "T4 SPLIT", 70, 0 },
+};
+const char* rr_perf_tier_name(int tier)
 {
-    int i, shape[3], count;
-    fix_t size[3];
-    int morph[K_N];
-    if (k < 1) k = 1;
-    if (k > K_N) k = K_N;
-    shape[0] = 0; shape[1] = 1; shape[2] = 0;
-    size[0] = BQ(0.4); size[1] = BQ(0.36); size[2] = BQ(0.3);
-    memset(morph, 0, sizeof(morph));
-    count = foe_barrage_count();
-    if (count <= 0) count = 1;
-    for (i = 0; i < k; i++) {
-        int br = (style * 8 + i) % count;
-        foe_add_battery(k_bx[i], k_by[i], BQ(1.0), 512, 0,
-                        (i & 1) ? 1 : -1, morph, 0, 0, BQ(0.9), BQ(1.0),
-                        i & 3, shape, size, 0, 0, br);
+    if (tier < 0 || tier > 4) tier = 0;
+    return perf_tiers[tier].name;
+}
+void rr_perf_apply(int tier)
+{
+    if (tier < 0) {
+        g_perf_program = -1;
+        g_perf_look = 0;
+        g_perf_look_n = 0;
+        return;
     }
+    if (tier > 4) tier = 4;
+    g_perf_program = perf_tiers[tier].program;
+    g_perf_look = perf_tiers[tier].look_mode;
+    g_perf_look_n = 0;
 }
 int rr_bench_active(void) { return s_on; }
 

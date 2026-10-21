@@ -52,30 +52,17 @@ int rr_game_main(void)
         if(in.ch) rr_diag_key(in.ch);
         if(in.ch=='y'){ rr_bench_start(); g_status=ST_INGAME; }
 #ifdef RR_SOA
-        if (g_perf_mode) {   /* PERF：左右调电池数 K，','/'.' 换弹幕样式 */
-            int changed = 0;
-            if (in.rise & 1) { if (g_perf_k > 1) g_perf_k--; changed = 1; }
-            if (in.rise & 2) { if (g_perf_k < 12) g_perf_k++; changed = 1; }
-            if (in.ch == ',') { g_perf_style = (g_perf_style + 4) % 5; changed = 1; }
-            if (in.ch == '.') { g_perf_style = (g_perf_style + 1) % 5; changed = 1; }
-            if (changed) { foe_init(); rr_perf_spawn(g_perf_k, g_perf_style); }
+        if (g_perf_mode) {   /* PERF element scene: B/X = size, Y = pattern (keys: [ ] v) */
+            if (in.rise & 32u) elem_add_size(-0.05f);    /* pad B = GC_B: smaller */
+            if (in.rise & 128u) elem_add_size(0.05f);    /* pad X = GC_X: larger */
+            if (in.rise & 64u) elem_next_pattern();      /* pad Y = GC_Y */
+            if (in.ch == '[') elem_add_size(-0.05f);
+            else if (in.ch == ']') elem_add_size(0.05f);
+            else if (in.ch == 'v') elem_next_pattern();
+            else if (in.ch == 'b') elem_bench_restart();   /* 600->2000 in +50 steps */
         }
 #endif
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
-#ifdef RR_SOA
-        if (g_perf_mode) {   /* 自动扫：每 5 s 加一个电池，满 12 个换下一种样式 */
-            static uint32_t perf_t0;
-            uint32_t nowp = blit2_hal_tick();
-            if (!perf_t0) perf_t0 = nowp;
-            else if (nowp - perf_t0 > 50000000u) {
-                perf_t0 = nowp;
-                g_perf_k++;
-                if (g_perf_k > 12) { g_perf_k = 1; g_perf_style = (g_perf_style + 1) % 5; }
-                foe_init();
-                rr_perf_spawn(g_perf_k, g_perf_style);
-            }
-        }
-#endif
         g_in_dx=((in.pad&2)!=0)-((in.pad&1)!=0);
         g_in_dy=((in.pad&8)!=0)-((in.pad&4)!=0);
         /* 体感 = 第二个输入源：不替代摇杆，而是把倾角折成同样的 ±1 步进喂给
@@ -195,7 +182,11 @@ int rr_game_main(void)
                 player_move(1);player_move_lasers();moveShots();
             }
             SECU(1);
-            moveBoss();SECU(2);
+            moveBoss();
+#ifdef RR_SOA
+            if (g_perf_mode) elem_step((int)boss.x, (int)boss.y);
+#endif
+            SECU(2);
             {
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
                 uint32_t ft0=blit2_hal_tick();

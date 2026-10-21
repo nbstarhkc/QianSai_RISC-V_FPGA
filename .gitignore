@@ -30,6 +30,10 @@
 transcript
 vsim.wlf
 
+# --- local perf scratch (board logs, ModelSim work) ---
+/work_msim/
+/tmp/
+
 # --- 固件编译产物（由 build_firmware.ps1 生成）---
 /firmware/build/
 

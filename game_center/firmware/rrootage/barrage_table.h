@@ -1,8 +1,8 @@
 #ifndef RR_BARRAGE_TABLE_H
 #define RR_BARRAGE_TABLE_H
 #include <stdint.h>
-#define RR_BARRAGE_BLOB_SIZE 64756u
-#define RR_BARRAGE_COUNT 68
+#define RR_BARRAGE_BLOB_SIZE 67040u
+#define RR_BARRAGE_COUNT 71
 typedef struct { const char* mode; int idx; const char* name; uint32_t off,len; } RrBarrage;
 static const RrBarrage g_rr_barrage[RR_BARRAGE_COUNT] = {
   {"normal",0,"22way.xml",0u,908u},
@@ -73,5 +73,8 @@ static const RrBarrage g_rr_barrage[RR_BARRAGE_COUNT] = {
   {"morph_heavy",10,"[Progear]_round_3_boss_wave_bullets.xml",62352u,840u},
   {"morph_heavy",11,"[Progear]_round_5_middle_boss_rockets.xml",63192u,864u},
   {"psy",0,"bar_s.xml",64056u,700u},
+  {"perf",0,"t0_ring.xml",64756u,408u},
+  {"perf",1,"t2_ring_rot.xml",65164u,408u},
+  {"perf",2,"t4_split.xml",65572u,1468u},
 };
 #endif

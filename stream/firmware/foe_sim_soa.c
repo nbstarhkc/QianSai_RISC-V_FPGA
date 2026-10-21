@@ -357,9 +357,9 @@ typedef struct {
     int16_t ang, pad2_;
 } FoeHot;
 static FoeHot h[FOE_MAX];
-/* Draw-only compact view. FoeHot is 84 B and its draw fields span 2-3 cache
-   lines; the renderer needs only 20 B. The motion step (and spawn) fills this
-   array, so the draw pass is one sequential line per bullet. */
+/* Draw-only compact view: FoeHot is 84 B and its draw fields span 2-3 cache
+   lines; the renderer needs 20 B. The motion step and spawn fill this, so the
+   draw pass reads one sequential line per bullet. */
 typedef struct { int x,y; int16_t ang; uint16_t cnt; float size;
                  unsigned char shape,col,kind,pad; } DrawSpr;
 static DrawSpr ds[FOE_MAX];
@@ -373,9 +373,9 @@ static inline void foe_to_hot(int i){
     p->rank=fe->speedRank; p->col=(unsigned char)fe->color;
     p->bshape=(unsigned char)fe->bshape;
     p->bsize_f=fe->bsize_f; p->kind=(unsigned char)fe->spc;
-    /* ang is owned by the motion step (recomputed only when mx/my change);
-       a command sync must not reset it. New bullets get 511 + a forced first
-       update in foe_mark below. */
+    /* ang is owned by the motion step: it is recomputed only when mx/my change.
+       Do not reset it here - a command sync with unchanged velocity must keep
+       the last angle. New bullets get 511 + a forced first update below. */
 }
 static inline void hot_to_foe(int i){
     Foe* fe=&foes[i]; FoeHot* p=&h[i];
@@ -402,6 +402,8 @@ static inline void foe_mark(Foe* fe, int v)
         foe_live_flag[_mi] = (uint8_t)_now;
         if (_now && !_was) {
             foe_live_push(_mi); foe_to_hot(_mi);
+            /* Force the first motion step to derive the sprite angle; 511 is
+               get_deg(0,0) for a bullet that has not moved yet. */
             h[_mi].ang = 511;
             h[_mi].amx = 0x7fffffff; h[_mi].amy = 0x7fffffff;
             ds[_mi].x=h[_mi].x; ds[_mi].y=h[_mi].y; ds[_mi].ang=511;
@@ -1052,9 +1054,6 @@ void rr_perf_snap(void);
 void rr_perf_accum(void);
 void rr_perf_report(void);
 extern uint32_t g_sp_bullets;   /* 'k' 键 A/B：1=硬件 sprite_batch，0=CPU 环 */
-/* 探针量在 rr_port.c 定义（stock 与 SoA 两条链都编它）；这里只声明。 */
-extern float g_probe_scale;
-extern int g_probe_draw, g_probe_noread;
 /* 性能探针（默认关，只用于 A/B 测量）：缩放只改填充量，抽画只改逐颗绘制次数。 */
 float g_probe_scale = 1.0f;
 int   g_probe_draw  = 1;
@@ -1073,6 +1072,7 @@ void sp_emit_words(const uint32_t* w);
 static uint32_t sp_rec[FOE_MAX * 4];   /* 两趟绘制的记录（每颗 4 字，顺序访问） */
 extern int g_probe_skip;
 uint32_t g_probe_t_fill, g_probe_t_emit, g_probe_nfill, g_probe_nfall;
+int g_probe_samecell = 0;   /* 探针：所有弹强制同一 cell/尺寸（测纹理取数占比） */
 uint32_t g_probe_t_mw;   /* probe: sp_make_words math+record */   /* 探针：两趟绘制 fill/emit 拍数、记录数、CPU 回退数 */
 
 /* 逐颗数学（与 sp_draw_bullet 逐字相同；写进 out 而不是环里）。返回 1=已记录，0=超出硬件契约需 CPU 回退，2=静默跳过。 */
@@ -1210,39 +1210,170 @@ void perf_disable_bml(void)
 void foe_draw_bullets(void)
 {
     int i, n = 0;
+    { extern unsigned g_perf_look_n; g_perf_look_n = 0; }
     if (g_sp_bullets) { sp_frame_setup(); rr_perf_snap(); }   /* 每帧一次 + 测量起点 */
     /* 第一趟：按池序（i 递增）逐颗算 4 字记录。顺序访问 + 循环不变量可提出循环；
        输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
     if (g_sp_bullets && g_probe_skip != 3) {
         for (i = 0; i < FOE_MAX; i++) {
-            int a, r; float dsz;
+            int a, r, shp, col; float dsz;
             if (!foe_live_flag[i]) continue;
-            if (h[i].kind == (unsigned char)BATTERY) continue;
-            a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
-            dsz = h[i].bsize_f;
-            r = sp_make_words((float)h[i].x / (float)FIELD_SCREEN_RATIO,
-                              -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                              dsz, a, h[i].cnt, (int)h[i].bshape,
-                              (int)h[i].col % BULLET_COLOR_NUM, &sp_rec[4 * n]);
+            if (ds[i].kind == (unsigned char)BATTERY) continue;
+            a = g_foe_pipe ? (1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py))
+                           : (int)ds[i].ang;   /* cached when mx/my last changed */
+            dsz = ds[i].size;
+            shp = (int)ds[i].shape;
+            col = (int)ds[i].col % BULLET_COLOR_NUM;
+            { extern int g_perf_look; extern int g_perf_mode; extern unsigned g_perf_look_n;
+              if (g_perf_mode && g_perf_look) {
+                unsigned k = g_perf_look_n++;
+                if (g_perf_look == 1) col = (int)(k & 3u);
+                else if (g_perf_look == 2) {
+                  shp = (int)(k % 3u);
+                  dsz = ((k / 3u) & 1u) ? 0.30f : 0.40f;
+                }
+              } }
+            { extern int g_probe_samecell;
+              if (g_probe_samecell) {
+                  r = sp_make_words((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
+                                    -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
+                                    0.36f, a, ds[i].cnt, 3, 0, &sp_rec[4 * n]);
+                  if (r == 1) n++;
+                  continue;
+              } }
+            r = sp_make_words((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
+                              -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
+                              dsz, a, ds[i].cnt, shp, col, &sp_rec[4 * n]);
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
-                d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
-                         -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                         dsz, a, h[i].cnt, (int)h[i].bshape, (int)h[i].col % BULLET_COLOR_NUM); }
+                d2_shape((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
+                         -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
+                         dsz, a, ds[i].cnt, shp, col); }
         }
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
         for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
         sp_flush(); rr_perf_accum(); }   /* 尾批 + 测量终点 */
     else {
         for (i = 0; i < FOE_MAX; i++) {
-            int a;
+            int a, shp, col; float dsz;
             if (!foe_live_flag[i]) continue;
-            if (h[i].kind == (unsigned char)BATTERY) continue;
-            a = 1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py);
-            d2_shape((float)h[i].x / (float)FIELD_SCREEN_RATIO,
-                     -(float)h[i].y / (float)FIELD_SCREEN_RATIO,
-                     h[i].bsize_f, a, h[i].cnt, (int)h[i].bshape,
-                     (int)h[i].col % BULLET_COLOR_NUM);
+            if (ds[i].kind == (unsigned char)BATTERY) continue;
+            a = g_foe_pipe ? (1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py))
+                           : (int)ds[i].ang;   /* cached when mx/my last changed */
+            dsz = ds[i].size;
+            shp = (int)ds[i].shape;
+            col = (int)ds[i].col % BULLET_COLOR_NUM;
+            { extern int g_perf_look; extern int g_perf_mode; extern unsigned g_perf_look_n;
+              if (g_perf_mode && g_perf_look) {
+                unsigned k = g_perf_look_n++;
+                if (g_perf_look == 1) col = (int)(k & 3u);
+                else if (g_perf_look == 2) {
+                  shp = (int)(k % 3u);
+                  dsz = ((k / 3u) & 1u) ? 0.30f : 0.40f;
+                }
+              } }
+            d2_shape((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
+                     -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
+                     dsz, a, ds[i].cnt, shp, col);
         }
     }
+}
+
+/* ---- PERF element scene: simplified-logic barrage -------------------------
+   The boss/stage/player/HUD stay the normal ones; only the barrage content is
+   this table. No BulletML, no foe-pool scan, no get_deg in the draw path:
+   update = x+=vx; y+=vy; draw = 4-word record -> op9 ring. */
+#define ELEM_MAX 4096
+typedef struct { int x,y,vx,vy; int16_t ang; uint16_t cnt; float size;
+                 unsigned char shape,col,pad[2]; } Elem;
+static Elem el[ELEM_MAX];
+static int el_n, el_target=900, el_pattern=0, el_ang=0, el_auto_t=0, el_bench=0;
+static float el_size=0.4f;
+static uint32_t el_tick;
+int elem_live_count(void){ return el_n; }
+int elem_target_count(void){ return el_target; }
+int elem_display_px(void){ int px=(int)(16.0f*el_size/0.4f+0.5f); if(px<1)px=1; return px; }
+int elem_pattern_get(void){ return el_pattern; }
+/* 60 fps hold targets from the 2026-10-21 board sweep (with a small margin;
+   the 59 plateau is the vsync 60, the strict 16.67 ms point is ~5% lower). */
+static int elem_target_for_px(int px)
+{
+    if (px >= 16) return 950;
+    if (px >= 14) return 1100;
+    if (px >= 12) return 1050;
+    if (px >= 10) return 520;
+    return 440;
+}
+void elem_add_size(float d){
+    el_size+=d; if(el_size<0.1f)el_size=0.1f; if(el_size>0.8f)el_size=0.8f;
+    el_target = elem_target_for_px(elem_display_px());
+    el_bench = 0; el_auto_t = 0;
+}
+void elem_reset(void){ el_n=0; el_ang=0; el_tick=0; el_target=950; el_auto_t=0; el_bench=0; el_size=0.4f; }
+/* Calibration mode: target 600 -> 2000 in +50 steps, one step per 60 logic
+   frames, so one RRE report per step gives the 60 fps crossing to ~50. */
+void elem_bench_restart(void){ el_target=600; el_auto_t=0; el_bench=1; }
+void elem_set_target(int n){ if(n<0)n=0; if(n>ELEM_MAX)n=ELEM_MAX; el_target=n; }
+void elem_add_target(int d){ elem_set_target(el_target+d); }
+void elem_set_pattern(int p){ el_pattern=p&3; }
+void elem_next_pattern(void){ el_pattern=(el_pattern+1)&3; }
+static void elem_add(int ox,int oy)
+{
+    int ang, s, c, spd, vx, vy;
+    Elem* e;
+    if (el_n >= ELEM_MAX) return;
+    switch (el_pattern) {
+    case 0: ang=el_ang; el_ang=(el_ang+64)&1023; break;      /* ring */
+    case 1: ang=el_ang; el_ang=(el_ang+23)&1023; break;      /* spiral (44 arms) */
+    case 2: { int aim=(1023-get_deg(ship.x-ox, ship.y-oy))&1023;
+              ang=(aim + ((int)(el_ang%5)-2)*60) & 1023; el_ang++; break; } /* aimed 5-way fan */
+    default: ang=el_ang; el_ang=(el_ang+128)&1023; break;    /* wall/fan */
+    }
+    s=sctbl_get(ang); c=sctbl_get((ang+256)&1023);
+    /* All patterns start on a small ring around the boss instead of one
+       pixel: the centre stays readable and consecutive bullets keep a gap
+       (the old one-point spawn overlapped everything). */
+    { int r = 4500 + (int)(el_tick & 3u) * 1200;   /* radial dither: no exact stacking */
+      ox += (c*r)>>8; oy += (s*r)>>8; }
+    spd=900;
+    vx=(c*spd)>>8; vy=(s*spd)>>8;
+    e=&el[el_n++];
+    e->x=ox; e->y=oy; e->vx=vx; e->vy=vy; e->ang=(int16_t)ang;
+    e->cnt=0; e->size=el_size; e->shape=0; e->col=(unsigned char)(el_tick&3);
+}
+void elem_step(int ox,int oy)
+{
+    int i, n=0, budget=100;  /* high enough to reach the 4096 target for the size sweep */
+    /* Default: hold the measured 60 fps target for the current size. The 'b'
+       key only starts the +50 calibration sweep. */
+    el_auto_t++;
+    if (el_bench && el_auto_t >= 60) {
+        el_auto_t = 0;
+        if (el_target < 2000) el_target += 50;
+    }
+    for (i=0;i<el_n;i++) {
+        Elem* e=&el[i];
+        e->x+=e->vx; e->y+=e->vy; e->cnt++;
+        if (e->x < -FIELD_WIDTH_8/2 || e->x >= FIELD_WIDTH_8/2 ||
+            e->y < -FIELD_HEIGHT_8/2 || e->y >= FIELD_HEIGHT_8/2) continue;
+        if (n!=i) el[n]=*e;
+        n++;
+    }
+    el_n=n; el_tick++;
+    while (el_n<el_target && budget-- >0) elem_add(ox,oy);
+}
+void elem_draw(void)
+{
+    int i;
+    sp_frame_setup();
+    for (i=0;i<el_n;i++) {
+        uint32_t w[4];
+        Elem* e=&el[i];
+        int r=sp_make_words((float)e->x/(float)FIELD_SCREEN_RATIO,
+                            -(float)e->y/(float)FIELD_SCREEN_RATIO,
+                            e->size, e->ang, (int)e->cnt,
+                            (int)e->shape, (int)e->col, w);
+        if (r==1) sp_emit_words(w);
+    }
+    sp_flush();
 }

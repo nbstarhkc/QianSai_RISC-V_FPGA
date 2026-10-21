@@ -17,6 +17,7 @@
 /* AoS/宿主构建没有 SoA 的逐颗探针：给诊断键提供占位定义，保证标准构建可链接。 */
 int g_probe_noang, g_probe_seq, g_probe_draw, g_probe_noread, g_probe_nostore;
 int g_probe_nodiv1, g_probe_nodiv2;
+int g_probe_samecell;
 float g_probe_scale = 1.0f;
 uint32_t g_probe_t_fill, g_probe_t_emit, g_probe_t_deg, g_probe_t_degn, g_probe_t_mw;
 uint32_t g_probe_nfill, g_probe_nfall;
@@ -201,6 +202,9 @@ void rr_diag_key(char c){
                 rr_printf("[rr] probe_scale=%d\n", (int)(g_probe_scale*100)); } break;
     case '0': { extern int g_probe_draw; g_probe_draw = (g_probe_draw == 1) ? 4 : 1;
                 rr_printf("[rr] probe_draw=%d\n", g_probe_draw); } break;
+    /* 'u' 探针：所有弹强制同一 cell/尺寸（纹理取数归因）。 */
+    case 'u': { extern int g_probe_samecell; g_probe_samecell ^= 1;
+                rr_printf("[rr] samecell=%d\n", g_probe_samecell); } break;
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
     /* 'l' 循环 bench 风暴规模（1..12 个电池），用于扫弹数-帧时曲线。 */
     case 'l': { extern int bench_nbat; bench_nbat = bench_nbat>=12 ? 1 : bench_nbat+1;
@@ -650,8 +654,10 @@ RrInput rr_poll(void){
     rr_nfrag0=g_n_fragdraw2;
     GcInput in=gc_poll();RrInput r={in.pad,in.rise,in.back,0,in.ch,in.mx,in.my,in.rt,in.lt};
     /* 演示模式切换：手柄 Y（硬件掩码 bit15，gc_common 已映射成 GC_Y）。
-       注意别和 gc_poll 的映射字符冲突——手柄位不走 ASCII 通路，安全。 */
-    if(in.rise&GC_Y){ g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); }
+       注意别和 gc_poll 的映射字符冲突——手柄位不走 ASCII 通路，安全。
+       PERF 模式里 Y 改作 T0~T4 档位切换，不再动演示模式。 */
+    { extern int g_perf_mode;
+      if(in.rise&GC_Y && !g_perf_mode){ g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); } }
     if(in.hold){gc_hold_for_capture(rr_fb);r.rebase=1;}
     /* The host reads the framebuffer after we return; flush first, or it can
        see dirty lines the CPU has not written back yet. Every other screen
@@ -681,6 +687,16 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
     previous_frame=frame;previous_time=now;
     rr_printf("RR frame=%u logic=%u status=%d stage=%d mode=%d x=%d y=%d shield=%d laser=%d bullets=%d\n",
               frame,logic,status,stage,mode,x,y,shield,laser,bullets);
+#ifdef RR_SOA
+    /* Element-scene telemetry for the N/size/FPS curve (auto count ramp). */
+    { extern int g_perf_mode;
+      extern int elem_live_count(void), elem_target_count(void);
+      extern int elem_display_px(void), elem_pattern_get(void);
+      if (g_perf_mode)
+          rr_printf("RRE n=%d target=%d size=%d pat=%d fps=%u\n",
+                    elem_live_count(), elem_target_count(), elem_display_px(),
+                    elem_pattern_get(), fps); }
+#endif
     /* Per-frame averages; cmds is the last completed frame's descriptor count. */
     rr_printf("RRD cmds=%u bbox=%u ec=%u sq=%u line=%u box=%u qd=%u flush=%u stall=%u nopush=%u"
               " submit_us=%u flush_us=%u\n",

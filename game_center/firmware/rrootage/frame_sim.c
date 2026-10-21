@@ -25,6 +25,17 @@ static inline uint32_t bp_tick(void) { return 0u; }
 #endif
 #include <math.h>
 #endif
+/* PERF mode state. Declared before boss_sim.c because setFoeBattery() reads
+   g_perf_program to force the boss's batteries onto a custom BML program. */
+int g_perf_mode;
+#ifdef RR_SOA
+/* PERF element scene (stream firmware only). The boss/stage/HUD are the normal
+   ones; these drive the simplified-logic barrage. */
+void elem_reset(void); void elem_set_target(int); void elem_add_target(int);
+void elem_add_size(float); int elem_display_px(void); void elem_bench_restart(void);
+void elem_step(int,int); void elem_set_pattern(int); void elem_next_pattern(void);
+int elem_live_count(void); void elem_draw(void);
+#endif
 #include "boss_sim.c"
 
 #include "draw2_sim.h"
@@ -530,8 +541,8 @@ static struct { uint32_t upd,build,submit,total,cmds,frag,crc; } perf_rows[PERF_
 #define QUIT_STAGE_NUM STAGE_NUM
 static int g_status = ST_TITLE, g_slcStg, g_slcMode = RR_MODE;
 #ifdef RR_SOA
-static int g_perf_mode, g_perf_k = 1, g_perf_style = 0;
-extern void rr_perf_spawn(int, int);
+static int g_perf_style = 0;
+extern void rr_perf_apply(int);
 #endif
 static int g_actual_stage, g_actual_mode;
 static int g_goCnt, g_clearCnt, g_titleCnt, g_demoStg;
@@ -617,7 +628,7 @@ static void rr_begin_stage(int stg, int md)
     int pm = md;
 #ifdef RR_SOA
     g_perf_mode = (md == 4);
-    if (g_perf_mode) { pm = 0; g_perf_k = 1; g_perf_style = 0; }   /* 测试场景复用 NORMAL */
+    if (g_perf_mode) pm = 0;   /* 测试场景复用 NORMAL；档位跨重开保留 */
 #endif
     score=0;
     g_actual_stage = stg; g_actual_mode = md;
@@ -626,9 +637,33 @@ static void rr_begin_stage(int stg, int md)
     player_init(pm);
     lives = 2; gameOver = 0; shipUsed = 0;
     init_stage_state(stg);
+#ifdef RR_SOA
+    /* PERF: a normal boss stage whose batteries are forced onto the custom
+       BML program for the selected tier. Boss structure, rank, battery layout,
+       movement and HUD are the normal-stage ones. */
+    if (g_perf_mode) {
+        if (g_perf_style < 0 || g_perf_style > 4) g_perf_style = 0;
+        rr_perf_apply(g_perf_style);
+    } else {
+        rr_perf_apply(-1);   /* normal stage: no script override */
+    }
+#endif
     createBoss(stageSeed, stageRank, stg / SAME_RANK_STAGE_NUM);
 #ifdef RR_SOA
-    if (g_perf_mode) rr_perf_spawn(g_perf_k, g_perf_style);
+    if (g_perf_mode) {
+        /* Normal boss/stage/HUD, but no BulletML batteries: the element table
+           below is the only barrage source. The boss is kept alive so the
+           scene is a boss fight, not a test bench. */
+        int j, k;
+        for (j = 0; j < boss.patternNum; j++) {
+            boss.topAttack[j].barrageType = NOT_EXIST_BARRAGE;
+            for (k = 0; k < boss.batteryGroupNum; k++)
+                boss.batteryGroup[k].attack[j].barrageType = NOT_EXIST_BARRAGE;
+        }
+        boss.shield = BOSS_SHIELD_MAX;
+        boss.patternChangeShield = BOSS_SHIELD_MAX;
+        elem_reset(); elem_set_target(1000); elem_set_pattern(0);
+    }
 #endif
 }
 

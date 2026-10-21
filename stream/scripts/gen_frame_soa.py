@@ -23,8 +23,9 @@ old = '''    /* drawBullets */
                  1023 - get_deg(fe->x - fe->px, fe->y - fe->py), fe->cnt,
                  fe->bshape, fe->color % BULLET_COLOR_NUM);
     }'''
-new = '''    /* drawBullets — stream: dense + cached ang */
-    { void foe_draw_bullets(void); foe_draw_bullets(); }'''
+new = '''    /* drawBullets — PERF uses the element scene, normal stages use the pool */
+    { void foe_draw_bullets(void); void elem_draw(void); extern int g_perf_mode;
+      if (g_perf_mode) elem_draw(); else foe_draw_bullets(); }'''
 if old not in text:
     raise SystemExit('gen_frame_soa: drawBullets block not found')
 text = text.replace(old, new, 1)
@@ -53,6 +54,9 @@ rep('    { d2_clear(5,7,13); draw_background(); }',
 rep('static void render_frame(void)', '''extern uint32_t g_hud_show, g_hud_fps_x10;
 extern int foe_live_count(void);
 extern int foe_dominant_cell(int*, int*);
+extern int g_perf_mode;
+extern int elem_live_count(void);
+extern int elem_display_px(void);
 extern void letter_string_screen(const char*, int, int, int, uint32_t);
 extern void rr_fill_screen(int, int, int, int, uint32_t);
 /* 右带性能面板：用引擎自己的实色命令绘制（与场景同序，无竞争闪烁）。 */
@@ -63,10 +67,10 @@ static void hud_panel(void)
     if (!g_hud_show) return;
     rr_fill_screen(0, 0, 80, 360, 0xFF000000u);      /* 左右边带统一纯黑 */
     rr_fill_screen(560, 0, 80, 360, 0xFF000000u);
-    foe_dominant_cell(&w, &h);
+    if (g_perf_mode) { w = h = elem_display_px(); } else foe_dominant_cell(&w, &h);
 #define HUDS(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 634 - (int)(n * (sz) * 1.7f);         letter_string_screen((txt), lx, (yy), (sz), (col)); } while (0)
     HUDS("BULLETS", 2, 6, 0xFF8C8CA0u);
-    rr_snprintf(b, sizeof(b), "%d", foe_live_count());
+    rr_snprintf(b, sizeof(b), "%d", g_perf_mode ? elem_live_count() : foe_live_count());
     HUDS(b, 26, 12, 0xFFEEEEF8u);
     rr_fill_screen(566, 46, 68, 1, 0xFF323240u);
     HUDS("FPS", 58, 6, 0xFF8C8CA0u);

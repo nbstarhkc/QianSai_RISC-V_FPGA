@@ -431,6 +431,12 @@ static void setAttack(Attack* at, fix_t rank, int center)
     setAttackRank(at, rank);
 }
 
+#ifdef RR_SOA
+/* PERF: forced barrage index for every boss battery (see rr_bench.c). -1 keeps
+   the normal random/table selection. */
+extern int g_perf_program;
+#endif
+
 static void setFoeBattery(Boss* bs, Battery* bt, Attack* at,
                           BatteryShape* sp, Limiter* lt, int idx)
 {
@@ -451,6 +457,12 @@ static void setFoeBattery(Boss* bs, Battery* bt, Attack* at,
             mrp[mi] = g_barrage_idx[at->morphType][at->morphIdx[mi] % g_barrage_num[at->morphType]];
         }
     }
+#ifdef RR_SOA
+    /* Keep every morph stage on the same custom script; the morph still changes
+       the battery's appearance (shape/size) exactly as in a normal stage. */
+    if (g_perf_program >= 0)
+        for (i = 0; i < MORPH_PATTERN_MAX; i++) mrp[i] = g_perf_program;
+#endif
     xr = at->xReverse;
     if (at->xrAlter && (idx & 1) == 1) xr = -xr;
     if (getenv("BOSS_TRACE"))
@@ -459,11 +471,14 @@ static void setFoeBattery(Boss* bs, Battery* bt, Attack* at,
                 g_barrage_idx[at->barrageType][at->barrageIdx], xr,
                 (double)at->morphRank / 281474976710656.0,
                 (double)at->speedRank / 281474976710656.0);
-    bt->foe = foe_add_battery(bs->x + bt->x, bs->y + bt->y, at->rank, 512, 0, xr,
-                              mrp, at->morphCnt, at->morphHalf, at->morphRank, at->speedRank,
-                              sp->color, sp->bulletShape, sp->bulletSize,
-                              lt, at->ikaType,
-                              g_barrage_idx[at->barrageType][at->barrageIdx]);
+    { int program = g_barrage_idx[at->barrageType][at->barrageIdx];
+#ifdef RR_SOA
+      if (g_perf_program >= 0) program = g_perf_program;
+#endif
+      bt->foe = foe_add_battery(bs->x + bt->x, bs->y + bt->y, at->rank, 512, 0, xr,
+                                mrp, at->morphCnt, at->morphHalf, at->morphRank, at->speedRank,
+                                sp->color, sp->bulletShape, sp->bulletSize,
+                                lt, at->ikaType, program); }
 }
 
 /* ---------------- createBoss ---------------- */
@@ -725,6 +740,7 @@ int bossLastDamage;
 
 void boss_damage(int dmg)
 {
+    if (g_perf_mode) return;   /* PERF element scene: keep the boss fight alive */
     /* Homing/reflected shots can arrive after a phase has ended. */
     if(dmg<=0||(boss.state!=ATTACKING&&boss.state!=LAST_ATTACK))return;
     if(dmg>boss.shield)dmg=boss.shield;
