@@ -667,8 +667,8 @@ static void addBossTreeFrag(BossTree* bt)
     int ox, oy;
     fix_t x, y;
     int bpn;
-    x = Q((double)boss.x / FIELD_SCREEN_RATIO);
-    y = -Q((double)boss.y / FIELD_SCREEN_RATIO);
+    x = Qd((int64_t)(boss.x * (float)FIELD_SCREEN_RATIO), FIELD_SCREEN_RATIO);
+    y = -Qd((int64_t)(boss.y * (float)FIELD_SCREEN_RATIO), FIELD_SCREEN_RATIO);
     bpn = bt->posNum - 1;
     for (i = 0; i < bpn; i++) {
         ox = (int)((bt->x[i + 1] - bt->x[i]) >> 40);

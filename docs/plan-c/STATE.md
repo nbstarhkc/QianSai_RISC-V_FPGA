@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 06:03（定时任务轮次）
+更新：2026-10-22 07:02（定时任务轮次）
 阶段：M4 — SoC 去 D 评估（进行中）
-下一动作：清 printf/`%f` 与帧统计的 double；Boss 的 `Q()` 主体已改整数，
-只剩 `boss.x/y`（float→Q）两处。板端对拍仍待 UART。
+下一动作：清 `%.17g`/`%f` 诊断打印与帧统计里的 double，然后重跑
+F-only 固件链接。板端对拍仍待 UART。
 
 ## 已完成
 
@@ -110,6 +110,15 @@
   - 固件 4,951,276 B，sha256
     `5758234abc44a2c0c65401550820317e20d825b703eded588ca4d6582ca17445`，
     烧写回读一致（`logs/flash_20261022_060204`）。
+- M4 第三片：Boss 渲染的 `Q((double)boss.x/y)` 也改整数
+  - `boss.x/y` 是 float；改为 `Qd((int64)(boss.x*10000.0f), 10000)`，
+    不再经 double 除法。Boss 文件里 `Q((double)` 已归零；
+  - 固件 4,951,420 B，sha256
+    `c863a3a5cc8954d5ac08bec7809cd8698ffd89f147803c867c73941e1900acc1`，
+    烧写回读一致（`logs/flash_20261022_070147`）。
+  - 剩余 double：`dump_shape`/`main` 的 `%.17g`（host 诊断，板端未调用，
+    `--gc` 可丢）、`rr_format` 的 `%f`、`frame_sim` 的 `double bs[3]` 与
+    `g_sec_us`（host 计时）。
 
 ## 待用户验证
 
