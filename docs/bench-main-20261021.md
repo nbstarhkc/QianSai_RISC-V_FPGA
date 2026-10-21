@@ -10,6 +10,29 @@
 板：COM22；main bit `8f6af478cf5b37a26d40e76e0e8fbf9ff6e93a1e701df031ea80e69a67f6a19a`
 （XLR 48,462/60,800、mem 238/256、core setup +0.079 ns）；应用最终 4,950,156 B。
 
+## 字段与缩写
+
+| 缩写/列 | 全称/含义 | 口径与单位 |
+|---|---|---|
+| CPU ms | CPU 半区时间 | CPU 用软件逐像素写入 DDR 绘制同一半屏，含 `sync_cache()` 回写；HALVES 的一部分，单位 ms |
+| HW ms | 硬件半区时间 | 从开始发描述符到 `B(0x64)` 完成计数排空；HALVES 的另一部分，单位 ms |
+| 加速比 | CPU / HW | `CPU ms ÷ HW ms`，不是整帧 FPS 比 |
+| ENG % | Engine busy | 引擎真正忙的周期占 HW 墙钟的比例；`eng_cyc / HW`，不是提交占比 |
+| EFF px/clk | Efficiency，像素/引擎周期 | 本帧发出的像素数 ÷ 引擎忙周期；FILL 峰值约 2 px/clk，COPY/BLEND 更低 |
+| SUB ms | Submission | CPU 从开始到“所有描述符已发出”的时间，含环满等待；单位 ms |
+| WAIT ms | Wait/drain | 从描述符发完到引擎完成计数排空的时间，含 fence/尾批；单位 ms |
+| CMDS | Commands | 本帧 HW 半区实际提交的描述符数（含清屏、图片、方块） |
+| PX | Pixels issued | 本帧要求绘制的像素总量；包含清屏/图片/方块，重叠区域按绘制量重复计 |
+| 块数 / BLK | Blocks | 方块数量，矩阵取 256/512/1024/2048 |
+| 模式/尺寸 | Mode / Size | 固定尺寸为每个方块 w=h=16/8/4/2/1；随机为每个方块独立 w,h∈[2,16]，尺寸参数不参与负载 |
+| HALVES | 左右半屏合计 | `CPU ms + HW ms`；不含 HUD 和 present/VBlank，故不是完整 loop 时间 |
+| CHK | 自检 | `eng_cyc <= HW 墙钟`；表中 `chk=0` 表示所有帧通过 |
+| XLR | Efinix 逻辑单元 | 位流逻辑资源占用（`48,462/60,800`） |
+| mem | 嵌入式存储块 | 位流 RAM 块占用（`238/256`） |
+| core setup | 核心时钟建立时间余量 | 100 MHz `core_clk` 的最差 setup slack，`+0.079 ns` 表示通过但余量很小 |
+
+随机模式忽略尺寸，所以随机行没有“16×16/8×8”之分；原矩阵的 5 个尺寸格是同一负载，文档只保留一行。
+
 ## 全部组合（24 行）
 
 固定尺寸保留 16/8/4/2/1；随机模式尺寸不参与负载，只按块数列一行。
