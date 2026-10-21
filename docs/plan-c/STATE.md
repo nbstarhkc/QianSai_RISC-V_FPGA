@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 00:37（用户交互轮次）
+更新：2026-10-22 01:03（定时任务轮次）
 阶段：M2 — 普通关卡绘制/几何（进行中）
-下一动作：`d2_shape`/`emit_cell` 的逐精灵几何定点化（Boss/自机/激光/回退弹）。
-碎片/线段热路径已改 Q16（本条已完成）；`rr_fastmath` 的 double 已清。
+下一动作：`d2_shape` 的 w2s 定点化 + `emit_cell`/Boss 几何（屏幕坐标 Q16）。
+scale 除法缓存已落（本条已完成）。
 
 ## 已完成
 
@@ -43,6 +43,14 @@
   - 固件 4,963,244 B（比上一版小 624 B），sha256
     `4911a3e939dc64cbd993da3c5aec54a279a8978eceb203c4d4e0a0d3b68f35f8`，
     烧写回读一致（`logs/flash_20261022_003650`）。
+- M2 第四片：`emit_cell_ang` 的 scale 缓存（生成器注入）
+  - 原来每精灵 2 次 float 除法（`scale*65536` / `65536/scale`）；Boss/自机/
+    激光/回退弹每帧复用少数尺寸，改成 16 槽 key 缓存，未命中才算旧表达式；
+  - 缓存放在 `gen_draw2_soa.py` 注入的 `emit_cell_ang`（真正编译的是生成物），
+    源码保持原样以免破坏生成器匹配；
+  - 数值与旧路径逐位相同（同一 float 表达式）；固件 4,963,340 B，sha256
+    `6eeb20a97c5970a8b61c8534584dfcd79990ad372e9bdce3db376a121c058480`，
+    烧写回读一致（`logs/flash_20261022_010245`）。
 
 ## 待用户验证
 
@@ -68,7 +76,7 @@
 
 - `docs/plan-c/M0-baseline.md`、`M1-fixedpoint.md`
 - `scripts/perf/check_sp_fix.py`、`check_frag_fx.py`（宿主 A/B）
-- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/flash_m1.log`、`tmp/flash_m2.log`、`tmp/flash_m2f.log`、`tmp/flash_m2d.log`
+- `tmp/build_m1.log`、`tmp/build_m2c.log`、`tmp/build_m2f.log`、`tmp/build_m2d3.log`、`tmp/build_m2e2.log`、`tmp/flash_*.log`
 - 基线性能：`docs/perf-element-20261021.md`
 
 ## 备注
