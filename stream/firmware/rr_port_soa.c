@@ -236,6 +236,8 @@ void rr_perf_accum(void);
 void rr_perf_report(void);
 
 #ifdef RR_HOST_TEST
+/* host 链不链 gc_common.o：震动是板端副作用，这里给空实现。 */
+void gc_rumble(unsigned char l,unsigned char r){(void)l;(void)r;}
 /* 't' 键的 A/B 开关。板端定义在 firmware/hw.c（它会把它并进 cfg_flags 的
  * flag13），宿主测试不链接那个文件，所以这里补一个定义：宿主侧没有 RTL，
  * 这个值只被 rr_diag_key 存取，不影响仿真出的命令流。 */

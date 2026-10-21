@@ -57,6 +57,12 @@ typedef struct {
     int16_t ang, pad2_;
 } FoeHot;
 static FoeHot h[FOE_MAX];
+/* Draw-only compact view. FoeHot is 84 B and its draw fields span 2-3 cache
+   lines; the renderer needs only 20 B. The motion step (and spawn) fills this
+   array, so the draw pass is one sequential line per bullet. */
+typedef struct { int x,y; int16_t ang; uint16_t cnt; float size;
+                 unsigned char shape,col,kind,pad; } DrawSpr;
+static DrawSpr ds[FOE_MAX];
 void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx);
 static inline void foe_to_hot(int i){
     Foe* fe=&foes[i]; FoeHot* p=&h[i];
@@ -67,7 +73,9 @@ static inline void foe_to_hot(int i){
     p->rank=fe->speedRank; p->col=(unsigned char)fe->color;
     p->bshape=(unsigned char)fe->bshape;
     p->bsize_f=fe->bsize_f; p->kind=(unsigned char)fe->spc;
-    p->ang=511;
+    /* ang is owned by the motion step (recomputed only when mx/my change);
+       a command sync must not reset it. New bullets get 511 + a forced first
+       update in foe_mark below. */
 }
 static inline void hot_to_foe(int i){
     Foe* fe=&foes[i]; FoeHot* p=&h[i];
@@ -93,7 +101,14 @@ rep('''    fe->spc = v;
         int _was = foe_live_flag[_mi];
         int _now = (v != NOT_EXIST);
         foe_live_flag[_mi] = (uint8_t)_now;
-        if (_now && !_was) { foe_live_push(_mi); foe_to_hot(_mi); }
+        if (_now && !_was) {
+            foe_live_push(_mi); foe_to_hot(_mi);
+            h[_mi].ang = 511;
+            h[_mi].amx = 0x7fffffff; h[_mi].amy = 0x7fffffff;
+            ds[_mi].x=h[_mi].x; ds[_mi].y=h[_mi].y; ds[_mi].ang=511;
+            ds[_mi].cnt=(uint16_t)h[_mi].cnt; ds[_mi].size=h[_mi].bsize_f;
+            ds[_mi].shape=h[_mi].bshape; ds[_mi].col=h[_mi].col; ds[_mi].kind=h[_mi].kind;
+        }
         if (!_now && _was) foe_live_drop(_mi);
     }''', 'foe_mark')
 
@@ -144,7 +159,10 @@ rep('''            fe->mx = mx * fe->xReverse;
                 h[i].amx = h[i].mx;
                 h[i].amy = h[i].my;
                 h[i].ang = (int16_t)(1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py));
-            }''', 'mx')
+            }
+            ds[i].x=h[i].x; ds[i].y=h[i].y; ds[i].ang=h[i].ang;
+            ds[i].cnt=(uint16_t)h[i].cnt; ds[i].size=h[i].bsize_f;
+            ds[i].shape=h[i].bshape; ds[i].col=h[i].col; ds[i].kind=h[i].kind;''', 'mx')
 
 rep('''        if (fe->spc != BATTERY) {
             int amx = fe->mx < 0 ? -fe->mx : fe->mx;
@@ -222,6 +240,9 @@ void rr_perf_snap(void);
 void rr_perf_accum(void);
 void rr_perf_report(void);
 extern uint32_t g_sp_bullets;   /* 'k' 键 A/B：1=硬件 sprite_batch，0=CPU 环 */
+/* 探针量在 rr_port.c 定义（stock 与 SoA 两条链都编它）；这里只声明。 */
+extern float g_probe_scale;
+extern int g_probe_draw, g_probe_noread;
 /* 性能探针（默认关，只用于 A/B 测量）：缩放只改填充量，抽画只改逐颗绘制次数。 */
 float g_probe_scale = 1.0f;
 int   g_probe_draw  = 1;

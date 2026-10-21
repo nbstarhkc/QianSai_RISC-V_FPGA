@@ -40,10 +40,10 @@ int main(void) {
   REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | USB_GAMEPAD_RIGHT | USB_GAMEPAD_A_HELD;
   in = poll_bytes(0, 0); assert(in.pad == (GC_RIGHT | GC_A) && in.rise == (GC_RIGHT | GC_A));
   in = poll_bytes(0, 0); assert(in.pad == (GC_RIGHT | GC_A) && !in.rise);
-  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | (1u << 16);
+  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | (1u << 24);
   in = poll_bytes(0, 0); assert(!in.pad && in.rise == GC_A);
   in = poll_bytes(0, 0); assert(!in.pad && !in.rise);
-  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | USB_GAMEPAD_LEFT | (1u << 16);
+  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | USB_GAMEPAD_LEFT | (1u << 24);
   in = poll_bytes(0, 0); assert(in.pad == GC_LEFT && in.rise == GC_LEFT);
   REG(USB_GAMEPAD_STATE) = 0;                      /* receiver unplugged */
   in = poll_bytes(0, 0); assert(!in.pad && !in.rise);
@@ -53,7 +53,7 @@ int main(void) {
   in = poll_bytes(0, 0); assert(in.pad == GC_UP && in.rise == GC_UP);
   in = poll_bytes(0, 0); assert(in.pad == GC_UP && !in.rise);
   REG(USB_GAMEPAD_ID) = 0;                         /* old FPGA / no interface */
-  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | USB_GAMEPAD_LEFT | (7u << 16);
+  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | USB_GAMEPAD_LEFT | (7u << 24);
   in = poll_bytes(0, 0); assert(!in.pad && !in.rise);
   /* B/X are the secondary key, Start/Back are the Q action (edge only). */
   REG(USB_GAMEPAD_ID) = USB_GAMEPAD_ID_VALUE;
@@ -74,10 +74,11 @@ int main(void) {
   in = poll_bytes(0, 0); assert(!in.back);
   /* Analogue left stick: 0x90 is LY:LX, screen y grows downwards, and the
      dead zone must swallow a resting stick. */
-  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | (1u << 16);
-  REG(USB_GAMEPAD_LEFT_AXIS) = ((uint32_t)(uint16_t)16384 << 16) | (uint16_t)32767;
-  in = poll_bytes(0, 0); assert(in.ax == 256 && in.ay == -128);
-  REG(USB_GAMEPAD_LEFT_AXIS) = ((uint32_t)(uint16_t)5000 << 16) | (uint16_t)5000;
+  REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | (1u << 24);
+  /* 0x88 = {LY[15:8], LX[15:8], RY}: full-scale X (0x7F), half-scale Y (0x40). */
+  REG(USB_GAMEPAD_LEFT_AXIS) = ((uint32_t)0x40u << 24) | ((uint32_t)0x7Fu << 16);
+  in = poll_bytes(0, 0); assert(in.ax == 254 && in.ay == -128);  /* top byte is Q7: 127*2 */
+  REG(USB_GAMEPAD_LEFT_AXIS) = ((uint32_t)0x13u << 24) | ((uint32_t)0x13u << 16);  /* ~5% both axes */
   in = poll_bytes(0, 0); assert(in.ax == 0 && in.ay == 0);
   REG(USB_GAMEPAD_LEFT_AXIS) = 0;
   in = poll_bytes(0, 0); assert(in.ax == 0 && in.ay == 0);

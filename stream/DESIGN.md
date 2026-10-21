@@ -56,7 +56,7 @@ stream/
 
 ## 与旧树的关系
 
-- 旧 `game_center/firmware/rrootage` **保留**，`desc_hash=81b3d2084fa82a52` 仍是玩法金标准。
+- 旧 `game_center/firmware/rrootage` **保留**，`desc_hash=45eadcdb4d5e9db3` 仍是玩法金标准（2026-10-19 新基线；旧 `81b3d2084fa82a52` 因 `c078729` 输入/演示模式改造失效）。
 - 本树先做 **宿主可跑的 SoA 核 + 与旧运动/发射语义对拍**，再接到板端 HAL。
 - 迁移策略：Body/DrawList 稳定后，旧 `Foe` 变成薄封装或直接删除。
 

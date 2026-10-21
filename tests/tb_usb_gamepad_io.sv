@@ -43,13 +43,17 @@ module tb_usb_gamepad_io;
         end
     endtask
     reg [31:0] pattern=0;
-    wire [223:0] source={pattern,~pattern,pattern,~pattern,pattern,~pattern,pattern};
-    wire [223:0] snapshot;
+    wire [127:0] source={~pattern,pattern,~pattern,pattern};
+    wire [127:0] snapshot;
     usb_gamepad_snapshot cdc(clk,pclk,reset,reset,source,snapshot);
     always @(posedge clk) if(!reset) pattern<=pattern+1;
     integer snapshots=0;
     always @(negedge pclk) if(!reset && snapshot!=0) begin
-        if(snapshot!=={snapshot[31:0],~snapshot[31:0],snapshot[31:0],~snapshot[31:0],snapshot[31:0],~snapshot[31:0],snapshot[31:0]})
+        /* Four alternating words; a torn capture would break the word-to-word
+           relation, which is what this checks (the old self-referential
+           concatenation only worked with an odd word count). */
+        if(!(snapshot[31:0]==~snapshot[63:32] && snapshot[63:32]==~snapshot[95:64]
+             && snapshot[95:64]==~snapshot[127:96]))
             $fatal(1,"Torn input snapshot");
         snapshots++;
     end

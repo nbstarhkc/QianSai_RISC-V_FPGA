@@ -164,6 +164,8 @@ uint32_t g_probe_t_slot, g_probe_t_slotn;   /* 探针：环槽获取累计拍数
 uint32_t g_probe_t_commit, g_probe_t_commitn;   /* 探针：环提交累计拍数与次数 */
 
 
+/* 探针量在 rr_port.c 定义；这里只声明（两条链共用）。 */
+extern int g_probe_nodiv1, g_probe_nodiv2, g_probe_nostore;
 int sp_draw_bullet(float x, float y, float size, int d, int cnt, int type, int colorIdx)
 {
     float sx = w2sx(x, 0.0f), sy = w2sy(y, 0.0f);

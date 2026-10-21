@@ -43,7 +43,7 @@ _start:
   j 3b
 4:la t0, __bss_start
   la t1, __bss_end
-5:bgeu t0,t1,6f
+5:bgeu t0,t1,.Lgcram0
   sw zero,0(t0)
   addi t0,t0,4
   j 5b
