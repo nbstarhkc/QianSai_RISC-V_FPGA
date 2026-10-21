@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 04:25（定时任务轮次）
+更新：2026-10-22 06:03（定时任务轮次）
 阶段：M4 — SoC 去 D 评估（进行中）
-下一动作：清掉剩余 double（Boss 的 Q()/printf 的 %f/帧统计），让 F-only
-固件能链接；板端固定 seed 对拍仍待 UART。
+下一动作：清 printf/`%f` 与帧统计的 double；Boss 的 `Q()` 主体已改整数，
+只剩 `boss.x/y`（float→Q）两处。板端对拍仍待 UART。
 
 ## 已完成
 
@@ -101,6 +101,15 @@
     吃掉了 5 MB 窗口余量；
   - 结论：**F-only 的前置条件是先把应用里剩余 double 清零**，不是只改 SoC；
     settings 已恢复 FPEXT=1，避免主树构建被破坏。
+- M4 第二片：Boss 的 `Q(double)` 改整数 `Qd(num, den)`
+  - 除 `boss.x/y`（float 输入）外，battery 坐标/尺寸/rank/speed 等 18 处
+    改成 `Qd(num, den)`：`(num<<48)/den` 的 128 位中间值，向零截断；
+  - 宿主 A/B（`scripts/perf/check_boss_q.py`，50 万组）：**39% 的值有差异**，
+    但差在旧 double 的低位——旧 `Q((double)n/d)` 在 n≈2^24 时只有 53 位有效，
+    新整数是精确值，差 ~2^-48 量级（7e-14），视觉/物理不可见；
+  - 固件 4,951,276 B，sha256
+    `5758234abc44a2c0c65401550820317e20d825b703eded588ca4d6582ca17445`，
+    烧写回读一致（`logs/flash_20261022_060204`）。
 
 ## 待用户验证
 

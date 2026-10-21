@@ -1,3 +1,4 @@
+#include "rr_wide.h"
 /* boss_sim.c — rRootage boss 弹幕驱动（boss.cc 的定点移植）+ 逐帧场景输出。
  *
  * 范围：
@@ -183,6 +184,20 @@ static int bossTimer;
 static int allLmtOn = 0;
 static int bossDstBaseTime;
 
+/* num/den 的 Q16.48（向零截断），128 位中间值；替代原来的 double 转换。 */
+static fix_t Qd(int64_t num, int64_t den)
+{
+    int neg;
+    uint64_t un, ud, q;
+    rr_u128v n;
+    if (den == 0) return 0;
+    neg = ((num < 0) != (den < 0));
+    un = (uint64_t)(num < 0 ? -num : num);
+    ud = (uint64_t)(den < 0 ? -den : den);
+    n = rr_u128_mul(un, (uint64_t)FIX_ONE);
+    q = rr_u128_div64(n, ud, 0);
+    return (fix_t)(neg ? -(int64_t)q : (int64_t)q);
+}
 static fix_t Q(double v) { return (fix_t)(v * 281474976710656.0); }   /* 2^48 */
 
 /* ---------------- 形状生成（boss.cc） ---------------- */
@@ -223,9 +238,9 @@ static void setBossWing(BossWing* lw, BossWing* rw, int size, int num)
     lw->size = rw->size = 0;
     for (i = 0; i < num; i++) {
         for (j = 0; j < 2; j++) {
-            lw->x[i][j] = Q(((double)(randN(size / 2) + size / 2) / FIELD_SCREEN_RATIO)) * (randN(2) * 2 - 1);
-            lw->y[i][j] = Q(((double)(randN(size / 2) + size / 2) / FIELD_SCREEN_RATIO)) * (randN(2) * 2 - 1);
-            lw->z[i][j] = Q(((double)(randN(size / 2) + size / 2) / FIELD_SCREEN_RATIO)) * (randN(2) * 2 - 1);
+            lw->x[i][j] = Qd(randN(size / 2) + size / 2, FIELD_SCREEN_RATIO) * (randN(2) * 2 - 1);
+            lw->y[i][j] = Qd(randN(size / 2) + size / 2, FIELD_SCREEN_RATIO) * (randN(2) * 2 - 1);
+            lw->z[i][j] = Qd(randN(size / 2) + size / 2, FIELD_SCREEN_RATIO) * (randN(2) * 2 - 1);
             rw->x[i][j] = -lw->x[i][j];
             rw->y[i][j] = lw->y[i][j];
             rw->z[i][j] = lw->z[i][j];
@@ -249,11 +264,11 @@ static void setBossTree(BatteryGroup* bg, BossTree* left, BossTree* right)
     cx = cy = 0;
     for (i = 0; i < bn; i++) {
         cx += bg->battery[i].x; cy += bg->battery[i].y;
-        left->ex[i] = Q((double)bg->battery[i].x / FIELD_SCREEN_RATIO);
-        left->ey[i] = Q((double)bg->battery[i].y / FIELD_SCREEN_RATIO);
+        left->ex[i] = Qd(bg->battery[i].x, FIELD_SCREEN_RATIO);
+        left->ey[i] = Qd(bg->battery[i].y, FIELD_SCREEN_RATIO);
         left->ez[i] = 0;
-        right->ex[i] = -Q((double)bg->battery[i].x / FIELD_SCREEN_RATIO);
-        right->ey[i] = Q((double)bg->battery[i].y / FIELD_SCREEN_RATIO);
+        right->ex[i] = -Qd(bg->battery[i].x, FIELD_SCREEN_RATIO);
+        right->ey[i] = Qd(bg->battery[i].y, FIELD_SCREEN_RATIO);
         right->ez[i] = 0;
         setBossWing(&(left->eWing[i]), &(right->eWing[i]), 5000, 1);
     }
@@ -266,9 +281,9 @@ static void setBossTree(BatteryGroup* bg, BossTree* left, BossTree* right)
         if (i == 0) {
             left->x[i] = left->y[i] = left->z[i] = 0;
         } else {
-            left->x[i] = Q((double)(x + randNS(2000)) / FIELD_SCREEN_RATIO);
-            left->y[i] = Q((double)(y + randNS(2000)) / FIELD_SCREEN_RATIO);
-            left->z[i] = Q((double)randNS(3000) / FIELD_SCREEN_RATIO);
+            left->x[i] = Qd(x + randNS(2000), FIELD_SCREEN_RATIO);
+            left->y[i] = Qd(y + randNS(2000), FIELD_SCREEN_RATIO);
+            left->z[i] = Qd(randNS(3000), FIELD_SCREEN_RATIO);
         }
         right->x[i] = -left->x[i];
         right->y[i] = left->y[i];
@@ -312,10 +327,10 @@ static void setBatteryShape(BatteryShape* shape)
     for (i = 0; i < BULLET_TYPE_NUM; i++) {
         if (mode == IKA_MODE) {
             shape->bulletShape[i] = randN(2);
-            shape->bulletSize[i] = bml_f_mul(baseSize[i], Q((double)(256 + randN(72)) / 256.0));
+            shape->bulletSize[i] = bml_f_mul(baseSize[i], Qd(256 + randN(72), 256));
         } else {
             shape->bulletShape[i] = shapePtn[i][randN(shapePtn[i][0] + 1)];
-            shape->bulletSize[i] = bml_f_mul(baseSize[i], Q((double)(224 + randN(96)) / 256.0));
+            shape->bulletSize[i] = bml_f_mul(baseSize[i], Qd(224 + randN(96), 256));
         }
     }
 }
@@ -368,18 +383,18 @@ static void setAttackRank(Attack* at, fix_t rank)
         at->morphCnt = 0;
         at->speedRank = FIX_ONE;
     } else {
-        at->rank = bml_f_mul(rank, Q((double)(90 + randN(38)) / 256.0));
+        at->rank = bml_f_mul(rank, Qd(90 + randN(38), 256));
         if (at->rank > Q(0.8)) {
-            at->rank = bml_f_mul(Q(0.2), Q((double)(randN(8) + 1) / 8.0)) + Q(0.8);
+            at->rank = bml_f_mul(Q(0.2), Qd(randN(8) + 1, 8)) + Q(0.8);
         }
         {
             fix_t r2 = bml_f_div(rank, at->rank + Q(2));
             if (mode == IKA_MODE) {
-                at->speedRank = bml_f_mul(foe_f_sqrt(r2), Q((double)(randN(80) + 256) / 256.0));
+                at->speedRank = bml_f_mul(foe_f_sqrt(r2), Qd(randN(80) + 256, 256));
             } else if (mode == GW_MODE) {
-                at->speedRank = bml_f_mul(foe_f_sqrt(r2), Q((double)(randN(92) + 236) / 256.0));
+                at->speedRank = bml_f_mul(foe_f_sqrt(r2), Qd(randN(92) + 236, 256));
             } else {
-                at->speedRank = bml_f_mul(foe_f_sqrt(r2), Q((double)(randN(128) + 192) / 256.0));
+                at->speedRank = bml_f_mul(foe_f_sqrt(r2), Qd(randN(128) + 192, 256));
             }
         }
         if (at->speedRank < Q(0.8)) at->speedRank = Q(0.8);
@@ -688,8 +703,8 @@ static void clearFoeShape(Foe* fe, int shape)
     fix_t x, y;
     int d;
     if (fe->spc == BATTERY) return;
-    x = Q((double)fe->x / FIELD_SCREEN_RATIO);
-    y = -Q((double)fe->y / FIELD_SCREEN_RATIO);
+    x = Qd(fe->x, FIELD_SCREEN_RATIO);
+    y = -Qd(fe->y, FIELD_SCREEN_RATIO);
     d = (fe->d * fe->xReverse) & 1023;
     if (shape) {
         frag_add_shape(x, y, fe->morphBulletSize[fe->shapeType], d, fe->cnt,
