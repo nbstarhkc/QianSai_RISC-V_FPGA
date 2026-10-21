@@ -8,6 +8,7 @@
 #include "../firmware/kit/demo.h"
 
 uint32_t affine_present=1,affine_uncached,row_pipeline=1,background_pipeline=1;
+uint32_t read_pipe2,write_pipe2,dual_sample,bg_eager,burst_cap;
 uint32_t god_mode,eng_cycles,trail_ticks;
 static unsigned commands,read_rows,write_rows,read_pixels,write_pixels;
 uint32_t tick(void){return 0;}
@@ -58,6 +59,17 @@ void blit_affine(uint32_t src,uint32_t fb,const Affine *a,uint32_t tint,uint32_t
   if(partial){read_rows++;read_pixels+=a->w;}
   if(nonzero){write_rows++;write_pixels+=a->w;}
  }
+}
+/* Ground path: the firmware submits a scalar affine descriptor; the host
+   reference expands it into the same Affine draw so both halves match. */
+void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,
+ int32_t u,int32_t v,int32_t du,int32_t dv,int32_t ru,int32_t rv,
+ uint32_t twth,uint32_t tint,uint32_t add){
+ Affine a={0};
+ a.x=(uint16_t)x;a.y=(uint16_t)y;a.w=(uint16_t)w;a.h=(uint16_t)h;
+ a.u=u;a.v=v;a.du=du;a.dv=dv;a.ru=ru;a.rv=rv;
+ a.tw=(uint16_t)(twth&0xffffu);a.th=(uint16_t)(twth>>16);
+ blit_affine(src,fb,&a,tint,add);
 }
 int main(void){
  void *mem=mmap((void *)(uintptr_t)FB0,0x505000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);

@@ -28,12 +28,14 @@ static volatile uint32_t *input_register(uint32_t address){
    stub drives it directly so the merge is covered without the USB registers. */
 static uint8_t pad_bits,pad_rise,pad_back;
 static int16_t pad_ax,pad_ay;
-GcPad gc_gamepad(void){ GcPad p={pad_bits,pad_rise,pad_back,pad_ax,pad_ay}; pad_rise=pad_back=0; return p; }
+GcPad gc_gamepad(void){ GcPad p={pad_bits,pad_rise,pad_back,pad_ax,pad_ay,0,0}; pad_rise=pad_back=0; return p; }
 void gc_gamepad_reset(void){ pad_bits=pad_rise=pad_back=pad_ax=pad_ay=0; }
 
 uint32_t affine_uncached,row_pipeline,background_pipeline,read_pipe2,write_pipe2;
 uint32_t no_midfence,vid_fast,sort_kc,prof_cmd,hud_skiptext,triple_buffer;
 uint32_t gpu_text,lightning_slices,gem_cache,tile_enabled;
+uint32_t g_sp_kit,g_sp_full,bg_eager,diag_skip_ground;
+void report(const char *s,uint32_t v){ (void)s; (void)v; }
 volatile uint32_t grab_req;
 void blit_fence(void){}
 void present_wait(void){}
