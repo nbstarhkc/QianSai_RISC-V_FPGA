@@ -60,15 +60,7 @@ void rr_grid_colors(uint32_t* colors){
 
 
 
-/* Q16.48 -> double */
-uint32_t g_n_qd;   /* QD 调用次数（性能诊断） */
-/* Q16.48 -> float。原版是 (double)v / 2^48：RV32 上是软 double 除法，而 boss 的
- * 翼板/骨架循环每帧要几千次 —— 实测这是命令生成段的头号开销。渲染只需要
- * 1/65536 的精度，取高 32 位（Q16.16）再乘 2^-16 即可，误差 < 1.6e-5
- * （世界单位）≈ 0.0006 px。 */
-static inline float qd_of(int64_t v)
-{ ++g_n_qd; return (float)(int32_t)(v >> 32) * (1.0f / 65536.0f); }
-#define QD(v) qd_of(v)
+uint32_t g_n_qd;   /* 兼容遥测字段：QD 已随绘制整数化删除，恒 0 */
 
 /* ---- 关卡参数（attractmanager.c: initStageState）---- */
 #define STAGE_NUM 40
@@ -78,15 +70,15 @@ static fix_t stageRank;
 static int   stageSeed;
 static void init_stage_state(int stg)
 {
-    float rb = 0, rank = 0.1f;
+    /* rank 以百分之一为单位累加（0.1→10、RANK_UP_BASE 1.25→125），全整数。
+       先乘后除：0.1 不会被截成 0（否则 createBoss 里 tr=0 → boss 不发弹）。 */
+    int rb100 = 0, rank100 = 10;
     int rn = stg / SAME_RANK_STAGE_NUM, sn = stg % SAME_RANK_STAGE_NUM, i;
     if (sn == SAME_RANK_STAGE_NUM - 1) stageSeed = (int)(nextRand() & 0x7fffffff);
     else stageSeed = stg * 10357 + 5449 + mode * 947;
-    for (i = 0; i < rn; i++) { rb += RANK_UP_BASE; rank += rb; }
-    if (stg >= STAGE_NUM || stg < 0) rank = 0;
-    /* 先乘后取整：rank 是浮点（stage 0 = 0.1），(fix_t)rank 会截成 0，
-       再移位仍是 0 → createBoss 里 tr=0 → 所有攻击 NOT_EXIST → boss 不发弹。 */
-    stageRank = (fix_t)((double)rank * 281474976710656.0);
+    for (i = 0; i < rn; i++) { rb100 += 125; rank100 += rb100; }
+    if (stg >= STAGE_NUM || stg < 0) rank100 = 0;
+    stageRank = (fix_t)((int64_t)rank100 * 281474976710656LL / 100);
 }
 
 /* ---- 翼板（boss.cc: drawBossWing -> drawSquare；世界坐标，z 带透视）----
