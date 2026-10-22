@@ -38,6 +38,10 @@ def build(init=False, rr_prof=False):
     double=fpu and settings['conf']['FPEXT']=="1'b1"
     isa='rv32im'+('fd' if double else 'f' if fpu else '')+'_zicsr_zifencei'
     abi='ilp32d' if double else 'ilp32f' if fpu else 'ilp32'
+    # RR_SOFTFLOAT=1：强制 rv32im + ilp32（无 FPU）的"去浮点验收构建"。
+    # 用来让编译器/链接器把每一处残留浮点都暴露成软浮点符号。
+    if os.environ.get('RR_SOFTFLOAT'):
+        isa='rv32im_zicsr_zifencei'; abi='ilp32'
     base = ['-march='+isa,'-mabi='+abi,'-Oz','-ffreestanding',
             '-fno-builtin','-fno-pic','-msmall-data-limit=0','-ffunction-sections',
             '-fdata-sections','-finput-charset=UTF-8','-fexec-charset=UTF-8','-Wall','-Wextra','-Werror']

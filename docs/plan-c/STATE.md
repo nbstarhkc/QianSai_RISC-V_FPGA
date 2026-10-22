@@ -647,3 +647,32 @@ d2_star/d2_shot/d2_ship_shape 的入参、背景/标题）。
 - 校验：RRD 的 `sq=34 / line=22 / ec=136 / box=76` 与改前**完全一致** ⇒ 几何没变；
   `qd=0`（不再有 `QD()` 的浮点转换）。
 - 镜像 `Built 4971164`（再小 528 B），app 4,971,196 B 回读一致。
+
+## 去浮点第 5 步：foe 的 double/开方（2026-10-22 21:40，已上板）
+
+- `foe_f_sqrt` 板端分支：double `sqrt` → **纯整数牛顿**（`rr_isqrt64` 起步 +
+  两次 `rr_u128_div64` 修正，N = x<<48 用 128 位表示）。仍只在 createBoss 调用。
+- `foe_deg_to_unit`/`_raw`：`(deg*1024)/360` 的 double → 先除 360 再乘 DIV、余数补偿，
+  截断方向与 C 一致（360 是常数除数，编译成乘法）。
+- 五个 `rr_wide`（板端 = double）用法换成已有的 `rr_mul_div`（128 位精确）。
+- 结果：`foe_sim` 的软浮点符号 **11 → 6**；`frame_sim` 11 → 10（`foe_f_sqrt` 不再引进 double）。
+- 镜像 `Built 4971996`、app 4,972,028 B 回读一致；DDR 窗口余量约 1.7 KB。
+
+## 去浮点验收构建（`RR_SOFTFLOAT=1`）
+
+`build_firmware.py` 新增环境开关：强制 `-march=rv32im -mabi=ilp32`，让编译器把每一处
+残留浮点都暴露成软浮点符号。当前状态：链接仍**溢出 3,328 B**，各对象剩余符号引用：
+
+| 对象 | 软浮点符号引用 |
+|---|---:|
+| `rr_foe_sim` | 6 |
+| `rr_frame_sim` | 10 |
+| `rr_draw2_sim` | 6 |
+| `rr_player_sim` | 6 |
+| `rr_shot_sim` | 4 |
+| `rr_port` | 3 |
+
+剩余来源（已定位）：`foe_sim` 的 `get_distance_float`/`bsize_f` 缓存；
+`frame_sim` 的背景平面（`BgPlane`/`g_bg_ox`）、`qd_of`、`stageRank` 的 double；
+`player_sim`/`shot_sim` 的 float 状态；`draw2` 的 `emit_cell` 浮点矩阵与
+`d2_shot`；`rr_port` 的 float 打印。

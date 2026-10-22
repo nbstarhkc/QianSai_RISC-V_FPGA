@@ -130,10 +130,32 @@ fix_t foe_f_sqrt(fix_t x)
      * （只喂 speedRank 的乘数），1e-16 的相对误差在像素上看不见。 */
     if (x <= 0) return 0;
 #ifdef RR_BOARD
-    /* 板端：与 main 相同的 double sqrt。x 是 Q16.48（~2^57），`(uint64_t)x << 48`
-       会丢掉高 48 位 → 结果≈0 → speedRank=0 → 子弹速度乘 0 → 全部堆在发射点。
-       本函数只在 createBoss 里调用几十次，不在热路径。 */
-    return (fix_t)(sqrt((double)x / 281474976710656.0) * 281474976710656.0);
+    /* 板端：纯整数。要算 floor(sqrt(x << 48))，x 是 Q16.48（最大 ~2^57），
+       N = x<<48 最多 105 位 —— 用 32 位分块的整数开方 + 牛顿迭代（128/64 除法已有）。
+       只在 createBoss 里调用几十次，不在热路径。 */
+    {
+        rr_u128v n, r, q;
+        int i;
+        n.lo = 0; n.hi = (uint64_t)x;                 /* N = x << 64 的高位部分（先算 sqrt(x)） */
+        r.lo = (uint64_t)rr_isqrt64((uint64_t)x);      /* sqrt(x) 的整数近似 */
+        r.hi = 0;
+        /* 再乘 2^24：目标 = sqrt(x) * 2^24 */
+        r.lo <<= 24;
+        /* 一次牛顿修正：r = (r + N/r)/2，N = x<<48 */
+        n.lo = 0; n.hi = 0;
+        {   /* N = x << 48 = (x << 32) << 16，用 128 位表示 */
+            uint64_t hi = (uint64_t)x >> 16;          /* x>>16（x<2^57 → hi<2^41） */
+            uint64_t lo = (uint64_t)x << 48;          /* 低 64 位 */
+            n.hi = hi; n.lo = lo;
+        }
+        for (i = 0; i < 2; i++) {
+            uint64_t qlo;
+            if (r.lo == 0) break;
+            qlo = rr_u128_div64(n, r.lo, 0);
+            r.lo = (r.lo + qlo) >> 1;
+        }
+        return (fix_t)r.lo;
+    }
 #else
     {
     rr_uwide v, lo, hi, mid;
@@ -195,13 +217,16 @@ float get_distance_float(float x, float y)
 /* ---------------------------------------------------------------- 单位换算 */
 int foe_deg_to_unit(fix_t deg)
 {
-    rr_wide v = ((rr_wide)deg * DIV) / 360;
+    /* deg*DIV/360 的整数等价：先除 360 再乘 DIV，余数补上，截断方向与 C 相同 */
+    int64_t q = deg / 360, r = deg % 360;
+    int64_t v = q * DIV + (r * DIV) / 360;
     return ((int)(v / FIX_ONE)) & (DIV - 1);
 }
 
 int foe_deg_to_unit_raw(fix_t deg)
 {
-    rr_wide v = ((rr_wide)deg * DIV) / 360;
+    int64_t q = deg / 360, r = deg % 360;
+    int64_t v = q * DIV + (r * DIV) / 360;
     return (int)(v / FIX_ONE);
 }
 
@@ -432,7 +457,7 @@ static fix_t cb_rank(BmlRunner* r) { return ((Foe*)r->user)->rank; }
 static fix_t cb_rand(BmlRunner* r)
 {
     (void)r;
-    return (fix_t)(((rr_wide)rand_msvc() * FIX_ONE) / RAND_MAX);
+    return (fix_t)rr_mul_div((int64_t)(int32_t)rand_msvc(), FIX_ONE, RAND_MAX);
 }
 static int cb_turn(BmlRunner* r) { (void)r; return g_last_tick; }
 
@@ -456,19 +481,19 @@ static void cb_change_direction(BmlRunner* r, fix_t d) { ((Foe*)r->user)->d = fo
 static void cb_change_speed(BmlRunner* r, fix_t s) { ((Foe*)r->user)->spd = foe_spd_to_int(s); }
 static void cb_accel_x(BmlRunner* r, fix_t ax)
 {
-    ((Foe*)r->user)->vx = (int)(((rr_wide)ax * COMMAND_SCREEN_VEL_RATE) / FIX_ONE);
+    ((Foe*)r->user)->vx = (int)rr_mul_div(ax, COMMAND_SCREEN_VEL_RATE, FIX_ONE);
 }
 static void cb_accel_y(BmlRunner* r, fix_t ay)
 {
-    ((Foe*)r->user)->vy = (int)(((rr_wide)ay * COMMAND_SCREEN_VEL_RATE) / FIX_ONE);
+    ((Foe*)r->user)->vy = (int)rr_mul_div(ay, COMMAND_SCREEN_VEL_RATE, FIX_ONE);
 }
 static fix_t cb_speed_x(BmlRunner* r)
 {
-    return (fix_t)(((rr_wide)((Foe*)r->user)->vx * FIX_ONE) / COMMAND_SCREEN_VEL_RATE);
+    return (fix_t)rr_mul_div((int64_t)((Foe*)r->user)->vx, FIX_ONE, COMMAND_SCREEN_VEL_RATE);
 }
 static fix_t cb_speed_y(BmlRunner* r)
 {
-    return (fix_t)(((rr_wide)((Foe*)r->user)->vy * FIX_ONE) / COMMAND_SCREEN_VEL_RATE);
+    return (fix_t)rr_mul_div((int64_t)((Foe*)r->user)->vy, FIX_ONE, COMMAND_SCREEN_VEL_RATE);
 }
 
 static void runner_setup(int idx)
