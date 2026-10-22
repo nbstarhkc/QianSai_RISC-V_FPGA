@@ -676,3 +676,17 @@ d2_star/d2_shot/d2_ship_shape 的入参、背景/标题）。
 `frame_sim` 的背景平面（`BgPlane`/`g_bg_ox`）、`qd_of`、`stageRank` 的 double；
 `player_sim`/`shot_sim` 的 float 状态；`draw2` 的 `emit_cell` 浮点矩阵与
 `d2_shot`；`rr_port` 的 float 打印。
+
+## 去浮点第 6 步：碎片绘制 + 诊断基准（2026-10-22 21:50，已上板）
+
+- `d2_frag` → `d2_frag_q`（世界坐标/宽度都是 s16.16，映射直接用 `w2sx_q16`）；
+  `frame_sim` 的碎片循环去掉 4 次 `QD()` 浮点转换。
+- `rr_port` 的 `d2_frag` 基准块（诊断用，但编进镜像）同步改整数：`x<<16`、`0.5`→32768。
+- 顺手删掉 `gen_draw2_soa.py` 里已失效的碎片探针补丁块（源文件里的探针早已移除）。
+- `rr_port` 软浮点符号 3 → 2；镜像 `Built 4971548`（再小 448 B），app 4,971,580 B 回读一致；
+  板上 FPS 59、弹幕散射正常。
+
+**软浮点验收构建仍溢出 3,328 B**，剩余符号：frame_sim 10 / foe_sim 6 / draw2 6 /
+player_sim 6 / shot_sim 4 / rr_port 2。这些都在冷路径（背景每帧十几次、初始化、
+IKA/GW 的自机弹、打印），只有 `qd_of` 曾是热路径 —— 已随碎片改整数移除。
+⇒ 下一步要么把剩余 34 个点也转干净，要么砍 3.3 KB 让它们以软浮点形式留着。

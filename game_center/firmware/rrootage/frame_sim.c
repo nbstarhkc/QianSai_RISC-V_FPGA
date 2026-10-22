@@ -463,9 +463,9 @@ static void render_frame(void)
             int c;
             if (fp[i].cnt <= 0) continue;
             c = fp[i].cnt & (FRAG_COLOR_NUM - 1);
-            d2_frag(QD(fp[i].x), QD(fp[i].y), QD(fp[i].z), QD(fp[i].width),
-                    fp[i].r[c], fp[i].g[c], fp[i].b[c], 255, fp[i].d1, fp[i].d2,
-                    fp[i].cp, c);
+            d2_frag_q((int32_t)(fp[i].x >> 32), (int32_t)(fp[i].y >> 32),
+                      (int32_t)(fp[i].z >> 32), (int32_t)(fp[i].width >> 32),
+                      255, fp[i].d1, fp[i].d2, fp[i].cp, c);
         }
     }
     SEC(3);

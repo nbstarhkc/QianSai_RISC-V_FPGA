@@ -1216,41 +1216,33 @@ uint32_t g_n_fragdraw2;
 uint32_t g_t_line_s;    /* 抽样计时：emit_line_c 的 CLINT tick 总和 */
 uint32_t g_n_line_s;    /* 抽样次数 */
 #endif
-void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
-             int d1, int d2, int cp, int cidx)
+void d2_frag_q(int32_t wxq, int32_t wyq, int32_t wzq, int32_t wq, int a,
+               int d1, int d2, int cp, int cidx)
 {
     const D2Cell* c = (cp >= 0 && cp < 8) ? g_frag_c[cp][cidx & 1] : NULL;
     int32_t sxq, syq, wpxq, exq, eyq;
     int ang;
-    (void)r; (void)g; (void)b; (void)a; (void)d2;
+    (void)a; (void)d2;
     g_n_fragcall++;
 #ifdef RR_FRAG_PROF
     g_n_fragdraw++;
 #endif
     g_n_fragdraw2++;
 #ifdef RR_FRAG_NOOP
-    (void)x;(void)y;(void)z;(void)width;
+    (void)wxq;(void)wyq;(void)wzq;(void)wq;
     (void)d1;(void)d2;(void)cp;(void)cidx;
     return;
 #endif
-    if (width <= 0.0f) return;             /* 消散末帧：整段退化，原 L<0.5 同义 */
-    {   /* 世界->屏幕（Q16）：sx = 320 + x*D2_PX*r，r = 15/(15-z)；z==0 时 r=1 */
-        int32_t xq = (int32_t)(x * 65536.0f);
-        int32_t yq = (int32_t)(y * 65536.0f);
-        int32_t rq = 65536;
-        if (z != 0.0f) {
-            int32_t zq = (int32_t)(z * 65536.0f);
-            int32_t den = (15 << 16) - zq;
-            if (den <= 0) return;          /* 原版这里得到 inf/NaN，最终也是丢弃 */
-            rq = (int32_t)(((int64_t)15 << 32) / den);
-        }
-        sxq = (320 << 16) + mul16(mul16(xq, D2_PX_FIX), rq);
-        syq = (240 << 16) - mul16(mul16(yq, D2_PX_FIX), rq);
+    if (wq <= 0) return;                   /* 消散末帧：整段退化，原 L<0.5 同义 */
+    {   /* 世界->屏幕（Q16）：入参已是 s16.16，直接用 */
+        sxq = w2sx_q16(wxq, wzq);
+        syq = w2sy_q16(wyq, wzq);
+        if (sxq == 0x40000000) return;     /* 原版 inf/NaN，最终也是丢弃 */
     }
     if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
         syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) return;
     ang = d1 & 1023;
-    wpxq = mul16((int32_t)(width * 65536.0f), D2_PX_FIX);
+    wpxq = mul16(wq, D2_PX_FIX);
     exq = mul16(d2_sinf_q(ang), wpxq);
     eyq = -mul16(d2_cosi(ang), wpxq);
     if (!c) c = g_line_c;                  /* 该配色没预烘就退回白线 */

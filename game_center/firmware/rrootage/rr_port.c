@@ -413,28 +413,28 @@ static void rr_pushbench(void){
     /* 爆炸帧的碎片路径：一次 d2_frag 的完整成本（几何+包围盒+描述符构造，
        不含引擎提交）。同时给出只算几何（stage=1）的对照。 */
     {
-        extern void d2_frag(float,float,float,float,int,int,int,int,int,int,int,int);
+        extern void d2_frag_q(int32_t,int32_t,int32_t,int32_t,int,int,int,int,int);
         extern uint32_t g_n_qd;
         uint32_t t0,t1;int nop=rr_diag_nopush;
         rr_diag_nopush=1;
         t0=tick();
-        for(int i=0;i<2000;i++)d2_frag((float)((i&255)-128),(float)((i&127)-64),0.0f,0.25f,
-                                       255,255,255,255,(i*7)&1023,0,0,i&1);
+        for(int i=0;i<2000;i++)d2_frag_q(((i&255)-128)<<16,((i&127)-64)<<16,0,16384,
+                                         255,(i*7)&1023,0,0,i&1);
         t1=tick();
         rr_printf("[rr] bench d2_frag(cull) %u ticks/op\n",(t1-t0)/2000u);
         {   /* 屏内坐标：真正走完线段几何 + 包围盒 + 描述符构造 */
             int c0=d2_cmd_count();
             t0=tick();
-            for(int i=0;i<2000;i++)d2_frag((float)((i%17)-8)*0.5f,(float)((i%13)-6)*0.5f,0.0f,
-                                           0.25f,255,255,255,255,(i*7)&1023,0,0,i&1);
+            for(int i=0;i<2000;i++)d2_frag_q(((i%17)-8)*32768,((i%13)-6)*32768,0,16384,
+                                             255,(i*7)&1023,0,0,i&1);
             t1=tick();
             rr_printf("[rr] bench d2_frag(onscreen) %u ticks/op cmds=%d\n",
                       (t1-t0)/2000u,d2_cmd_count()-c0);
         }
         rr_diag_stage=1;
         t0=tick();
-        for(int i=0;i<2000;i++)d2_frag((float)((i&255)-128),(float)((i&127)-64),0.0f,0.25f,
-                                       255,255,255,255,(i*7)&1023,0,0,i&1);
+        for(int i=0;i<2000;i++)d2_frag_q(((i&255)-128)<<16,((i&127)-64)<<16,0,16384,
+                                         255,(i*7)&1023,0,0,i&1);
         t1=tick();
         rr_printf("[rr] bench d2_frag(maponly) %u ticks/op\n",(t1-t0)/2000u);
         rr_diag_stage=0;rr_diag_nopush=nop;
