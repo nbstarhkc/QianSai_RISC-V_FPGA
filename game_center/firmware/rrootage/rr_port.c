@@ -199,8 +199,6 @@ void rr_diag_key(char c){
                 rr_printf("[rr] probe_nodiv2=%d\n", g_probe_nodiv2); } break;
     case '7': { extern int g_probe_noread; g_probe_noread ^= 1;
                 rr_printf("[rr] probe_noread=%d\n", g_probe_noread); } break;
-    case '9': { extern float g_probe_scale; g_probe_scale = (g_probe_scale > 0.9f) ? 0.5f : 1.0f;
-                rr_printf("[rr] probe_scale=%d\n", (int)(g_probe_scale*100)); } break;
     case '0': { extern int g_probe_draw; g_probe_draw = (g_probe_draw == 1) ? 4 : 1;
                 rr_printf("[rr] probe_draw=%d\n", g_probe_draw); } break;
     /* 'u' 探针：所有弹强制同一 cell/尺寸（纹理取数归因）。 */
