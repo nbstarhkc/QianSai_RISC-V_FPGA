@@ -1100,32 +1100,42 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
         }
     }
 }
+/* 翼板四边形：先恢复原 float 实现（Q16 版本在板上把翼板画没了），
+   d2_square_q 只做坐标换算。回归定位：命令数 sq 正常但像素不出现 ⇒
+   问题在坐标/矩阵，不在提交。 */
+static void d2_square_f(float x1, float y1, float z1, float x2, float y2, float z2,
+                        float x3, float y3, float z3, float x4, float y4, float z4)
+{
+    const D2Cell* tri = g_tri_c;
+    float vx[4], vy[4];
+    int i;
+    g_n_sq++;
+    if (!tri) return;
+    vx[0] = w2sx(x1, z1); vy[0] = w2sy(y1, z1);
+    vx[1] = w2sx(x2, z2); vy[1] = w2sy(y2, z2);
+    vx[2] = w2sx(x3, z3); vy[2] = w2sy(y3, z3);
+    vx[3] = w2sx(x4, z4); vy[3] = w2sy(y4, z4);
+    {
+        int32_t x0f = (int32_t)(vx[0] * 65536.0f), y0f = (int32_t)(vy[0] * 65536.0f);
+        for (i = 0; i < 2; i++) {
+            int32_t axf = mul16((int32_t)((vx[i + 1] - vx[0]) * 65536.0f), g_inv_dpx);
+            int32_t ayf = mul16((int32_t)((vy[i + 1] - vy[0]) * 65536.0f), g_inv_dpx);
+            int32_t bxf = mul16((int32_t)((vx[i + 2] - vx[0]) * 65536.0f), g_inv_dpx);
+            int32_t byf = mul16((int32_t)((vy[i + 2] - vy[0]) * 65536.0f), g_inv_dpx);
+            emit_tri_i(tri, x0f, y0f, axf, ayf, bxf, byf, 64);
+        }
+    }
+}
+
 void d2_square_q(int32_t x1q, int32_t y1q, int32_t z1q,
                  int32_t x2q, int32_t y2q, int32_t z2q,
                  int32_t x3q, int32_t y3q, int32_t z3q,
                  int32_t x4q, int32_t y4q, int32_t z4q)
 {
-    /* 仿射把四边形拆成两个三角形，各一次 tri_unit 贴图（g_tri_c 启动时缓存）。 */
-    const D2Cell* tri = g_tri_c;
-    int32_t vx[4], vy[4];
-    int i;
-    g_n_sq++;
-    if (!tri) return;
-    vx[0] = w2sx_q16(x1q, z1q); vy[0] = w2sy_q16(y1q, z1q);
-    vx[1] = w2sx_q16(x2q, z2q); vy[1] = w2sy_q16(y2q, z2q);
-    vx[2] = w2sx_q16(x3q, z3q); vy[2] = w2sy_q16(y3q, z3q);
-    vx[3] = w2sx_q16(x4q, z4q); vy[3] = w2sy_q16(y4q, z4q);
-    {   /* 1/D2_PX 用预先算好的定点倒数，逆矩阵 1 次除法（见 emit_tri_i） */
-        int32_t x0f = vx[0], y0f = vy[0];
-        for (i = 0; i < 2; i++) {
-            int32_t axf = mul16(vx[i + 1] - vx[0], g_inv_dpx);
-            int32_t ayf = mul16(vy[i + 1] - vy[0], g_inv_dpx);
-            int32_t bxf = mul16(vx[i + 2] - vx[0], g_inv_dpx);
-            int32_t byf = mul16(vy[i + 2] - vy[0], g_inv_dpx);
-            /* 原版 screen.c drawSquare: glColor4ub(r,g,b,64) —— 填充只有 25% alpha。 */
-            emit_tri_i(tri, x0f, y0f, axf, ayf, bxf, byf, 64);
-        }
-    }
+    d2_square_f(x1q / 65536.0f, y1q / 65536.0f, z1q / 65536.0f,
+                x2q / 65536.0f, y2q / 65536.0f, z2q / 65536.0f,
+                x3q / 65536.0f, y3q / 65536.0f, z3q / 65536.0f,
+                x4q / 65536.0f, y4q / 65536.0f, z4q / 65536.0f);
 }
 
 void d2_star_q(int f, int32_t wxq, int32_t wyq, int32_t wzq, int alpha, int32_t sizeq)
