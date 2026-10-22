@@ -55,8 +55,9 @@ extern uint32_t g_n_fragcall;
 extern uint32_t g_b_det, g_b_clip, g_b_nan, g_b_big;
 uint32_t d2_bg_tile_make(const char* cellname, int a, int lr, int lg, int lb,
                          int cr, int cg, int cb);
-void d2_bg_plane_tile(uint32_t tile, float theta_deg, float phx, float phy,
-                      float cell_w, float cell_h, int x0, int y0, int w, int h, uint32_t key);
+void d2_bg_plane_tile_q(uint32_t tile, int ang, int32_t phxq, int32_t phyq,
+                        int32_t cellwq, int32_t cellhq, int x0, int y0, int w, int h,
+                        uint32_t key);
 uint32_t d2_clear_color(void);
 int  d2_end_frame(void);          /* 返回执行的命令条数，-1 = 引擎报错 */
 int  d2_cmd_count(void);

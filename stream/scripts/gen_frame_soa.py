@@ -98,10 +98,10 @@ def rep(old, new, tag):
     if old not in text:
         raise SystemExit('gen_frame_soa: ' + tag + ' not found')
     text = text.replace(old, new, 1)
-rep('    if((blit2_ext_features & 1u) && g_bg_tiled) {', '#ifdef RR_SOA' + chr(10) +
+rep('    if(blit2_ext_features & 1u) {', '#ifdef RR_SOA' + chr(10) +
     '    { int _bi; for (_bi = 0; _bi < 14; _bi++) g_bg_snap[_bi] = *(volatile uint32_t*)(0xF8100210u + 4u * _bi); }' + chr(10) +
     '#endif' + chr(10) +
-    '    if((blit2_ext_features & 1u) && g_bg_tiled) {', 'bg_snap')
+    '    if(blit2_ext_features & 1u) {', 'bg_snap')
 rep('    SEC(0);', '#ifdef RR_SOA' + chr(10) +
     '    { int _bi; for (_bi = 0; _bi < 14; _bi++) { uint32_t _n = *(volatile uint32_t*)(0xF8100210u + 4u * _bi); g_bg_ev[_bi] += _n - g_bg_snap[_bi]; } g_bg_fr++; }' + chr(10) +
     '#endif' + chr(10) +

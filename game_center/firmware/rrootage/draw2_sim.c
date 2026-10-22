@@ -1351,7 +1351,7 @@ void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r,
 static uint32_t g_bg_tile_addr;
 /* BG3 的线宽阈值（texel 单位）：像素中心到网格线的距离 < 半个像素才画线。
  * |grad u| = kx/s_（与平面旋转无关），所以两个阈值对所有层都相同。 */
-static float g_bg_uhalf, g_bg_vhalf;
+static int32_t g_bg_uhalf, g_bg_vhalf;   /* 半像素 = 多少 texel，Q16 */
 static uint32_t g_bg_audit_desc[3][20];
 static unsigned g_bg_audit_count;
 static int g_bg_collect;
@@ -1377,8 +1377,8 @@ void d2_bg3_submit(void)
     dd[0]=BL2_BG3; dd[1]=addr; dd[2]=g_fb; dd[3]=FB_W; dd[4]=FB_H;
     dd[6]=FB_STRIDE; dd[7]=g_clear_color; dd[8]=160; dd[16]=320;
     dd[5]=(uint32_t)(g_bg3_field_only ? 1u : 0u) | ((uint32_t)g_bg3_bleed << 8);   /* bit0=只写场地, bit[15:8]=边带 */
-    dd[10] = (uint32_t)(int32_t)(g_bg_uhalf * 65536.0f + 0.5f);   /* 半个像素 = 多少 texel */
-    dd[13] = (uint32_t)(int32_t)(g_bg_vhalf * 65536.0f + 0.5f);
+    dd[10] = (uint32_t)g_bg_uhalf;
+    dd[13] = (uint32_t)g_bg_vhalf;
     push_cmd(dd);
     d2_stats.cmds++; d2_stats.px_bbox+=(long)FB_W*FB_H;
 #endif
@@ -1433,40 +1433,38 @@ uint32_t d2_bg_tile_make(const char* cellname, int a, int lr, int lg, int lb,
     }
 }
 
-void d2_bg_plane_tile(uint32_t tile, float theta_deg, float phx, float phy,
-                      float cell_w, float cell_h, int x0, int y0, int w, int h,
-                      uint32_t key)
+void d2_bg_plane_tile_q(uint32_t tile, int ang, int32_t phxq, int32_t phyq,
+                        int32_t cellwq, int32_t cellhq, int x0, int y0, int w, int h,
+                        uint32_t key)
 {
     static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
-    const float m = 15.0f / 25.0f;           /* z = -10 的透视放大 */
-    const float s_ = D2_PX * m;              /* 世界单位 -> 屏幕像素 */
-    float th = theta_deg * 3.14159265f / 180.0f;
-    float cs = cosf(th), sn = sinf(th);
-    float kx = 64.0f / cell_w, ky = 32.0f / cell_h;      /* texel / 世界单位 */
-    g_bg_uhalf = 0.5f * kx / s_;                        /* 半像素 = 0.5*|grad u| 个 texel */
-    g_bg_vhalf = 0.5f * ky / s_;
-    float m00 =  kx * cs / s_, m01 = -kx * sn / s_;
-    float m10 = -ky * sn / s_, m11 = -ky * cs / s_;
-    /* 反查 u0/v0：u = kx*(wx-phx)，wx = cs*X + sn*Y，X=(sx-320)/s_，Y=(240-sy)/s_
-     * => u0 = u(sx=0,sy=0) = -m00*320 - m01*240 - kx*phx（m01 的符号别写反）；
-     * 目标只画场地子矩形时，再把 u0 平移到 (x0,y0)。 */
-    float u0 = -m00 * 320.0f - m01 * 240.0f - kx * phx + 0.5f + m00 * (float)x0 + m01 * (float)y0;
-    float v0 = -m10 * 320.0f - m11 * 240.0f - ky * phy + 0.5f + m10 * (float)x0 + m11 * (float)y0;
-    dd[0] = BL2_AFFINE;                      /* op7：只有 affine 路径认 wrap */
+    const int32_t s_q = mul16(D2_PX_FIX, 39322);            /* s_ = D2_PX*0.6，Q16 */
+    int32_t cs = d2_cosi(ang), sn = d2_sini(ang);
+    int32_t kx = (int32_t)(((int64_t)64 << 32) / cellwq);   /* 64/cell_w，Q16 */
+    int32_t ky = (int32_t)(((int64_t)32 << 32) / cellhq);   /* 32/cell_h，Q16 */
+    int32_t inv_s = (int32_t)(((int64_t)1 << 32) / s_q);    /* 1/s_，Q16 */
+    int32_t m00, m01, m10, m11, u0, v0;
+    g_bg_uhalf = (int32_t)(((int64_t)kx * 32768) / s_q);
+    g_bg_vhalf = (int32_t)(((int64_t)ky * 32768) / s_q);
+    m00 =  mul16(mul16(kx, cs), inv_s);
+    m01 = -mul16(mul16(kx, sn), inv_s);
+    m10 = -mul16(mul16(ky, sn), inv_s);
+    m11 = -mul16(mul16(ky, cs), inv_s);
+    u0 = mul16(m00, -(320 << 16)) + mul16(m01, -(240 << 16)) - mul16(kx, phxq) + 32768
+       + mul16(m00, x0 << 16) + mul16(m01, y0 << 16);
+    v0 = mul16(m10, -(320 << 16)) + mul16(m11, -(240 << 16)) - mul16(ky, phyq) + 32768
+       + mul16(m10, x0 << 16) + mul16(m11, y0 << 16);
+    dd[0] = BL2_AFFINE;
     dd[1] = tile;
     dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
     dd[3] = (uint32_t)w; dd[4] = (uint32_t)h;
-    dd[5] = 64u * 4u; dd[6] = FB_STRIDE;     /* ss >= sw*4：tile 行紧排 */
-    dd[7] = 0; dd[8] = key; dd[9] = 255u;   /* key 由调用者给：底层传"不可出现的颜色"=整屏覆盖 */
-    dd[10] = (uint32_t)(int32_t)lrintf(m00 * 65536.0f);
-    dd[11] = (uint32_t)(int32_t)lrintf(m01 * 65536.0f);
-    dd[12] = (uint32_t)(int32_t)lrintf(m10 * 65536.0f);
-    dd[13] = (uint32_t)(int32_t)lrintf(m11 * 65536.0f);
-    dd[14] = (uint32_t)(int32_t)lrintf(u0 * 65536.0f);
-    dd[15] = (uint32_t)(int32_t)lrintf(v0 * 65536.0f);
+    dd[5] = 64u * 4u; dd[6] = FB_STRIDE;
+    dd[7] = 0; dd[8] = key; dd[9] = 255u;
+    dd[10] = (uint32_t)m00; dd[11] = (uint32_t)m01;
+    dd[12] = (uint32_t)m10; dd[13] = (uint32_t)m11;
+    dd[14] = (uint32_t)u0;  dd[15] = (uint32_t)v0;
     dd[16] = 64u; dd[17] = 32u;
-    dd[18] = AF_BLEND;                       /* 被 flags bit1 覆盖成 KEY，占位过校验 */
-    dd[19] = 1u | 2u;                        /* bit0 = wrap（平铺），bit1 = 带 key 的只写层 */
+    dd[18] = AF_BLEND; dd[19] = 1u | 2u;
     memcpy(g_bg_audit_desc[g_bg_audit_count++ % 3], dd, sizeof(dd));
     if(g_bg_collect) return;
     push_cmd(dd);

@@ -43,16 +43,17 @@ int elem_live_count(void); void elem_draw(void);
 #include "shot_sim.h"
 
 #define BG_PLANES 3
-typedef struct { int xn, yn; float w, h, z, d1; float mx, my; const char* cell; int alpha; } BgPlane;
+typedef struct { int xn, yn; int32_t wq, hq, zq, mxq, myq; int d1; const char* cell; int alpha; } BgPlane;
+/* 字段顺序：xn, yn, wq, hq, zq, mxq, myq, d1, cell, alpha
+   （d1 是 1024 分度角，不是定点；mx/my 是 s16.16 世界单位/帧） */
 static BgPlane g_bg[BG_PLANES] = {
-    { 8, 16, 3.0f, 2.0f, -10.0f,    0.0f, 0.00f, 0.05f, "line_bg0", 100 },
-    { 8, 16, 3.0f, 2.0f, -10.0f,   32.0f, 0.04f, 0.05f, "line_bg1", 50 },
-    { 8, 16, 3.0f, 2.0f, -10.0f, 1024.0f - 32.0f, -0.04f, 0.05f, "line_bg1", 50 },
+    { 8, 16, 3 << 16, 2 << 16, -(10 << 16),     0, 3277,    0, "line_bg0", 100 },
+    { 8, 16, 3 << 16, 2 << 16, -(10 << 16),  2621, 3277,   32, "line_bg1",  50 },
+    { 8, 16, 3 << 16, 2 << 16, -(10 << 16), -2621, 3277,  992, "line_bg1",  50 },
 };
-static float g_bg_ox[BG_PLANES], g_bg_oy[BG_PLANES];
+static int32_t g_bg_ox[BG_PLANES], g_bg_oy[BG_PLANES];
 /* 平铺背景（1 层 1 条 COPY 命令）。实测：ADD 版 8.1M cycles（要读 dst），
  * COPY + 预乘清屏色版 ~1.0M；视觉相同的前提是背景紧跟整屏清屏之后画。 */
-static int g_bg_tiled = 1;
 static uint32_t g_bg_tiles[3];
 void rr_grid_colors(uint32_t* colors){
     for(int p=0;p<3;p++)colors[p]=*(const uint32_t*)(uintptr_t)g_bg_tiles[p];
@@ -135,12 +136,12 @@ static void bg_move(void)
 {
     int p;
     for (p = 0; p < BG_PLANES; p++) {
-        g_bg_ox[p] -= g_bg[p].mx;
-        if (g_bg_ox[p] < 0) g_bg_ox[p] += g_bg[p].w;
-        if (g_bg_ox[p] >= g_bg[p].w) g_bg_ox[p] -= g_bg[p].w;
-        g_bg_oy[p] -= g_bg[p].my;
-        if (g_bg_oy[p] < 0) g_bg_oy[p] += g_bg[p].h;
-        if (g_bg_oy[p] >= g_bg[p].h) g_bg_oy[p] -= g_bg[p].h;
+        g_bg_ox[p] -= g_bg[p].mxq;
+        if (g_bg_ox[p] < 0) g_bg_ox[p] += g_bg[p].wq;
+        if (g_bg_ox[p] >= g_bg[p].wq) g_bg_ox[p] -= g_bg[p].wq;
+        g_bg_oy[p] -= g_bg[p].myq;
+        if (g_bg_oy[p] < 0) g_bg_oy[p] += g_bg[p].hq;
+        if (g_bg_oy[p] >= g_bg[p].hq) g_bg_oy[p] -= g_bg[p].hq;
     }
 }
 
@@ -152,46 +153,17 @@ static void bg_move(void)
 
 static void draw_background(void)
 {
-    int p, i;
-    if (g_bg_tiled) {
+    int p;
+    {
         for (p = 0; p < BG_PLANES; p++) {
             BgPlane* pl = &g_bg[p];
-            float px0 = -(float)pl->xn * pl->w * 0.5f;
-            float py0 = -(float)pl->yn * pl->h * 0.5f;
-            d2_bg_plane_tile(g_bg_tiles[p], pl->d1 * 360.0f / 1024.0f,
-                             px0 + g_bg_ox[p], py0 + g_bg_oy[p], pl->w, pl->h,
-                             BG_FIELD_X, 0, BG_FIELD_W, FB_H, d2_clear_color());
+            int32_t px0 = -(int32_t)(((int64_t)pl->xn * pl->wq) >> 1);
+            int32_t py0 = -(int32_t)(((int64_t)pl->yn * pl->hq) >> 1);
+            d2_bg_plane_tile_q(g_bg_tiles[p], pl->d1,
+                               px0 + g_bg_ox[p], py0 + g_bg_oy[p], pl->wq, pl->hq,
+                               BG_FIELD_X, 0, BG_FIELD_W, FB_H, d2_clear_color());
         }
         return;
-    }
-    for (p = 0; p < BG_PLANES; p++) {
-        BgPlane* pl = &g_bg[p];
-        float px0 = -(float)pl->xn * pl->w * 0.5f;
-        float py0 = -(float)pl->yn * pl->h * 0.5f;
-        float m = 15.0f / (15.0f - pl->z);
-        float th = pl->d1 * 360.0f / 1024.0f * 3.14159265f / 180.0f;
-        float cs = cosf(th), sn = sinf(th);
-        float x, y;
-#define BGP(wx, wy) do {         float rx = (wx) * cs - (wy) * sn, ry = (wx) * sn + (wy) * cs;         bx1 = 320.0f + rx * m * D2_PX; by1 = 240.0f - ry * m * D2_PX; } while (0)
-        float bx1, by1, bx2, by2;
-        x = px0 + g_bg_ox[p];
-        for (i = 0; i < pl->xn; i++) {
-            BGP(x, py0 + g_bg_oy[p]);
-            { float ax = bx1, ay = by1; BGP(x, py0 + g_bg_oy[p] + pl->h * pl->yn);
-      if (!d2_bg_line_axis(ax, ay, bx1, by1, 0,0,0, pl->alpha))
-          d2_bg_line(ax, ay, bx1, by1, pl->cell, 0,0,0, pl->alpha); }
-            x += pl->w;
-        }
-        y = py0 + g_bg_oy[p];
-        for (i = 0; i < pl->yn; i++) {
-            BGP(px0 + g_bg_ox[p], y);
-            { float ax = bx1, ay = by1; BGP(px0 + g_bg_ox[p] + pl->w * pl->xn, y);
-      if (!d2_bg_line_axis(ax, ay, bx1, by1, 0,0,0, pl->alpha))
-          d2_bg_line(ax, ay, bx1, by1, pl->cell, 0,0,0, pl->alpha); }
-            y += pl->h;
-        }
-#undef BGP
-        (void)bx2; (void)by2;
     }
 }
 
@@ -378,7 +350,7 @@ static void render_frame(void)
 #endif
     if (getenv("RR_BOSS_ONLY")) { d2_clear(5,7,13); draw_boss_engine(); SEC(1); return; }
 #ifdef RR_BOARD
-    if((blit2_ext_features & 1u) && g_bg_tiled) {
+    if(blit2_ext_features & 1u) {
         d2_set_clear_color(5,7,13);
         /* 游戏内两侧是静态底色：只写场地。换状态后必须先做满 4 帧全宽 —— 三缓冲有 3 块
          * framebuffer，只擦 2 帧会漏掉一块，那块的两侧会永久留着上一状态的内容
@@ -1372,7 +1344,6 @@ int main(int argc, char** argv)
 
     blit2_init();
     if (blit2_selftest() != 0) return 1;
-    if (getenv("RR_BG_LINES")) g_bg_tiled = 0;   /* 调试：走原来的逐线背景（对拍用） */
     /* 描述符环放 DDR（板端就是"固件往 DDR 写描述符 + 敲 desc_count 门铃"） */
     blit2.desc_base = blit2_alloc(4096u * 80u);
     printf("# desc ring @ %08x (4096 cmds)\n", blit2.desc_base);
