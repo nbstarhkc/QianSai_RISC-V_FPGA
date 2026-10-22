@@ -1113,37 +1113,32 @@ void d2_square_q(int32_t x1q, int32_t y1q, int32_t z1q,
     }
 }
 
-void d2_star(int f, float x, float y, float z, int r, int g, int b, float size)
+void d2_star_q(int f, int32_t wxq, int32_t wyq, int32_t wzq, int alpha, int32_t sizeq)
 {
-    /* screen.c: drawStar —— 贴 star/smoke 的四边形，size 是半边长（世界单位） */
     const D2Cell* c = g_star_c[f ? 1 : 0];
-    int32_t sxq = w2sx_q(x, z), syq = w2sy_q(y, z);
-    float scale;
-    int alpha;
     if (!c) return;
-    scale = (2.0f * size) / c->nominal;        /* cell nominal 是四边形跨度 */
-    alpha = (r > 255 ? 255 : (r < 0 ? 0 : r)); /* 原版用 (r,g,b)=(df,df,df) */
-    (void)g; (void)b;
-    emit_cell_ang(c, sxq, syq, 0, scale, alpha, AF_ADD);
+    /* scale = 2*size/nominal（整数）；alpha 与原版同样钳到 0..255 */
+    emit_cell_ang_fx(c, w2sx_q16(wxq, wzq), w2sy_q16(wyq, wzq), 0,
+                     mul16(sizeq, c->inv_nom) * 2,
+                     alpha < 0 ? 0 : (alpha > 255 ? 255 : alpha), AF_ADD);
 }
 
-void d2_core(float x, float y, int cnt, int r, int g, int b)
+void d2_core_q(int32_t wxq, int32_t wyq, int cnt, int r, int g, int b)
 {
-    /* screen.c: drawCore —— 中心方块 + 四环；环按 cnt 自转/摆动，颜色随受击态 */
-    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
+    /* 中心方块 + 四环；环的垂直偏移是常数（(0.5-0.2i)*D2_PX，Q16） */
+    static const int32_t off[4] = { 1265742, 759445, 253148, -253148 };
+    int32_t sxq = w2sx_q16(wxq, 0), syq = w2sy_q16(wyq, 0);
     int i;
     int dmg = !(r == 240 && g == 240 && b == 120);
-    emit_cell_ang(g_core_c[dmg ? 1 : 0], sxq, syq, 0, 1.0f, 255, AF_ADD);
+    emit_cell_ang_fx(g_core_c[dmg ? 1 : 0], sxq, syq, 0, 65536, 255, AF_ADD);
     for (i = 0; i < 4; i++) {
-        int32_t cyq = syq + (int32_t)((0.5f - 0.2f * i) * D2_PX * 65536.0f);
         int d1 = (cnt * (4 + i)) & 1023;
         int d2v = (sctbl_shared((cnt * (5 + i)) & 1023) / 4) & 1023;
         int frame = (d2v / 256) % 4;
-        emit_cell_ang(g_ring_c[frame][dmg ? 1 : 0], sxq, cyq, d1, 1.0f, 255, AF_ADD);
+        emit_cell_ang_fx(g_ring_c[frame][dmg ? 1 : 0], sxq, syq + off[i], d1, 65536, 255, AF_ADD);
     }
 }
 
-/* 整数版：世界坐标 s16.16、尺寸 s16.16 → 逐颗不再做浮点换算 */
 void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx)
 {
     const D2Cell* c;

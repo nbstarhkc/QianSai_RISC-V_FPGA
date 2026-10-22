@@ -71,8 +71,8 @@ void d2_square_q(int32_t x1q, int32_t y1q, int32_t z1q, int32_t x2q, int32_t y2q
                  int32_t x3q, int32_t y3q, int32_t z3q, int32_t x4q, int32_t y4q, int32_t z4q);
 
 
-void d2_star(int f, float x, float y, float z, int r, int g, int b, float size);
-void d2_core(float x, float y, int cnt, int r, int g, int b);
+void d2_star_q(int f, int32_t wxq, int32_t wyq, int32_t wzq, int alpha, int32_t sizeq);
+void d2_core_q(int32_t wxq, int32_t wyq, int cnt, int r, int g, int b);
 void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx);
 
 void d2_laser(float x, float y, float width, float height,

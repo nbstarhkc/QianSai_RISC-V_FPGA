@@ -213,15 +213,14 @@ static void draw_boss_engine(void)
     uint32_t bp_t0 = bp_tick();
 #endif
     int state = boss.state, stateCnt = boss.stateCnt;
-    float bdf = (float)bossShape.diffuse;
-    float bxw = (float)boss.x / FIELD_SCREEN_RATIO;
-    float byw = -(float)boss.y / FIELD_SCREEN_RATIO;
+    int bdf = bossShape.diffuse;
     /* s16.16 世界坐标（去浮点路径用）。byq 已含 y 方向取负，与原版 byw 同义。 */
     int32_t bxq = (int32_t)(((int64_t)boss.x << 16) / FIELD_SCREEN_RATIO);
     int32_t byq = (int32_t)(((int64_t)(-boss.y) << 16) / FIELD_SCREEN_RATIO);
     if (bdf > 0 && state < DESTROIED) {
-        d2_star(1, bxw, byw, 0.0f, (int)bdf, (int)bdf, (int)bdf, (bdf + 256.0f) / 500.0f);
-        d2_star(1, bxw, byw, 0.0f, (int)bdf, (int)bdf, (int)bdf, (bdf + 128.0f) / 500.0f);
+        int dfi = (int)bdf;
+        d2_star_q(1, bxq, byq, 0, dfi, (int32_t)(((int64_t)(dfi + 256) << 16) / 500));
+        d2_star_q(1, bxq, byq, 0, dfi, (int32_t)(((int64_t)(dfi + 128) << 16) / 500));
     }
     for (t = 0; t < boss.batteryGroupNum; t++) {
         BossTree* bt = &bossShape.tree[t];
@@ -233,13 +232,10 @@ static void draw_boss_engine(void)
               crBpl = per ? 255 - (stateCnt % per * 256) / per : 0; }
         }
         for (j = 0; j < bpn; j++) {
-            float x1, y1, z1, x2, y2, z2;
             int32_t X1q, Y1q, Z1q, X2q, Y2q, Z2q;
             float fq;
             /* boss.cc: x2 = x + bt->x[j+1]（x = boss.x/RATIO），y2 = y - bt->y[j+1]
              * （y = -boss.y/RATIO，世界 y 向上）；bt->y 是"向下"的树坐标。 */
-            x1 = bxw + bt->fp[j][0];     y1 = byw - bt->fp[j][1];     z1 = bt->fp[j][2];
-            x2 = bxw + bt->fp[j + 1][0]; y2 = byw - bt->fp[j + 1][1]; z2 = bt->fp[j + 1][2];
             X1q = bxq + bt->qfp[j][0];     Y1q = byq - bt->qfp[j][1];     Z1q = bt->qfp[j][2];
             X2q = bxq + bt->qfp[j + 1][0]; Y2q = byq - bt->qfp[j + 1][1]; Z2q = bt->qfp[j + 1][2];
             if (state == CREATING) {
@@ -267,19 +263,17 @@ static void draw_boss_engine(void)
 #endif
             }
             if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
-                float df = (float)bt->diffuse;
-                d2_star(0, x2, y2, z2, (int)df, (int)df, (int)df, (df + 256.0f) / 900.0f);
-                d2_star(0, x2, y2, z2, (int)df, (int)df, (int)df, (df + 128.0f) / 900.0f);
+                int dfi = (int)bt->diffuse;
+                d2_star_q(0, X2q, Y2q, Z2q, dfi, (int32_t)(((int64_t)(dfi + 256) << 16) / 900));
+                d2_star_q(0, X2q, Y2q, Z2q, dfi, (int32_t)(((int64_t)(dfi + 128) << 16) / 900));
             }
         }
         /* 端点 + eWing */
         {
-            float lx = bxw + bt->fp[bpn][0], ly = byw - bt->fp[bpn][1], lz = bt->fp[bpn][2];
             int32_t lxq = bxq + bt->qfp[bpn][0];
             int32_t lyq = byq - bt->qfp[bpn][1];
             int32_t lzq = bt->qfp[bpn][2];
             for (j = 0; j < bt->epNum; j++) {
-                float ex = bxw + bt->fex[j][0], ey = byw - bt->fex[j][1], ez = bt->fex[j][2];
                 int32_t exq = bxq + bt->qfex[j][0];
                 int32_t eyq = byq - bt->qfex[j][1];
                 int32_t ezq = bt->qfex[j][2];
@@ -299,13 +293,13 @@ static void draw_boss_engine(void)
                                       (int32_t)(bt->eWing[j].size >> 32));
                 }
                 if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
-                    float df = (float)bt->diffuse;
-                    d2_star(1, ex, ey, ez, (int)df, (int)df, (int)df, (df + 256.0f) / 640.0f);
+                    int dfi = (int)bt->diffuse;
+                    d2_star_q(1, exq, eyq, ezq, dfi, (int32_t)(((int64_t)(dfi + 256) << 16) / 640));
                 }
             }
         }
     }
-    d2_core(bxw, byw, boss.cnt, boss.r, boss.g, boss.b);
+    d2_core_q(bxq, byq, boss.cnt, boss.r, boss.g, boss.b);
     (void)k;
 #ifdef RR_BOSS_PROF
     g_bp_core += bp_tick() - bp_t0;
