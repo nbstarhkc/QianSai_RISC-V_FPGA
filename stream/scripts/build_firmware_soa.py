@@ -23,13 +23,13 @@ src = src.replace(
     "game_center_sources.append((rr+'/rr_port.c', [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))",
     "game_center_sources.append((str(__import__('pathlib').Path(r'%s')/'stream'/'firmware'/'rr_port_soa.c'), [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))" % str(ROOT).replace('\\', '/'),
     1)
-old = "game_center_sources.append((rr+'/'+n+'.c',rr_opts,'rr_'+n+'.o'))"
+old = "game_center_sources.append((rr+'/'+n+'.c', rr_hot if n in RR_HOT else rr_opts, 'rr_'+n+'.o'))"
 new = (
     "soa = __import__('pathlib').Path(r'%s')/'stream'/'firmware'\n"
     "        src_path = str(soa/'foe_sim_soa.c') if n=='foe_sim' else "
     "(str(soa/'frame_sim_soa.c') if n=='frame_sim' else "
     "(str(soa/'draw2_sim_soa.c') if n=='draw2_sim' else (str(soa/'rr_port_soa.c') if n=='rr_port' else rr+'/'+n+'.c')))\n"
-    "        game_center_sources.append((src_path,rr_opts,'rr_'+n+'.o'))"
+    "        game_center_sources.append((src_path, rr_hot if n in RR_HOT else rr_opts, 'rr_'+n+'.o'))"
 ) % str(ROOT).replace('\\', '/')
 if old not in src:
     raise SystemExit('build_firmware_soa: pattern not found')
