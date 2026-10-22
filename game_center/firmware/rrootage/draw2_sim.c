@@ -1191,17 +1191,13 @@ void d2_ship_shape(float x, float y, float d, int inv)
 /* screen.c: drawShot —— IKA/GW 的自机弹。原版是 ±width × ±height 的四边形
  * （两条边 + 渐变填充），这里换成图集的 shot_c* 精灵：按弹的高度定尺寸（2*height
  * 是原版四边形的全高），旋转 d。 */
-void d2_shot(float x, float y, float d, int color, float width, float height)
+void d2_shot_q(int32_t wxq, int32_t wyq, int ang, int color, int32_t hq)
 {
     const D2Cell* c = g_shot_c[color % 3];
-    int32_t pxq = w2sx_q(x, 0.0f), pyq = w2sy_q(y, 0.0f);
-    float sc;
-    int ang;
-    (void)width;
     if (!c) return;
-    sc = (2.0f * height) / c->nominal;
-    ang = (int)(d * (1024.0f / 360.0f));    /* 弹的 d 是角度 float，量化到 1024 档 */
-    emit_cell_ang(c, pxq, pyq, ang, sc, 240, AF_ADD);
+    /* scale = 2*height/nominal（整数） */
+    emit_cell_ang_fx(c, w2sx_q16(wxq, 0), w2sy_q16(wyq, 0), ang,
+                     mul16(hq, c->inv_nom) * 2, 240, AF_ADD);
 }
 
 uint32_t g_n_fragcall;

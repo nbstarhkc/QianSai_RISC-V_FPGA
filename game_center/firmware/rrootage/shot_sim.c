@@ -26,7 +26,7 @@ int  boss_get_y(void);           /* boss_sim.c */
 int  get_distance(int x, int y); /* boss_sim.c（degutil.c 的 getDistance） */
 
 #define SHOT_SPEED 4096
-#define SHOT_HEIHGT_SPEED ((float)SHOT_SPEED/FIELD_SCREEN_RATIO)
+#define SHOT_HQ_STEP 13422   /* (SHOT_SPEED/RATIO)/2 * 65536 = 0.2048 世界单位/帧 */
 
 void initShots(void)
 {
@@ -48,17 +48,18 @@ void addShot(int x, int y, int ox, int oy, int color)
     if (i >= SHOT_MAX) return;
     shots_added++;
     st = &shots[shotIdx];
-    st->x = (float)x / FIELD_SCREEN_RATIO;
-    st->y = -(float)y / FIELD_SCREEN_RATIO;
+    /* 1/10000 世界 → s16.16：×429497>>16 */
+    st->xq = (int32_t)(((int64_t)x * 429497) >> 16);
+    st->yq = -(int32_t)(((int64_t)y * 429497) >> 16);
     d = get_deg(-ox, oy);
     ds = get_distance(ox, oy);
-    st->mx = -(float)sctbl_shared(d)     * SHOT_SPEED / (FIELD_SCREEN_RATIO * 256);
-    st->my =  (float)sctbl_shared(d + 256) * SHOT_SPEED / (FIELD_SCREEN_RATIO * 256);
-    st->d = (float)d * 360 / 1024;
+    /* sctbl*SHOT_SPEED/(RATIO*256) 世界单位/帧 → ×65536 = sctbl*4096*256/10000 */
+    st->mxq = (int32_t)(-((int64_t)sctbl_shared(d) * SHOT_SPEED * 256 / FIELD_SCREEN_RATIO));
+    st->myq = (int32_t)( ((int64_t)sctbl_shared(d + 256) * SHOT_SPEED * 256 / FIELD_SCREEN_RATIO));
+    st->d = d;                       /* 绘制要的就是 1024 分度 */
     st->color = color;
     st->cnt = ds / SHOT_SPEED;
-    st->width = 0.07f;
-    st->height = 0.1f;
+    st->hq = 6554;                   /* 0.1 世界单位 */
 }
 
 void moveShots(void)
@@ -69,9 +70,9 @@ void moveShots(void)
     for (i = 0; i < SHOT_MAX; i++) {
         if (shots[i].cnt < 0) continue;
         st = &shots[i];
-        st->x += st->mx / 2;
-        st->y += st->my / 2;
-        st->height += SHOT_HEIHGT_SPEED / 2;
+        st->xq += st->mxq / 2;
+        st->yq += st->myq / 2;
+        st->hq += SHOT_HQ_STEP;
         st->cnt--;
         if (st->cnt < 0) {
             if (mode == IKA_MODE) boss_damage(64);
@@ -86,11 +87,7 @@ void drawShots(void)
     if (mode != IKA_MODE && mode != GW_MODE) return;
     for (i = 0; i < SHOT_MAX; i++) {
         if (shots[i].cnt < 0) continue;
-        if (getenv("SHOT_TRACE"))
-            fprintf(stderr, "[shot] draw %d pos=(%d,%d) d=%d col=%d\n",
-                    i, (int)shots[i].x, (int)shots[i].y, (int)shots[i].d, shots[i].color);
-        d2_shot(shots[i].x, shots[i].y, shots[i].d, shots[i].color,
-                shots[i].width, shots[i].height);
+        d2_shot_q(shots[i].xq, shots[i].yq, shots[i].d, shots[i].color, shots[i].hq);
     }
 }
 

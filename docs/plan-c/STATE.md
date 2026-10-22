@@ -784,3 +784,12 @@ player_sim 6 / foe_sim 4 / shot_sim 4 / rr_port 2），全部在冷路径。
 删掉只被 `getenv("RR_BG_LINES")` 打开的非平铺逐线分支。
 板上：网格横平竖直、FPS 59；`Built 4966024`，回读一致。
 `RR_SOFTFLOAT=1`：`Built 4,963,820` 链接通过，剩余软浮点符号 **30**。
+
+## 去浮点第 10 步：自机弹（shot_sim + d2_shot）全整数（2026-10-22 23:20）
+
+- `Shot` 结构体：`float x,y,mx,my,d,width,height` → `int32_t xq,yq,mxq,myq,hq; int d(1024 分度)`。
+- `addShot`/`moveShots` 全整数（`429497>>16` 换算、`sctbl*4096*256/10000` 算速度、`hq` 每帧 +13422）。
+- `d2_shot` → `d2_shot_q(wxq,wyq,ang1024,color,hq)`，缩放走 `inv_nom`。
+- 结果：`rr_shot_sim` 4→0、`rr_port` 2→0；总软浮点符号 **30 → 24**
+  （frame_sim 8 / draw2 6 / player_sim 6 / foe_sim 4）。
+- `RR_SOFTFLOAT=1` 构建 `Built 4,962,488` 链接通过；F 版 `Built 4,965,384`，已烧写回读一致。

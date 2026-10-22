@@ -15,10 +15,10 @@
 #define SHOT_MAX 64
 
 typedef struct {
-    float x, y, mx, my;
-    float d;
+    int32_t xq, yq, mxq, myq;   /* 世界坐标/速度，s16.16 */
+    int d;                      /* 朝向，1024 分度 */
     int cnt, color;
-    float width, height;
+    int32_t hq;                 /* 高度，s16.16（宽度绘制不用） */
 } Shot;
 
 extern Shot shots[SHOT_MAX];
