@@ -1265,11 +1265,10 @@ void d2_title_logo(int x0, int y0, int x1, int y1)
     emit_cell(c, cx, cy, sx, 0.0f, 0.0f, sy, 255, AF_ADD, -1);
 }
 
-void d2_box(float x, float y, float width, float height, int r, int g, int b)
+/* 整数版：x/y 是中心，w/h 是半宽半高（与浮点版 (int)(x-width) 同义）。
+   HUD 点阵字走这条，避免为了一个矩形调用进软浮点。 */
+void d2_box_core(int x0, int y0, int w, int h, int r, int g, int b)
 {
-    /* drawBox：SOLID 填充矩形（UI 血条） */
-    int x0 = (int)(x - width), y0 = (int)(y - height);
-    int w = (int)(2.0f * width), h = (int)(2.0f * height);
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
     uint32_t color = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 #else
@@ -1320,6 +1319,17 @@ void d2_box(float x, float y, float width, float height, int r, int g, int b)
     d2_stats.cmds++;
     d2_stats.cmds_rect++;
 #endif
+}
+
+void d2_box(float x, float y, float width, float height, int r, int g, int b)
+{
+    d2_box_core((int)(x - width), (int)(y - height),
+                (int)(2.0f * width), (int)(2.0f * height), r, g, b);
+}
+
+void d2_box_i(int x, int y, int w, int h, int r, int g, int b)
+{
+    d2_box_core(x - w, y - h, 2 * w, 2 * h, r, g, b);
 }
 
 void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r, int g, int b, int a)

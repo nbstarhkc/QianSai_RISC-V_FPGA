@@ -79,7 +79,9 @@ void d2_ship_shape(float x, float y, float d, int inv);
 void d2_shot(float x, float y, float d, int color, float width, float height);
 void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
              int d1, int d2, int cp, int cidx);
-void d2_box(float x, float y, float width, float height, int r, int g, int b);
+void d2_box(float x, float y, float width, float height, int r, int g, int b);
+void d2_box_i(int x, int y, int half_w, int half_h, int r, int g, int b);  /* 整数版：无浮点 */
+
 /* Board build: HUD/letter solid rects are queued by d2_box and painted by the
    CPU after the engine drains (see draw2_sim.c). Must be called once at the end
    of every rendered frame, after the last d2_box. */
