@@ -84,7 +84,9 @@ static void init_stage_state(int stg)
     else stageSeed = stg * 10357 + 5449 + mode * 947;
     for (i = 0; i < rn; i++) { rb += RANK_UP_BASE; rank += rb; }
     if (stg >= STAGE_NUM || stg < 0) rank = 0;
-    stageRank = (fix_t)rank << FIX_SHIFT;
+    /* 先乘后取整：rank 是浮点（stage 0 = 0.1），(fix_t)rank 会截成 0，
+       再移位仍是 0 → createBoss 里 tr=0 → 所有攻击 NOT_EXIST → boss 不发弹。 */
+    stageRank = (fix_t)((double)rank * 281474976710656.0);
 }
 
 /* ---- 翼板（boss.cc: drawBossWing -> drawSquare；世界坐标，z 带透视）----
