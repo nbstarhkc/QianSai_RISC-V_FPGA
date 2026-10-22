@@ -86,10 +86,16 @@ def build(init=False, rr_prof=False):
     game_center_sources += [('game_center/firmware/qb/qb_hal.c',qb_hal_opts,'qb_hal.o'),
                             ('game_center/firmware/qb/qb_entry.c',qb_hal_opts,'qb_entry.o')]
     rr = 'game_center/firmware/rrootage'
-    rr_opts = [('-O2' if o=='-Os' else o) for o in base] + ['-DRR_BOARD', '-DRR_GAME_CENTER', '-Dscore=rr_score',
+    # 热文件用 -O2，其余保持 base 的 -Oz。base 在 0663f42 从 -Os 换成 -Oz（为
+    # DDR 窗口省体积），而这里原来只把 '-Os' 换成 '-O2' —— 于是 rrootage 整套
+    # 代码被静默降到 -Oz，每颗弹/每条线的循环都变慢。全部改 -O2 会超出 5 MiB
+    # 的 DDR 窗口 15.6 KB，所以只抬每帧/每颗弹都在跑的这三个文件。
+    rr_opts = [*base, '-DRR_BOARD', '-DRR_GAME_CENTER', '-Dscore=rr_score',
                '-ffp-contract=off', '-I', rr, '-include', rr+'/rr_board.h',
                '-Wno-unused-parameter', '-Wno-unused-function', '-Wno-unused-variable',
                '-Wno-unused-but-set-variable', '-Wno-misleading-indentation']
+    rr_hot = [('-O2' if o in ('-Os', '-Oz') else o) for o in rr_opts]
+    RR_HOT = ()   # 打开就是 -O2 热文件；当前会超出 DDR 窗口 3.3 KB（见 STATE）
     # Diagnostic build: per-primitive CLINT-timed counters inside the rRootage
     # draw path. Never used for the shipped image (each timed call costs two
     # peripheral reads).
@@ -132,7 +138,7 @@ def build(init=False, rr_prof=False):
     for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format','rr_bench']:
         soa = __import__('pathlib').Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')/'stream'/'firmware'
         src_path = str(soa/'foe_sim_soa.c') if n=='foe_sim' else (str(soa/'frame_sim_soa.c') if n=='frame_sim' else (str(soa/'draw2_sim_soa.c') if n=='draw2_sim' else (str(soa/'rr_port_soa.c') if n=='rr_port' else rr+'/'+n+'.c')))
-        game_center_sources.append((src_path,rr_opts,'rr_'+n+'.o'))
+        game_center_sources.append((src_path, rr_hot if n in RR_HOT else rr_opts, 'rr_'+n+'.o'))
     game_center_sources.append((str(__import__('pathlib').Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')/'stream'/'firmware'/'rr_port_soa.c'), [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))
     game_center_sources.append((str(__import__('pathlib').Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')/'stream'/'firmware'/'rr_perf.c'), [*opts,'-I',rr], 'rr_perf.o'))
     objs=[]

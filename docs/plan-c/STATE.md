@@ -620,3 +620,20 @@ FD 文档值（10-21，同一场景 16×16）：1000 颗 58 fps、2000 颗 43 fp
 加上 `.text` 与 `.ddr_bss` 之间 1,148 B 的对齐空隙，下一次代码增长很容易溢出。
 去浮点的后续步骤应以"删浮点库"（切 `-march=rv32im` 后 libgcc 的 `__*sf3/__*df3`
 不再被引用）来回补空间。
+
+## 去浮点第 3 步：逐颗弹幕绘制（2026-10-22 21:30，已上板）
+
+- `D2Cell` 增加 `inv_nom`（Q16 的 1/nominal，`d2_cache_cells` 算一次）：
+  `sc_fix = mul16(sizeq, inv_nom)`，逐颗不再做 `size/nominal` 浮点除法。
+- 新增 `emit_cell_ang_fx(...)`（入参 sc_fix），`1/scale` 只在 scale 变化时算一次；
+  原 `emit_cell_ang` 退化成薄包装（极端缩放仍走 `emit_cell`），**不再有重复函数体**。
+- 新增 `d2_shape_q(wxq, wyq, sizeq, ...)`：世界坐标与尺寸都是 s16.16。
+  调用方（`frame_sim` 的 drawBullets、`gen_foe_soa` 的 CPU 回退路径）改成
+  `(int64)x * 429497 >> 16`（= 65536/10000 的 Q16 倒数），x 用 1/10000 单位、
+  size 用 `bsize >> 32`。
+- 删除随之无用的 `d2_shape`/`d2_shape_dmg` 浮点包装。
+
+结果：`draw2_sim` 的软浮点调用点 **272 → 229**（剩下的是 emit_cell 浮点矩阵、
+d2_star/d2_shot/d2_ship_shape 的入参、背景/标题）。
+镜像 `Built 4971692`（比上一步 **小** 128 B）、app 4,971,724 B 回读一致；
+板上普通关卡弹幕/爆炸显示一致（`tmp/bullet_q16_crop.png`）。

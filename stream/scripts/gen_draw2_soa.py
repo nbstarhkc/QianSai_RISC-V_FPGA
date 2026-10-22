@@ -33,50 +33,23 @@ text = text.replace('(int64_t)bxf *', '(int32_t)bxf *')
 text = text.replace('(int64_t)ayf *', '(int32_t)ayf *')
 text = text.replace('(int64_t)byf *', '(int32_t)byf *')
 
-rep('''    ang &= 1023;
+rep("""    ang &= 1023;
     cs = d2_cosi(ang); sn = d2_sini(ang);
-    sc_fix  = (int)(scale * 65536.0f);
-    inv_fix = (int)(65536.0f / scale);
-    a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
-    cc =  mul16(sn, sc_fix); d  =  mul16(cs, sc_fix);
-    ia =  mul16(cs, inv_fix); ib =  mul16(sn, inv_fix);   /* M⁻¹ = [[c, s],[−s, c]]/s */
-    ic = -ib;                 id = ia;''',
-    '''    ang &= 1023;
-    {   /* scale -> (sc_fix, inv_fix): the same few sizes repeat every frame
-           (boss/player/laser/fallback); a miss computes the exact old values. */
-        static int32_t ec_sc[16], ec_inv[16];
-        static uint32_t ec_key[16];
-        uint32_t k, slot;
-        memcpy(&k, &scale, 4);
-        k ^= 0x9e3779b1u;
-        slot = (k ^ (k >> 16)) & 15u;
-        if (ec_key[slot] != k) {
-            ec_key[slot] = k;
-            ec_sc[slot] = (int32_t)(scale * 65536.0f);
-            ec_inv[slot] = (int32_t)(65536.0f / scale);
+    if (sc_fix != last_sc) {""",
+    """    ang &= 1023;
+    {   /* 角度只有 1024 档，且 4 个主轴角占多数：直接给常量，省两次查表 */
+        static int32_t c_ang = -1, c_cs, c_sn;
+        if (c_ang != (int32_t)ang) {
+            if (ang == 0)         { c_cs =  65536; c_sn =      0; }
+            else if (ang == 256)  { c_cs =      0; c_sn =  65536; }
+            else if (ang == 512)  { c_cs = -65536; c_sn =      0; }
+            else if (ang == 768)  { c_cs =      0; c_sn = -65536; }
+            else                  { c_cs = d2_cosi(ang); c_sn = d2_sini(ang); }
+            c_ang = (int32_t)ang;
         }
-        sc_fix = ec_sc[slot];
-        inv_fix = ec_inv[slot];
+        cs = c_cs; sn = c_sn;
     }
-    {
-        static int32_t c_ang = -1, c_sc, c_a, c_b, c_cc, c_d, c_ia, c_ib, c_ic, c_id, c_inv;
-        if (c_ang == (int32_t)ang && c_sc == sc_fix) {
-            a=c_a; b=c_b; cc=c_cc; d=c_d;
-            ia=c_ia; ib=c_ib; ic=c_ic; id=c_id; inv_fix=c_inv;
-        } else {
-            if (ang == 0)         { cs =  65536; sn =      0; }
-            else if (ang == 256)  { cs =      0; sn =  65536; }
-            else if (ang == 512)  { cs = -65536; sn =      0; }
-            else if (ang == 768)  { cs =      0; sn = -65536; }
-            else                  { cs = d2_cosi(ang); sn = d2_sini(ang); }
-            a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
-            cc =  mul16(sn, sc_fix); d  =  mul16(cs, sc_fix);
-            ia =  mul16(cs, inv_fix); ib =  mul16(sn, inv_fix);
-            ic = -ib;                 id = ia;
-            c_ang=(int32_t)ang; c_sc=sc_fix; c_a=a; c_b=b; c_cc=cc; c_d=d;
-            c_ia=ia; c_ib=ib; c_ic=ic; c_id=id; c_inv=inv_fix;
-        }
-    }''', 'matrix')
+    if (sc_fix != last_sc) {""", 'matrix')
 
 rep('''        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
                             (uint32_t)bw,(uint32_t)bh,FB_STRIDE,

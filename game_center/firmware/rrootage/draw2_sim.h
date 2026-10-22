@@ -32,6 +32,7 @@ typedef struct {
     uint32_t addr;      /* DDR 里的连续像素（stride = w*4） */
     int      w, h, ax, ay;
     float    nominal;
+    int32_t  inv_nom;   /* Q16：65536/nominal，逐颗缩放走整数乘（去浮点） */
 } D2Cell;
 
 void d2_init(const char* atlas_bin, const char* atlas_manifest);
@@ -72,8 +73,8 @@ void d2_square_q(int32_t x1q, int32_t y1q, int32_t z1q, int32_t x2q, int32_t y2q
 
 void d2_star(int f, float x, float y, float z, int r, int g, int b, float size);
 void d2_core(float x, float y, int cnt, int r, int g, int b);
-void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx);
-void d2_shape_dmg(float x, float y, float size, int d, int cnt, int type, int colorIdx);
+void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx);
+
 void d2_laser(float x, float y, float width, float height,
               int c0, int c1, int c2, int c3, int cnt, int t);
 void d2_ship_shape(float x, float y, float d, int inv);

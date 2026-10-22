@@ -182,6 +182,9 @@ static void d2_cache_cells(void)
             g_laser_c[t][i] = d2_cell(nm);
         }
     for (i = 0; i < 4; i++) { snprintf(nm, sizeof(nm), "ship_r%d", i); g_ship_c[i] = d2_cell(nm); }
+    /* 逐颗缩放用整数：inv_nom = 65536/nominal（Q16） */
+    for (i = 0; i < g_ncells; i++)
+        g_cells[i].inv_nom = (int32_t)(65536.0f / g_cells[i].nominal);
     for (t = 0; t < 8; t++)
         for (ci = 0; ci < 2; ci++) {
             snprintf(nm, sizeof(nm), "frag_cp%d_%d", t, ci);
@@ -708,31 +711,27 @@ static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, 
  * 全程整数（矩阵 s16.16）：正变换查表 × scale，反变换有解析解
  * （M = R(θ)·s 时 det = s²、M⁻¹ = R(θ)/s），所以只需要 1 次浮点除法算 1/s、
  * 几次 float→int；不再有每命令 ~35 次的软浮点库调用。 */
-static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, float scale,
-                          int alpha, int afop)
+/* 整数缩放版（与 emit_cell_ang 同几何）：scale 已是 Q16。
+   1/scale 只在 scale 变化时算一次 —— 同一帧的弹只有几种尺寸。 */
+static void emit_cell_ang_fx(const D2Cell* c, int32_t sxq, int32_t syq, int ang,
+                             int32_t sc_fix, int alpha, int afop)
 {
-    int cx, cy, sc_fix, inv_fix;
+    static int32_t last_sc, last_inv;
+    int cx, cy, inv_fix;
     int32_t cs, sn, a, b, cc, d, ia, ib, ic, id;
-    /* scalar corners — arrays spill into a 128 B frame and cost more than the math */
     int x0f, y0f, x1f, y1f, x0, y0, bw, bh;
-#ifdef RR_BULLET_PROF
-    uint32_t _ta = d2_tick();
-#endif
-    if (!c || scale == 0.0f) return;
+    if (!c || sc_fix == 0) return;
     g_n_ec++;
-    if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放退回浮点路径 */
-        emit_cell(c, (float)sxq * (1.0f / 65536.0f), (float)syq * (1.0f / 65536.0f),
-                  d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
-                  d2_sinf(ang) * scale, d2_cosf(ang) * scale, alpha, afop, -1);
-        return;
-    }
     ang &= 1023;
     cs = d2_cosi(ang); sn = d2_sini(ang);
-    sc_fix  = (int)(scale * 65536.0f);
-    inv_fix = (int)(65536.0f / scale);
+    if (sc_fix != last_sc) {
+        last_inv = (int32_t)(((int64_t)65536 << 16) / sc_fix);
+        last_sc = sc_fix;
+    }
+    inv_fix = last_inv;
     a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
     cc =  mul16(sn, sc_fix); d  =  mul16(cs, sc_fix);
-    ia =  mul16(cs, inv_fix); ib =  mul16(sn, inv_fix);   /* M⁻¹ = [[c, s],[−s, c]]/s */
+    ia =  mul16(cs, inv_fix); ib =  mul16(sn, inv_fix);
     ic = -ib;                 id = ia;
     cx = sxq >= 0 ? (int)((sxq + 32768) >> 16) : -(int)(((-sxq) + 32768) >> 16);
     cy = syq >= 0 ? (int)((syq + 32768) >> 16) : -(int)(((-syq) + 32768) >> 16);
@@ -758,17 +757,13 @@ static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, fl
     if (y0 < 0) { bh += y0; y0 = 0; }
     if (x0 + bw > FB_W) bw = FB_W - x0;
     if (y0 + bh > FB_H) bh = FB_H - y0;
-    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
     if (g_cli0 > 0 || g_cli1 < FB_W) {
         if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
         if (x0 + bw > g_cli1) bw = g_cli1 - x0;
         if (bw <= 0) return;
     }
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
-#ifdef RR_BULLET_PROF
-    g_t_angmath += d2_tick() - _ta;
-#endif
-    {   /* 直接提交：省掉 20 字描述符的写内存再读回 */
+    {
         int32_t u0f=(int32_t)(ia * (x0 - cx) + ib * (y0 - cy) + (c->ax * 65536) + 32768);
         int32_t v0f=(int32_t)(ic * (x0 - cx) + id * (y0 - cy) + (c->ay * 65536) + 32768);
         if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
@@ -781,6 +776,19 @@ static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, fl
             d2_stats.px_bbox += (long)bw * bh;
         }
     }
+}
+
+static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, float scale,
+                          int alpha, int afop)
+{
+    if (!c || scale == 0.0f) return;
+    if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放：原浮点路径（几何同样整数化） */
+        emit_cell(c, (float)sxq * (1.0f / 65536.0f), (float)syq * (1.0f / 65536.0f),
+                  d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
+                  d2_sinf(ang) * scale, d2_cosf(ang) * scale, alpha, afop, -1);
+        return;
+    }
+    emit_cell_ang_fx(c, sxq, syq, ang, (int32_t)(scale * 65536.0f), alpha, afop);
 }
 
 /* ---------------- 世界 -> 屏幕 ---------------- */
@@ -1135,19 +1143,14 @@ void d2_core(float x, float y, int cnt, int r, int g, int b)
     }
 }
 
-void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx)
+/* 整数版：世界坐标 s16.16、尺寸 s16.16 → 逐颗不再做浮点换算 */
+void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx)
 {
-#ifdef RR_BULLET_PROF
-    uint32_t _ts = d2_tick();
-#endif
-    /* 与 Python 合成器一致：cell 名 = bullet_t{shape}_c{color%4}，scale = size/0.36。
-     * colorIdx 直接来自游戏层（foe.cc 的 bulletColor 下标），不再从 RGB 反推。 */
     const D2Cell* c;
-    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
+    int32_t sxq = w2sx_q16(wxq, 0), syq = w2sy_q16(wyq, 0);
     int sx = sxq >> 16, sy = syq >> 16;
     int ci = (colorIdx & 3);
     int ang;
-    /* 角度本来就只有 1024 档（游戏的角度单位），直接算整数下标查表 */
     switch (type) {
     case 0: case 2: case 5: ang = d & 1023; break;
     case 1: ang = (cnt * 23) & 1023; break;
@@ -1155,29 +1158,20 @@ void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorI
     case 4: ang = (cnt * 53) & 1023; break;
     default: ang = (cnt * 13) & 1023; break;
     }
-    if (type < 0 || type > 7) return;   /* 越界弹型原来查不到 cell，这里同样跳过 */
+    if (type < 0 || type > 7) return;
     c = g_bullet_c[type][ci];
     if (!c) return;
-#ifdef RR_BULLET_PROF
-    g_t_shape += d2_tick() - _ts;
-#endif
-    /* 弹幕叠加：默认 max（lighten）—— 多颗叠一起取最大值，不会累加溢出到白。
-     * 想回到原版的加算观感，编译时加 -DRR_BULLET_ADD。 */
-    {   float sc, pad;
-        if (size == 0.0f) return;
-        sc = size / c->nominal;
-        pad = (float)((c->w > c->h ? c->w : c->h) * (sc < 0 ? -sc : sc)) * 0.75f + 2.0f;
-        if (sx < -pad || sx > (float)FB_W + pad || sy < -pad || sy > (float)FB_H + pad) return;
-#ifdef RR_MM_DIAG   /* dump 诊断（默认关） */
-#endif
-        emit_cell_ang(c, sxq, syq, ang, sc, 255, D2_BULLET_AFOP);
+    if (sizeq == 0) return;
+    {   /* 出屏剔除：pad = max(w,h)*|scale|*0.75 + 2（整数） */
+        int32_t m = (int32_t)((c->w > c->h ? c->w : c->h) << 16);
+        int32_t sc = mul16(sizeq, c->inv_nom);
+        int32_t pad = mul16(m, sc < 0 ? -sc : sc);
+        pad = pad / 4 * 3 + (2 << 16); pad >>= 16;
+        if (sx < -pad || sx > FB_W + pad || sy < -pad || sy > FB_H + pad) return;
+        emit_cell_ang_fx(c, sxq, syq, ang, sc, 255, D2_BULLET_AFOP);
     }
 }
 
-void d2_shape_dmg(float x, float y, float size, int d, int cnt, int type, int colorIdx)
-{
-    d2_shape(x, y, size, d, cnt, type, colorIdx);   /* 受击闪色由游戏层决定 cell，暂同色 */
-}
 
 void d2_laser(float x, float y, float width, float height,
               int c0, int c1, int c2, int c3, int cnt, int t)

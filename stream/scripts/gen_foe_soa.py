@@ -63,7 +63,7 @@ static FoeHot h[FOE_MAX];
 typedef struct { int x,y; int16_t ang; uint16_t cnt; float size;
                  unsigned char shape,col,kind,pad; } DrawSpr;
 static DrawSpr ds[FOE_MAX];
-void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx);
+void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx);
 static inline void foe_to_hot(int i){
     Foe* fe=&foes[i]; FoeHot* p=&h[i];
     p->x=fe->x; p->y=fe->y; p->px=fe->px; p->py=fe->py;
@@ -518,9 +518,9 @@ void foe_draw_bullets(void)
                                 a, ds[i].cnt, shp, col, &sp_rec[4 * n]);
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
-                d2_shape((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
-                         -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
-                         dsz, a, ds[i].cnt, shp, col); }
+                d2_shape_q((int32_t)(((int64_t)ds[i].x * 429497) >> 16),
+                          -(int32_t)(((int64_t)ds[i].y * 429497) >> 16),
+                          (int32_t)(dsz * 65536.0f), a, ds[i].cnt, shp, col); }
         }
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
         for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
@@ -544,9 +544,9 @@ void foe_draw_bullets(void)
                   dsz = ((k / 3u) & 1u) ? 0.30f : 0.40f;
                 }
               } }
-            d2_shape((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
-                     -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
-                     dsz, a, ds[i].cnt, shp, col);
+            d2_shape_q((int32_t)(((int64_t)ds[i].x * 429497) >> 16),
+                      -(int32_t)(((int64_t)ds[i].y * 429497) >> 16),
+                      (int32_t)(dsz * 65536.0f), a, ds[i].cnt, shp, col);
         }
     }
 }

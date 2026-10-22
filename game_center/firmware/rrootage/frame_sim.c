@@ -490,10 +490,12 @@ static void render_frame(void)
     for (i = 0; i < FOE_MAX; i++) {
         Foe* fe = &foes[i];
         if (!foe_live_flag[i] || fe->spc == BATTERY) continue;
-        d2_shape((float)fe->x / FIELD_SCREEN_RATIO, -(float)fe->y / FIELD_SCREEN_RATIO,
-                 fe->bsize_f,
-                 1023 - get_deg(fe->x - fe->px, fe->y - fe->py), fe->cnt,
-                 fe->bshape, fe->color % BULLET_COLOR_NUM);
+        /* 1/10000 世界单位 → s16.16：乘 429497 再右移 16（=65536/10000 的 Q16 倒数） */
+        d2_shape_q((int32_t)(((int64_t)fe->x * 429497) >> 16),
+                   -(int32_t)(((int64_t)fe->y * 429497) >> 16),
+                   (int32_t)(fe->bsize >> 32),
+                   1023 - get_deg(fe->x - fe->px, fe->y - fe->py), fe->cnt,
+                   fe->bshape, fe->color % BULLET_COLOR_NUM);
     }
     SEC(5);
     /* drawBossState（原版只在 IN_GAME / STAGE_CLEAR 画） */
