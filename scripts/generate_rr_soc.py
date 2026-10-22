@@ -27,6 +27,7 @@ def main():
     ap.add_argument('--dcache-kib', type=int, choices=(4,8,16), default=4)
     ap.add_argument('--dcache-ways', type=int, choices=(1,2,4), default=1)
     ap.add_argument('--custom-instruction', action='store_true')
+    ap.add_argument('--no-fpu', action='store_true', help='generate an RV32IM core without FPU')
     args = ap.parse_args()
     if args.icache_kib*1024//args.icache_ways>4096:
         ap.error('Sapphire supports at most 4 KiB per instruction-cache way')
@@ -38,7 +39,7 @@ def main():
     settings = out/'ip/soc/settings.json'
     settings.parent.mkdir(parents=True)
     conf = json.loads((ROOT/'ip/soc/settings.json').read_text(encoding='utf-8'))
-    conf['conf']['FPU'] = "1'b1"
+    conf['conf']['FPU'] = "1'b0" if args.no_fpu else "1'b1"
     conf['conf']['FPEXT'] = "1'b0"
     conf['conf']['BARREL_SHIFTER'] = "1'b1"
     conf['conf']['OCRSize'] = str(args.ocr_kib*1024)
@@ -81,8 +82,11 @@ def main():
             proc.terminate()
             proc.wait(timeout=10)
     netlist = out/'ip/soc/source/hardware/netlist/EfxSapphireSoc.v'
-    if not netlist.exists() or 'FpuCore' not in netlist.read_text(encoding='utf-8'):
-        raise RuntimeError('Generated netlist does not contain the requested FPU')
+    if not netlist.exists():
+        raise RuntimeError('Generated netlist is missing')
+    has_fpu = 'FpuCore' in netlist.read_text(encoding='utf-8')
+    if has_fpu == args.no_fpu:
+        raise RuntimeError('Generated netlist FPU presence does not match the requested configuration')
     print('Isolated official IP candidate:', out, flush=True)
 
 
