@@ -74,12 +74,8 @@ typedef struct Foe {
     int color, shapeType, fireCnt;
     int   bshape;        /* = morphBulletShape[shapeType] */
     fix_t bsize;         /* = morphBulletSize[shapeType]  */
-    float bsize_f;       /* = (float)bsize * 2^-48, cached at spawn.
-                          * qd_of() does int64->float which is a *soft* call
-                          * on RV32IMFD (fcvt.s.w only, no fcvt.s.l). Doing it
-                          * once per spawn instead of once per draw per frame
-                          * is bit-identical (same expression) and removes
-                          * ~1000 soft converts/frame at 1000 bullets. */
+    /* 原来这里还有一个 float bsize_f（qd_of 每颗一次的缓存）；绘制已改用
+       bsize>>32 的 s16.16，这个浮点字段与其注释一起删除。 */
 
     fix_t rank;
     int morphCnt, morphHalf, morphType;

@@ -53,14 +53,14 @@ typedef struct {
     int px,py,mx,my,cnt,cntT,slow;
     int amx,amy;
     unsigned char col,bshape,kind,pad_;
-    float bsize_f;
+    int32_t sizeq;                /* 弹的尺寸，s16.16（去浮点） */
     int16_t ang, pad2_;
 } FoeHot;
 static FoeHot h[FOE_MAX];
 /* Draw-only compact view: FoeHot is 84 B and its draw fields span 2-3 cache
    lines; the renderer needs 20 B. The motion step and spawn fill this, so the
    draw pass reads one sequential line per bullet. */
-typedef struct { int x,y; int16_t ang; uint16_t cnt; float size;
+typedef struct { int x,y; int16_t ang; uint16_t cnt; int32_t sizeq;
                  unsigned char shape,col,kind,pad; } DrawSpr;
 static DrawSpr ds[FOE_MAX];
 void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx);
@@ -72,7 +72,7 @@ static inline void foe_to_hot(int i){
     p->cnt=fe->cnt; p->cntT=fe->cntTotal; p->slow=fe->slowMvCnt;
     p->rank=fe->speedRank; p->col=(unsigned char)fe->color;
     p->bshape=(unsigned char)fe->bshape;
-    p->bsize_f=fe->bsize_f; p->kind=(unsigned char)fe->spc;
+    p->sizeq=(int32_t)(fe->bsize >> 32); p->kind=(unsigned char)fe->spc;
     /* ang is owned by the motion step: it is recomputed only when mx/my change.
        Do not reset it here - a command sync with unchanged velocity must keep
        the last angle. New bullets get 511 + a forced first update below. */
@@ -108,7 +108,7 @@ rep('''    fe->spc = v;
             h[_mi].ang = 511;
             h[_mi].amx = 0x7fffffff; h[_mi].amy = 0x7fffffff;
             ds[_mi].x=h[_mi].x; ds[_mi].y=h[_mi].y; ds[_mi].ang=511;
-            ds[_mi].cnt=(uint16_t)h[_mi].cnt; ds[_mi].size=h[_mi].bsize_f;
+            ds[_mi].cnt=(uint16_t)h[_mi].cnt; ds[_mi].sizeq=h[_mi].sizeq;
             ds[_mi].shape=h[_mi].bshape; ds[_mi].col=h[_mi].col; ds[_mi].kind=h[_mi].kind;
         }
         if (!_now && _was) foe_live_drop(_mi);
@@ -163,7 +163,7 @@ rep('''            fe->mx = mx * fe->xReverse;
                 h[i].ang = (int16_t)(1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py));
             }
             ds[i].x=h[i].x; ds[i].y=h[i].y; ds[i].ang=h[i].ang;
-            ds[i].cnt=(uint16_t)h[i].cnt; ds[i].size=h[i].bsize_f;
+            ds[i].cnt=(uint16_t)h[i].cnt; ds[i].sizeq=h[i].sizeq;
             ds[i].shape=h[i].bshape; ds[i].col=h[i].col; ds[i].kind=h[i].kind;''', 'mx')
 
 rep('''        if (fe->spc != BATTERY) {
@@ -387,6 +387,25 @@ static inline int sp_make_words_c(int wx, int wy, float size,
     return sp_make_words_fx(wx, wy, sc, inv, d, cnt, type, ci, out);
 }
 
+/* 逐颗绘制：尺寸已是 s16.16，按 (size,cell) 缓存 sc/inv（同一波弹只有几种尺寸）。 */
+static inline int32_t sp_mul16(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 16); }
+static inline int sp_make_words_sq(int wx, int wy, int32_t sizeq, int d, int cnt,
+                                   int type, int ci, uint32_t* out)
+{
+    static int32_t k_sq[8], k_cell[8], v_sc[8], v_inv[8];
+    const D2Cell* c = sp_cell(type, ci & 3);
+    uint32_t h;
+    int32_t sc, inv;
+    if (!c || sizeq == 0) return 2;
+    h = (((uint32_t)sizeq >> 4) ^ ((uint32_t)(type * 4 + (ci & 3)) * 2654435761u)) & 7u;
+    if (k_sq[h] != sizeq || k_cell[h] != (int32_t)(uintptr_t)c) {
+        sc = sp_mul16(sizeq, c->inv_nom);
+        inv = sc ? (int32_t)(((int64_t)65536 << 16) / sc) : 65536;
+        k_sq[h] = sizeq; k_cell[h] = (int32_t)(uintptr_t)c; v_sc[h] = sc; v_inv[h] = inv;
+    }
+    return sp_make_words_fx(wx, wy, v_sc[h], v_inv[h], d, cnt, type, ci, out);
+}
+
 int foe_live_count(void) { return (int)foe_n_live; }
 /* HUD：本帧数量最多的弹形状的 cell 尺寸（普通关卡弹型混装时给"多数派"）。 */
 int foe_dominant_cell(int* w, int* h)
@@ -424,9 +443,9 @@ static void perf_spawn_one(int ang_idx)
     fe->bshape = 3;
     if (g_pa_act >= 3) { static const int shp[3] = {3, 0, 5}; fe->bshape = shp[idx % 3]; }
     fe->color = (g_pa_act >= 1) ? (idx & 3) : 0;
-    fe->bsize_f = (float)g_pa_size_q8 / 256.0f;
-    if (g_pa_act >= 3 && (idx % 3) == 2) fe->bsize_f *= 0.8f;
-    fe->bsize = (fix_t)(fe->bsize_f * 281474976710656.0f);   /* float 路径，去 double */
+    /* 尺寸直接整数：g_pa_size_q8 是 1/256 世界单位 → Q16.48 = q8 << 40 */
+    fe->bsize = (fix_t)((int64_t)g_pa_size_q8 << 40);
+    if (g_pa_act >= 3 && (idx % 3) == 2) fe->bsize = fe->bsize / 5 * 4;
     fe->x = fe->px = 0;          /* boss 嘴部（屏幕上方中央） */
     fe->y = fe->py = -20000;
     fe->xReverse = 1;
@@ -490,12 +509,12 @@ void foe_draw_bullets(void)
        输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
     if (g_sp_bullets && g_probe_skip != 3) {
         for (i = 0; i < FOE_MAX; i++) {
-            int a, r, shp, col; float dsz;
+            int a, r, shp, col; int32_t dszq;
             if (!foe_live_flag[i]) continue;
             if (ds[i].kind == (unsigned char)BATTERY) continue;
             a = g_foe_pipe ? (1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py))
                            : (int)ds[i].ang;   /* cached when mx/my last changed */
-            dsz = ds[i].size;
+            dszq = ds[i].sizeq;
             shp = (int)ds[i].shape;
             col = (int)ds[i].col % BULLET_COLOR_NUM;
             { extern int g_perf_look; extern int g_perf_mode; extern unsigned g_perf_look_n;
@@ -504,35 +523,35 @@ void foe_draw_bullets(void)
                 if (g_perf_look == 1) col = (int)(k & 3u);
                 else if (g_perf_look == 2) {
                   shp = (int)(k % 3u);
-                  dsz = ((k / 3u) & 1u) ? 0.30f : 0.40f;
+                  dszq = ((k / 3u) & 1u) ? 19661 : 26214;
                 }
               } }
             { extern int g_probe_samecell;
               if (g_probe_samecell) {
-                  r = sp_make_words_c(ds[i].x, ds[i].y, 0.36f,
+                  r = sp_make_words_sq(ds[i].x, ds[i].y, 23593,
                                       a, ds[i].cnt, 3, 0, &sp_rec[4 * n]);
                   if (r == 1) n++;
                   continue;
               } }
-            r = sp_make_words_c(ds[i].x, ds[i].y, dsz,
+            r = sp_make_words_sq(ds[i].x, ds[i].y, dszq,
                                 a, ds[i].cnt, shp, col, &sp_rec[4 * n]);
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
                 d2_shape_q((int32_t)(((int64_t)ds[i].x * 429497) >> 16),
                           -(int32_t)(((int64_t)ds[i].y * 429497) >> 16),
-                          (int32_t)(dsz * 65536.0f), a, ds[i].cnt, shp, col); }
+                          dszq, a, ds[i].cnt, shp, col); }
         }
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
         for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
         sp_flush();''' + _ACCUM + r''' }   /* 尾批 + 测量终点 */
     else {
         for (i = 0; i < FOE_MAX; i++) {
-            int a, shp, col; float dsz;
+            int a, shp, col; int32_t dszq;
             if (!foe_live_flag[i]) continue;
             if (ds[i].kind == (unsigned char)BATTERY) continue;
             a = g_foe_pipe ? (1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py))
                            : (int)ds[i].ang;   /* cached when mx/my last changed */
-            dsz = ds[i].size;
+            dszq = ds[i].sizeq;
             shp = (int)ds[i].shape;
             col = (int)ds[i].col % BULLET_COLOR_NUM;
             { extern int g_perf_look; extern int g_perf_mode; extern unsigned g_perf_look_n;
@@ -541,12 +560,12 @@ void foe_draw_bullets(void)
                 if (g_perf_look == 1) col = (int)(k & 3u);
                 else if (g_perf_look == 2) {
                   shp = (int)(k % 3u);
-                  dsz = ((k / 3u) & 1u) ? 0.30f : 0.40f;
+                  dszq = ((k / 3u) & 1u) ? 19661 : 26214;
                 }
               } }
             d2_shape_q((int32_t)(((int64_t)ds[i].x * 429497) >> 16),
                       -(int32_t)(((int64_t)ds[i].y * 429497) >> 16),
-                      (int32_t)(dsz * 65536.0f), a, ds[i].cnt, shp, col);
+                      dszq, a, ds[i].cnt, shp, col);
         }
     }
 }
@@ -557,12 +576,12 @@ def rep2(old, new, tag):
     if old not in text:
         raise SystemExit('gen_foe_soa: ' + tag + ' not found')
     text = text.replace(old, new, 1)
-rep2('    fe->bsize_f = (float)(int32_t)(fe->bsize >> 32) * (1.0f / 65536.0f);',
-     '    fe->bsize_f = (float)(int32_t)(fe->bsize >> 32) * (1.0f / 65536.0f);' + chr(10) +
+rep2('    fe->bsize = fe->morphBulletSize[t];',
+     '    fe->bsize = fe->morphBulletSize[t];' + chr(10) +
      '    { int _i = foe_index_of(fe);   /* 外观同步到热视图：绘制只读 h[] */' + chr(10) +
      '      if (_i >= 0 && foe_live_flag[_i]) {' + chr(10) +
      '          h[_i].bshape = (unsigned char)fe->bshape;' + chr(10) +
-     '          h[_i].bsize_f = fe->bsize_f;' + chr(10) +
+     '          h[_i].sizeq = (int32_t)(fe->bsize >> 32);' + chr(10) +
      '          h[_i].col = (unsigned char)fe->color; } }', 'hot_appearance')
 rep2('if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) fe->color ^= 1;',
      'if (mode == IKA_MODE && (fe->ikaType == 1 || fe->ikaType == 3)) { fe->color ^= 1;' + chr(10) +

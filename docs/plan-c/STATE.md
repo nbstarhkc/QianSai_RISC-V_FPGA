@@ -690,3 +690,15 @@ d2_star/d2_shot/d2_ship_shape 的入参、背景/标题）。
 player_sim 6 / shot_sim 4 / rr_port 2。这些都在冷路径（背景每帧十几次、初始化、
 IKA/GW 的自机弹、打印），只有 `qd_of` 曾是热路径 —— 已随碎片改整数移除。
 ⇒ 下一步要么把剩余 34 个点也转干净，要么砍 3.3 KB 让它们以软浮点形式留着。
+
+## 去浮点第 7 步：弹幕尺寸/热视图去浮点（2026-10-22 22:05，已上板）
+
+- `FoeHot.bsize_f`（float）→ `sizeq`（s16.16）；`DrawSpr.size`（float）→ `sizeq`；
+  绘制走新增的 `sp_make_words_sq`（按 (size,cell) 8 项缓存 sc/inv，再调 `sp_make_words_fx`）。
+- `foe_sim` 删除无人调用的 `get_distance_float`；PERF 弹生成的 `bsize_f` 改 `q8<<40`。
+- 生成器同步：`hot_appearance` 与 PERF spawn 补丁改锚点（`bsize_f` 已不存在）。
+- 板上：FPS 59、弹幕/爆炸正常；`Built 4971596`（比第 6 步 +48 B），app 4,971,628 B 回读一致。
+
+**软浮点验收（`RR_SOFTFLOAT=1`）**：剩余符号引用 32，仍溢出 3,328 B。
+分布：frame_sim 10（背景平面/qd_of/stageRank）、draw2 6（emit_cell 矩阵、d2_shot）、
+player_sim 6、foe_sim 4、shot_sim 4、rr_port 2。

@@ -206,13 +206,6 @@ int get_deg(int x, int y)
     return (od + tantbl_get(tn) * f) & (DIV - 1);
 }
 
-float get_distance_float(float x, float y)
-{
-    if (x < 0) x = -x;
-    if (y < 0) y = -y;
-    if (x > y) return x + (y / 2);
-    return y + (x / 2);
-}
 
 /* ---------------------------------------------------------------- 单位换算 */
 int foe_deg_to_unit(fix_t deg)
@@ -547,7 +540,6 @@ static inline void foe_sync_appearance(Foe* fe)
     fe->bshape = fe->morphBulletShape[t];
     fe->bsize = fe->morphBulletSize[t];
     /* same expression as frame_sim qd_of — must stay in lockstep for bit-identity */
-    fe->bsize_f = (float)(int32_t)(fe->bsize >> 32) * (1.0f / 65536.0f);
 }
 
 /* foe.cc: *fe = *foe; 再覆盖出生字段 */
