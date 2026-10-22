@@ -693,18 +693,7 @@ static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, 
 }
 
 /* 轴对齐贴图（rot=0/scale=1 的常见情形走同一条路） */
-static void emit_cell_rs(const char* name, float sx, float sy, float rot_deg, float scale,
-                         int alpha, int afop)
-{
-    const D2Cell* c = d2_cell(name);
-    float th, cs, sn, s;
-    if (!c) return;
-    th = rot_deg * 3.14159265f / 180.0f;
-    cs = cosf(th) * scale; sn = sinf(th) * scale;
-    s = scale;
-    emit_cell(c, sx, sy, cs, -sn, sn, cs, alpha, afop, -1);
-    (void)s;
-}
+/* emit_cell_rs removed: unused, and its cosf/sinf pulled libm double code. */
 
 /* 按"1024 一圈"的整数角度贴图：旋转×均匀缩放。
  * 全程整数（矩阵 s16.16）：正变换查表 × scale，反变换有解析解

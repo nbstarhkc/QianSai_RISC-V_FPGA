@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 10:05（用户交互轮次）
+更新：2026-10-22 10:40（用户交互轮次）
 阶段：M4 — SoC 去 D 评估（进行中）
-下一动作：F-only 的软双精度来自 libm 的 cos/sin（draw2 的 host 分支）与
-foo 的 sqrt/bsize；按 map 继续孤立，直到 8.7 KB 消失。
+下一动作：libm 的 sin 仍从 `foe` 的 `sctbl` 初始化（`sin(i*2π/1024)`）进入，
+把它换成预计算/整数表，再复测 8.7 KB。
 
 ## 已完成
 
@@ -150,6 +150,12 @@ foo 的 sqrt/bsize；按 map 继续孤立，直到 8.7 KB 消失。
   - F-only 仍超 8,704 B，但 map 显示 libm 的 `k_cos/s_sin` 仍在链接——
     说明还有一条 cos/sin 调用在板端可达（候选：`emit_cell_rs` 的 `cosf/sinf`，
     或 draw2 的 host 分支没有被 `--gc` 完全孤立）。
+- M4 第八片：删 `emit_cell_rs`，继续追 libm sin
+  - `emit_cell_rs` 无调用者，整段删除（含 `cosf/sinf`）；
+  - F-only 仍超 8,704 B，map 显示 `libm_a-s_sin.o` 被 `__kernel_cos/__kernel_sin/
+    __ieee754_rem_pio2` 拉入；下一条可达调用是 `foe_init_tables` 里
+    `sctbl[i] = (int)(sin(i*2π/1024)*256)`；
+  - 下一步把 sctbl 初始化换成预计算表（或 d2 的 Q 表），去掉板端对 libm sin 的依赖。
 
 ## 待用户验证
 
