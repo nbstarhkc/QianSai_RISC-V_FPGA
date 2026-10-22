@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 12:15（用户交互轮次）
+更新：2026-10-22 13:10（用户交互轮次）
 阶段：M4 — F-only 固件已链接；下一步 F-only 位流
-下一动作：等 F-only 位流编译完成，读资源/时序报告；通过后烧写+回读，
-冷启动由用户验。
+下一动作：F-only 已上板运行（rRootage 59 fps）；先查 PERF 模式 RRE 遥测缺失，
+再进 M5 元素表前端。
 
 ## 已完成
 
@@ -175,6 +175,16 @@
   - `stream/scripts/build_fpga_w2.cmd` 已在后台启动（日志 `tmp/fpga_f_only.log`），
     完成后看 `outflow/riscv_hdmi.hier_util.rpt` 的资源变化与 timing；
   - 板端冷启动属于用户验证。
+- M4 第十二片：F-only 位流 PASS + 上板
+  - 首轮 map 失败根因：候选漏了 `--custom-instruction`，SoC 缺
+    `cpu0_customInstruction_*` 端口；带 CFU 重新生成后 map/pnr/pgm 全 PASS；
+  - 资源：`system_fpu_logic` 7,642→4,238 XLR（−3,404），总设计 60,782→56,026
+    （−4,756），BRAM 255→245，slack 0.095 ns；
+  - 位流 sha256 `7dd6ba9a…`，与 F-only app 一起烧写并逐字节回读一致
+    （`logs/flash_20261022_093006`）；
+  - 板子上电/恢复后进 rRootage：`rr_fps=0x3b`（59），RRS/RRPX 正常，
+    underflow/AXI=0；PERF 模式可切到 `mode=4`，但 `RRE` 遥测行未出现
+    （待查，元素场景 HUD/计数仍工作）。
 
 ## 待用户验证
 
