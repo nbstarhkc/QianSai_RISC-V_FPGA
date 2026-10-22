@@ -62,13 +62,14 @@ int  d2_cmd_count(void);
 uint32_t d2_fb_base(void);
 
 /* ---- 与 screen.c 对应的绘制原语 ---- */
-void d2_line(float x1, float y1, float z1, float x2, float y2, float z2,
-             int r, int g, int b, int a);
-void d2_line_part(float x1, float y1, float z1, float x2, float y2, float z2,
-                  int r, int g, int b, int a, int len);
-void d2_square(float x1, float y1, float z1, float x2, float y2, float z2,
-               float x3, float y3, float z3, float x4, float y4, float z4,
-               int r, int g, int b);
+
+/* s16.16 世界坐标版（无浮点）：boss 线框/方块走这条 */
+void d2_line_q(int32_t x1q, int32_t y1q, int32_t z1q, int32_t x2q, int32_t y2q, int32_t z2q, int a);
+void d2_line_part_q(int32_t x1q, int32_t y1q, int32_t z1q, int32_t x2q, int32_t y2q, int32_t z2q, int a, int len);
+void d2_square_q(int32_t x1q, int32_t y1q, int32_t z1q, int32_t x2q, int32_t y2q, int32_t z2q,
+                 int32_t x3q, int32_t y3q, int32_t z3q, int32_t x4q, int32_t y4q, int32_t z4q);
+
+
 void d2_star(int f, float x, float y, float z, int r, int g, int b, float size);
 void d2_core(float x, float y, int cnt, int r, int g, int b);
 void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx);

@@ -29,6 +29,9 @@ uint32_t g_hud_fps_x10 = 600u; /* 3 帧平滑后的 fps*10 */
 /* dump 调试：g_frame_no 每帧自增（确定性，用于两条构建按帧号对齐）；'z' 置 g_dump_req 让下一次绘制打印全部弹的字段 */
 uint32_t g_frame_no = 0u; uint32_t g_dump_req = 0u;uint32_t g_agg_n = 0u; int32_t g_agg[8] = {0,0,0,0,0,0,0,0};
 uint32_t g_logic_no = 0u;
+/* 归因探针（临时）：把 boss / HUD 的绘制整段跳过，用来把"真工作量"与
+   "帧末等引擎"分开。段计时谁在帧末提交换谁就大，不分离就会误判。 */
+int g_rr_skip_boss = 0, g_rr_skip_hud = 0;
 
 
 Blit2 blit2;
@@ -215,6 +218,9 @@ void rr_diag_key(char c){
     case 'i': g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); break;
     case 'h': g_hud_show ^= 1u; rr_printf("[rr] hud=%u\n", g_hud_show); break;
     case 'z': { extern uint32_t g_dump_req; g_dump_req=1u; } break;   /* dump 本帧所有已绘制弹 */
+    /* 归因：';' 跳过 boss 绘制、'.' 跳过 HUD 绘制（只用于 A/B） */
+    case ';': g_rr_skip_boss ^= 1; rr_printf("[rr] skip_boss=%d\n", g_rr_skip_boss); break;
+    case '.': g_rr_skip_hud ^= 1; rr_printf("[rr] skip_hud=%d\n", g_rr_skip_hud); break;
     case 'y': rr_bench_stop(); break;
 #ifdef RR_SOA
 #endif

@@ -133,6 +133,8 @@ typedef struct {
     /* float 镜像：板端 (float)int64 是 libgcc 的 __floatdisf（软件、上百周期），
      * 渲染每帧要转几百次 —— 几何静态，建 boss 时转一次存这里。 */
     float fx[BOSS_WING_MAX][2], fy[BOSS_WING_MAX][2], fz[BOSS_WING_MAX][2];
+    /* s16.16 世界坐标镜像（去浮点用）：渲染路径只读这一份 */
+    int32_t qx[BOSS_WING_MAX][2], qy[BOSS_WING_MAX][2], qz[BOSS_WING_MAX][2];
     int wingNum;
     fix_t size;
 } BossWing;
@@ -143,6 +145,8 @@ typedef struct {
     /* float 镜像（见 BossWing 的注释）：[0..2] = x,y,z */
     float fp[TREE_MAX_LENGTH][3];
     float fex[BATTERY_MAX][3];
+    int32_t qfp[TREE_MAX_LENGTH][3];      /* s16.16 世界坐标镜像（去浮点用） */
+    int32_t qfex[BATTERY_MAX][3];
     BossWing wing[TREE_MAX_LENGTH], eWing[BATTERY_MAX];
     int posNum, epNum;
     int diffuse;
@@ -250,6 +254,12 @@ static void setBossWing(BossWing* lw, BossWing* rw, int size, int num)
             rw->fx[i][j] = -lw->fx[i][j];
             rw->fy[i][j] =  lw->fy[i][j];
             rw->fz[i][j] =  lw->fz[i][j];
+            lw->qx[i][j] = (int32_t)(lw->x[i][j] >> 32);
+            lw->qy[i][j] = (int32_t)(lw->y[i][j] >> 32);
+            lw->qz[i][j] = (int32_t)(lw->z[i][j] >> 32);
+            rw->qx[i][j] = -lw->qx[i][j];
+            rw->qy[i][j] =  lw->qy[i][j];
+            rw->qz[i][j] =  lw->qz[i][j];
         }
     }
 }
@@ -300,6 +310,12 @@ static void setBossTree(BatteryGroup* bg, BossTree* left, BossTree* right)
             right->fp[m][0] = -left->fp[m][0];
             right->fp[m][1] =  left->fp[m][1];
             right->fp[m][2] =  left->fp[m][2];
+            left->qfp[m][0] = (int32_t)(left->x[m] >> 32);
+            left->qfp[m][1] = (int32_t)(left->y[m] >> 32);
+            left->qfp[m][2] = (int32_t)(left->z[m] >> 32);
+            right->qfp[m][0] = -left->qfp[m][0];
+            right->qfp[m][1] =  left->qfp[m][1];
+            right->qfp[m][2] =  left->qfp[m][2];
         }
         for (m = 0; m < bn; m++) {
             left->fex[m][0]  =  (float)left->ex[m]  * (1.0f / 281474976710656.0f);

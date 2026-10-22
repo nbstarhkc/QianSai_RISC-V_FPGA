@@ -599,3 +599,24 @@ FD 文档值（10-21，同一场景 16×16）：1000 颗 58 fps、2000 颗 43 fp
 | `frame_sim.c` | 137 | boss 几何、背景、`SEC/SECU` 的 double、`QD` | 同上 |
 | `foe_sim.c` | 58 | `foe_f_sqrt` 的 double、`rr_wide` 兜底 | 整数开方 vs double，误差 <1e-12 |
 | 大厅/其它 | ~90 | 各游戏 | 冒烟 |
+
+## 去浮点第 2 步：boss 线框/翼板（2026-10-22 21:20，已上板）
+
+- `boss_sim.c`：新增 s16.16 世界坐标镜像 `qfp/qfex/qx/qy/qz`（建 boss 时从 Q16.48 右移
+  32 位填一次），与原有 float 镜像并存。
+- `draw2_sim.c`：新增 `w2s_ratio_q16/w2sx_q16/w2sy_q16`（入参已是 Q16.16，省掉每角
+  两次浮点转换），以及 `d2_square_q`/`d2_line_q`/`d2_line_part_q`；浮点包装删掉
+  （唯一调用者是 `#ifdef RR_BENCH_DRAW` 的基准块，已改整数版）。
+- `frame_sim.c`：`draw_boss_engine` 同时算 float 与 Q16 端点，线/翼板走 `_q`；
+  `draw_wing_engine`/`draw_ewing_engine` 改成纯整数（含 `sz` 也是 Q16）。
+
+数值差异上界：坐标镜像 ≤1/65536 世界单位、乘法 ≤1 LSB Q16.16、映射 ≤1 LSB Q16 像素
+⇒ 合计 < 0.01 像素；三角形光栅边缘理论上最多 1 px。
+板上确认：boss 线框/翼板/爆炸显示与改前一致（`tmp/boss_q16_crop.png`），
+`boss` 段仍在 7.2–7.3 ms（与改前相同 ⇒ 这段是等引擎，不是 CPU）。
+镜像 `Built 4971820`、app 4,971,852 B 回读一致。
+
+**空间告警**：DDR 窗口段尾 `0x00cffd00`，上限 `0x00d00000` ⇒ **只剩 768 B**，
+加上 `.text` 与 `.ddr_bss` 之间 1,148 B 的对齐空隙，下一次代码增长很容易溢出。
+去浮点的后续步骤应以"删浮点库"（切 `-march=rv32im` 后 libgcc 的 `__*sf3/__*df3`
+不再被引用）来回补空间。
