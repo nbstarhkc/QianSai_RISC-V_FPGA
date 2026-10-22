@@ -46,6 +46,6 @@ int  player_foe_hit(Foe* fe);       /* 子弹×自机 碰撞 + IKA/GW 分支；1
 extern int shipUsed, lives, gameOver;
 void player_add_laser(void);
 void player_move_lasers(void);
-float player_ship_deg(void);        /* ship.d / 256，单位度 */
+int player_ship_deg256(void);       /* 角度乘256，与ship.d同精度 */
 
 #endif /* PLAYER_SIM_H */

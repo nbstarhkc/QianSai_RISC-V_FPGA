@@ -1,5 +1,8 @@
 > **2026-10-09 补记（纯文档，不改变下列各段结论）**：新建 `docs/file-index.md`——全仓库逐文件 FRAS 索引（437 个手写文件每文件一行 + 6 个树级条目），14 个分片并行精读产出，完整性核对 `logs/_fi_check.py` 全过（MISSING 0/EXTRA 0）。顺带核实：rr_div3 实际在 `rr_port.c`（非 rr_fastmath.h）、stream/firmware 四个 *_soa.c 均为 gen_*_soa.py 生成物。未动源码/RTL/固件，未综合、未上板、未写 Flash。
 
+2026-10-23 软件阶段：fonly-base 全五游戏镜像已用 RR_SOFTFLOAT=1 构建，app/boot ELF零软浮点入口与零F指令（含启动guard），应用4,950,180 B。真实函数对拍、量化误差与未完成板测见 docs/plan-c/STATE.md 顶部；本轮未烧录、未改RTL，后续由主agent接无FPU SoC。
+
+
 # 当前交接：mux 池深实验支路——读在途加深已到墙，NCTX=8 取消（2026-10-01）
 
 ## 2026-10-01 第七段：mux DEPTH 运行时探针 + 池满归因（本段最新）

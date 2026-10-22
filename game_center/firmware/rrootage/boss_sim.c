@@ -248,12 +248,6 @@ static void setBossWing(BossWing* lw, BossWing* rw, int size, int num)
             rw->x[i][j] = -lw->x[i][j];
             rw->y[i][j] = lw->y[i][j];
             rw->z[i][j] = lw->z[i][j];
-            lw->fx[i][j] =  (float)lw->x[i][j] * (1.0f / 281474976710656.0f);
-            lw->fy[i][j] =  (float)lw->y[i][j] * (1.0f / 281474976710656.0f);
-            lw->fz[i][j] =  (float)lw->z[i][j] * (1.0f / 281474976710656.0f);
-            rw->fx[i][j] = -lw->fx[i][j];
-            rw->fy[i][j] =  lw->fy[i][j];
-            rw->fz[i][j] =  lw->fz[i][j];
             lw->qx[i][j] = (int32_t)(lw->x[i][j] >> 32);
             lw->qy[i][j] = (int32_t)(lw->y[i][j] >> 32);
             lw->qz[i][j] = (int32_t)(lw->z[i][j] >> 32);
@@ -304,12 +298,6 @@ static void setBossTree(BatteryGroup* bg, BossTree* left, BossTree* right)
     {   /* float 镜像：骨架点与端点（渲染只读这些）*/
         int m;
         for (m = 0; m <= tn && m < TREE_MAX_LENGTH; m++) {
-            left->fp[m][0]  =  (float)left->x[m]  * (1.0f / 281474976710656.0f);
-            left->fp[m][1]  =  (float)left->y[m]  * (1.0f / 281474976710656.0f);
-            left->fp[m][2]  =  (float)left->z[m]  * (1.0f / 281474976710656.0f);
-            right->fp[m][0] = -left->fp[m][0];
-            right->fp[m][1] =  left->fp[m][1];
-            right->fp[m][2] =  left->fp[m][2];
             left->qfp[m][0] = (int32_t)(left->x[m] >> 32);
             left->qfp[m][1] = (int32_t)(left->y[m] >> 32);
             left->qfp[m][2] = (int32_t)(left->z[m] >> 32);
@@ -318,12 +306,6 @@ static void setBossTree(BatteryGroup* bg, BossTree* left, BossTree* right)
             right->qfp[m][2] =  left->qfp[m][2];
         }
         for (m = 0; m < bn; m++) {
-            left->fex[m][0]  =  (float)left->ex[m]  * (1.0f / 281474976710656.0f);
-            left->fex[m][1]  =  (float)left->ey[m]  * (1.0f / 281474976710656.0f);
-            left->fex[m][2]  =  (float)left->ez[m]  * (1.0f / 281474976710656.0f);
-            right->fex[m][0] = -left->fex[m][0];
-            right->fex[m][1] =  left->fex[m][1];
-            right->fex[m][2] =  left->fex[m][2];
             left->qfex[m][0] = (int32_t)(left->ex[m] >> 32);
             left->qfex[m][1] = (int32_t)(left->ey[m] >> 32);
             left->qfex[m][2] = (int32_t)(left->ez[m] >> 32);
@@ -615,7 +597,7 @@ void createBoss(int seed, fix_t rank, int round)
                 boss.batteryGroup[i * 2 + 1].attack[j] = boss.batteryGroup[i * 2].attack[j];
                 boss.batteryGroup[i * 2 + 1].attack[j].xReverse *= -1;
                 boss.batteryGroup[i * 2].limiter.max =
-                    boss.batteryGroup[i * 2 + 1].limiter.max = (int)((double)rank / 281474976710656.0 * 5) + 1;
+                    boss.batteryGroup[i * 2 + 1].limiter.max = (int)rr_mul_div(rank,5,FIX_ONE) + 1;
             } else {
                 boss.batteryGroup[i * 2].attack[j].barrageType = NOT_EXIST_BARRAGE;
                 boss.batteryGroup[i * 2 + 1].attack[j].barrageType = NOT_EXIST_BARRAGE;
@@ -623,7 +605,7 @@ void createBoss(int seed, fix_t rank, int round)
         }
         if (tr > 0) {
             setAttack(&(boss.topAttack[j]), tr, 1);
-            boss.topLimiter.max = (int)((double)rank / 281474976710656.0 * 12) + 2;
+            boss.topLimiter.max = (int)rr_mul_div(rank,12,FIX_ONE) + 2;
         } else {
             boss.topAttack[j].barrageType = NOT_EXIST_BARRAGE;
         }
@@ -682,6 +664,19 @@ int get_distance(int x, int y)
     return y + (x >> 1);
 }
 
+/* 原碎片起点先做binary32乘法；整数复现24位尾数的ties-to-even，保持旧坐标。 */
+static int64_t boss_frag_origin(int v)
+{
+    int64_t value=(int64_t)v*FIELD_SCREEN_RATIO;
+    uint64_t mag=value<0?(uint64_t)-value:(uint64_t)value;
+    unsigned shift=0; uint64_t top=mag;
+    while(top>0xffffffu){top>>=1;shift++;}
+    if(shift){uint64_t mask=(1ULL<<shift)-1,rem=mag&mask,half=1ULL<<(shift-1);
+        if(rem>half || (rem==half && (top&1)))top++;
+        mag=top<<shift;}
+    return value<0?-(int64_t)mag:(int64_t)mag;
+}
+
 /* boss.cc: addBossTreeFrag —— 把一个树的骨架边与端点边炸成碎片 */
 static void addBossTreeFrag(BossTree* bt)
 {
@@ -689,8 +684,8 @@ static void addBossTreeFrag(BossTree* bt)
     int ox, oy;
     fix_t x, y;
     int bpn;
-    x = Qd((int64_t)(boss.x * (float)FIELD_SCREEN_RATIO), FIELD_SCREEN_RATIO);
-    y = -Qd((int64_t)(boss.y * (float)FIELD_SCREEN_RATIO), FIELD_SCREEN_RATIO);
+    x = Qd(boss_frag_origin(boss.x), FIELD_SCREEN_RATIO);
+    y = -Qd(boss_frag_origin(boss.y), FIELD_SCREEN_RATIO);
     bpn = bt->posNum - 1;
     for (i = 0; i < bpn; i++) {
         ox = (int)((bt->x[i + 1] - bt->x[i]) >> 40);
@@ -1201,7 +1196,7 @@ int main(int argc, char** argv)
                boss.r, boss.g, boss.b, boss.stateCnt, boss.patternIdx, boss.patternCnt,
                bossShape.diffuse);
         printf("P %d %d %.9g %d %d %d %d\n",
-               ship.x, ship.y, (double)player_ship_deg(), ship.invCnt,
+               ship.x, ship.y, (double)player_ship_deg256() / 256.0, ship.invCnt,
                ship.laserCnt, ship.bombCnt, laserWidth);
         for (i = 0; i < LASER_MAX; i++) {
             if (lasers[i].cnt == NOT_EXIST) continue;

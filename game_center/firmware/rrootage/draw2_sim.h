@@ -76,13 +76,13 @@ void d2_star_q(int f, int32_t wxq, int32_t wyq, int32_t wzq, int alpha, int32_t 
 void d2_core_q(int32_t wxq, int32_t wyq, int cnt, int r, int g, int b);
 void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx);
 
-void d2_laser(float x, float y, float width, float height,
+void d2_laser_q(int32_t x, int32_t y, int32_t width, int32_t height,
               int c0, int c1, int c2, int c3, int cnt, int t);
-void d2_ship_shape(float x, float y, float d, int inv);
+void d2_ship_shape_q(int32_t x, int32_t y, int deg256, int inv);
 void d2_shot_q(int32_t wxq, int32_t wyq, int ang, int color, int32_t hq);
 void d2_frag_q(int32_t wxq, int32_t wyq, int32_t wzq, int32_t wq, int a,
                int d1, int d2, int cp, int cidx);
-void d2_box(float x, float y, float width, float height, int r, int g, int b);
+void d2_box_q(int32_t x, int32_t y, int32_t width, int32_t height, int r, int g, int b);
 void d2_box_i(int x, int y, int half_w, int half_h, int r, int g, int b);  /* 整数版：无浮点 */
 
 /* Board build: HUD/letter solid rects are queued by d2_box and painted by the

@@ -1,6 +1,24 @@
 # 方案 C 状态板
 
-## 当前切片：翼板数据链修复（离线通过，尚未上板）
+## 软件整数化收官（2026-10-23，未烧录、未改RTL）
+
+用户已确认7a68f14翼板修复成功；下方原烧录记录完整保留，其“待用户确认”属于历史状态。
+
+- player：角度接口改player_ship_deg256，死亡坐标走rr_mul_div精确整数Q48。frame：激光/自机/标题格子/血条改Q16接口。draw2：标题直接有理数逆矩阵，保留64×19锚点(32,9)造成的半像素偏移；翼板回归Q16投影，emit_tri_i及生成器仍保持64位中间量；atlas nominal仍保存原IEEE元数据，板端整数解码倒数，不执行浮点。
+- boss（被frame文本包含）：删废弃浮点镜像写入，rank换算整数；碎片起点保留旧binary32乘法舍入，整数模拟24位ties-to-even，未改变RNG调用顺序。foe剩余浮点实际来自生成器PERF尺寸链，改千分单位，HUDS的1.7改17/10。
+- 真实旧函数基线固定7a68f14。check_remaining_integer.py：标题101矩形/2,969,400纹素采样0差异，矩阵最大1 Q16；自机65,536角度phase全同；翼板10,000例全部非空提交，124,707,457纹素比较104,936差异（0.08415%，最近邻边界量化），逆矩阵最大655 Q16（小尺寸）。不能称翼板逐像素完全一致或新镜像已板验。
+- check_player_perf_integer.py：player_destroy 23,530例状态逐位一致、坐标≤1 Q48；PERF 701尺寸scale≤1 Q16、inverse≤16；boss碎片起点400,001值精确复现旧float乘法。check_wing_pipeline.py旧验证复跑：80,000端点、100,002三角形提交全同，负对照能抓旧32位行列式错误。
+- RR_SOFTFLOAT=1 + EFINITY_RISCV_TOOLCHAIN=D:/Efinity/efinity-riscv-ide-2026.1/toolchain/bin 执行stream/scripts/build_firmware_soa.py --init成功，Built 4,950,180 B；日志tmp/integer_final_build.log。仅既存boot RWX警告。
+- audit_no_float.py审计完整五游戏blit.elf及boot.elf：软浮点/浮点libm入口0，F/D指令0，fcsr/fflags/frm访问0，ELF flags=0；链接器丢弃arch attributes，不能把空attributes冒称ISA属性已证明。main/start已有__riscv_flen guard，RV32IM编译不含FPU自检/初始化；其他四游戏原本整数，完整ELF审计覆盖全部链接入口。
+- blit.bin 4,950,180 B SHA256 7fb530403184405981da6a469badfdc11d75ddb61ba520f0870ddca18433e33d；app.flash.bin 4,950,212 B SHA256 6c9befefefa197bab8dedee362852c54488dea0610e6396b4d533f606a8f95c7。结构化记录tmp/integer_final_audit.json。
+- 未做：新镜像板上五游戏/翼板观感/性能、Flash写入、SoC替换与综合。旧scripts/test_rrootage.py依赖Linux GCC+ASan/UBSan，当前WSL未安装，未宣称通过；本轮使用Windows Zig编译真实函数对拍。后续由主agent衔接无FPU SoC；软件镜像当前为soft ABI，禁止配到旧hard-float ABI固件。无push。
+
+
+## 烧写记录：翼板修复版已写入（2026-10-23 01:06）
+
+用户明确要求烧录。执行 `scripts/flash_image.py`（不带 `--configuration`），仅应用槽 `0x00200000` 写入 4,966,152 B；独立逐字节回读一致，随后 JTAG 恢复游戏 FPGA 成功。镜像 SHA256 为 `b589653d83403c7c701ed5663a01e4becba8c64b67cfb8b7b011c70f24266fc2`。日志 `logs/flash_20261023_010635`、`tmp/flash_wing_pipeline.log`。未更新 Flash 中的 FPGA 配置；板端翼板视觉效果及冷启动仍待用户确认。
+
+## 当前切片：翼板数据链修复（离线通过，现已烧写）
 
 - 纠正此前推断：首次 `szq=2570` 是展开阶段 `10/255` 的正常值，不能据此修改 `crBpl/bpn`。恢复 float 仍经过同一 stream 三角形函数，也不能排除矩阵问题；`sq` 是调用计数，不是成功绘制计数。
 - 确认并修复两个缺陷：`setBossTree` 遗漏左右 `qfex` 三轴填写；`gen_draw2_soa.py` 将矩阵乘法全局从 int64 降为 int32，导致 Q16 行列式在右移前溢出（单位矩阵会算成零）。删除该降位宽替换，保留源实现的中间精度，并重新生成。

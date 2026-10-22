@@ -307,23 +307,22 @@ static inline int sp_make_words(float x, float y, float size, int d, int cnt,
    differ, at most +-1 px; the round-half-away-from-zero rule is preserved.
    sc_fix/inv_fix are computed once when a bullet is created, never per draw. */
 #define SP_K_Q32 ((int32_t)16590342)   /* round(38.6274/10000 * 2^32) */
-static inline int sp_scale_fix(float size, int type, int ci,
+static inline int sp_scale_fix(int size_milli, int type, int ci,
                                int32_t* scf, int32_t* invf)
 {
     const D2Cell* c;
-    float sc;
+    int32_t sc;
     if (type < 0 || type > 7) return 2;
     ci &= 3;
     c = sp_cell(type, ci);
-    if (!c) return 2;
-    if (size == 0.0f) return 2;
-    sc = size / c->nominal;
-    if (sc == 0.0f) return 2;
-    if (sc > 8.0f || sc < -8.0f || (sc > -0.125f && sc < 0.125f)) return 0;
+    if (!c || !size_milli) return 2;
+    sc = (int32_t)((int64_t)size_milli * c->inv_nom / 1000);
+    if (!sc) return 2;
+    if (sc > 524288 || sc < -524288 || (sc > -8192 && sc < 8192)) return 0;
     if (c->w < 1 || c->w > 64 || c->h < 1 || c->h > 64) return 0;
     if (c->addr & 3u) return 0;
-    *scf = (int32_t)(sc * 65536.0f);
-    *invf = (int32_t)(65536.0f / sc);
+    *scf = sc;
+    *invf = (int32_t)(4294967296LL / sc);
     return 1;
 }
 static inline int sp_make_words_fx(int wx, int wy, int32_t sc_fix, int32_t inv_fix,
@@ -614,11 +613,11 @@ typedef struct { int x,y,vx,vy; int16_t ang; uint16_t cnt;
                  unsigned char shape,col,fx_ok,pad; } Elem;
 static Elem el[ELEM_MAX];
 static int el_n, el_target=900, el_pattern=0, el_ang=0, el_auto_t=0, el_bench=0;
-static float el_size=0.4f;
+static int el_size_milli=400;
 static uint32_t el_tick;
 int elem_live_count(void){ return el_n; }
 int elem_target_count(void){ return el_target; }
-int elem_display_px(void){ int px=(int)(16.0f*el_size/0.4f+0.5f); if(px<1)px=1; return px; }
+int elem_display_px(void){ int px=(el_size_milli*40+500)/1000; if(px<1)px=1; return px; }
 int elem_pattern_get(void){ return el_pattern; }
 /* 60 fps hold targets from the 2026-10-21 board sweep (with a small margin;
    the 59 plateau is the vsync 60, the strict 16.67 ms point is ~5% lower). */
@@ -630,12 +629,12 @@ static int elem_target_for_px(int px)
     if (px >= 10) return 520;
     return 440;
 }
-void elem_add_size(float d){
-    el_size+=d; if(el_size<0.1f)el_size=0.1f; if(el_size>0.8f)el_size=0.8f;
+void elem_add_size(int d_milli){
+    el_size_milli+=d_milli; if(el_size_milli<100)el_size_milli=100; if(el_size_milli>800)el_size_milli=800;
     el_target = elem_target_for_px(elem_display_px());
     el_bench = 0; el_auto_t = 0;
 }
-void elem_reset(void){ el_n=0; el_ang=0; el_tick=0; el_target=950; el_auto_t=0; el_bench=0; el_size=0.4f; }
+void elem_reset(void){ el_n=0; el_ang=0; el_tick=0; el_target=950; el_auto_t=0; el_bench=0; el_size_milli=400; }
 /* Calibration mode: target 600 -> 2000 in +50 steps, one step per 60 logic
    frames, so one RRE report per step gives the 60 fps crossing to ~50. */
 void elem_bench_restart(void){ el_target=600; el_auto_t=0; el_bench=1; }
@@ -666,7 +665,7 @@ static void elem_add(int ox,int oy)
     e=&el[el_n++];
     e->x=ox; e->y=oy; e->vx=vx; e->vy=vy; e->ang=(int16_t)ang;
     e->cnt=0; e->shape=0; e->col=(unsigned char)(el_tick&3);
-    e->fx_ok = (unsigned char)(sp_scale_fix(el_size, 0, (int)e->col,
+    e->fx_ok = (unsigned char)(sp_scale_fix(el_size_milli, 0, (int)e->col,
                                             &e->sc_fix, &e->inv_fix) == 1);
 }
 void elem_step(int ox,int oy)

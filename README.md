@@ -1,5 +1,8 @@
 # RISC-V / FPGA 幸存者游戏
 
+2026-10-23 软件阶段：fonly-base 全五游戏镜像已用 RR_SOFTFLOAT=1 构建，app/boot ELF零软浮点入口与零F指令（含启动guard），应用4,950,180 B。真实函数对拍、量化误差与未完成板测见 docs/plan-c/STATE.md 顶部；本轮未烧录、未改RTL，后续由主agent接无FPU SoC。
+
+
 逐文件职责地图见 [docs/file-index.md](docs/file-index.md)（每文件一行 FRAS 索引：F 职责 / R 连读 / A 契约 / S 约束）。
 
 **最新（2026-10-12）：地面=v3c 小块宏观调制（wm4 整图分页已实现后回退）。**

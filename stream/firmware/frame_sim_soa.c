@@ -35,7 +35,7 @@ int g_perf_mode;
 /* PERF element scene (stream firmware only). The boss/stage/HUD are the normal
    ones; these drive the simplified-logic barrage. */
 void elem_reset(void); void elem_set_target(int); void elem_add_target(int);
-void elem_add_size(float); int elem_display_px(void); void elem_bench_restart(void);
+void elem_add_size(int); int elem_display_px(void); void elem_bench_restart(void);
 void elem_step(int,int); void elem_set_pattern(int); void elem_next_pattern(void);
 int elem_live_count(void); void elem_draw(void);
 #endif
@@ -200,13 +200,11 @@ static void draw_boss_engine(void)
         }
         for (j = 0; j < bpn; j++) {
             int32_t X1q, Y1q, Z1q, X2q, Y2q, Z2q;
-            float fq;
             /* boss.cc: x2 = x + bt->x[j+1]（x = boss.x/RATIO），y2 = y - bt->y[j+1]
              * （y = -boss.y/RATIO，世界 y 向上）；bt->y 是"向下"的树坐标。 */
             X1q = bxq + bt->qfp[j][0];     Y1q = byq - bt->qfp[j][1];     Z1q = bt->qfp[j][2];
             X2q = bxq + bt->qfp[j + 1][0]; Y2q = byq - bt->qfp[j + 1][1]; Z2q = bt->qfp[j + 1][2];
             if (state == CREATING) {
-                fq = (float)crBpl / 256.0f;
                 if (j == crBpn) {
                     d2_line_part_q(X1q, Y1q, Z1q, X2q, Y2q, Z2q, 240, crBpl);
                 } else if (j < crBpn) {
@@ -214,7 +212,6 @@ static void draw_boss_engine(void)
                 }
                 if (crBpn == bpn) draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q,
                                                    (int32_t)(((int64_t)crBpl << 16) / 255));
-                (void)fq;
             } else if (state == CHANGE) {
                 d2_line_q(X1q, Y1q, Z1q, X2q, Y2q, Z2q, 240);
                 if (crBpn == bpn) draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q,
@@ -361,7 +358,7 @@ static void hud_panel(void)
     rr_fill_screen(0, 0, 80, 360, 0xFF000000u);      /* 左右边带统一纯黑 */
     rr_fill_screen(560, 0, 80, 360, 0xFF000000u);
     if (g_perf_mode) { w = h = elem_display_px(); } else foe_dominant_cell(&w, &h);
-#define HUDS(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 634 - (int)(n * (sz) * 1.7f);         letter_string_screen((txt), lx, (yy), (sz), (col)); } while (0)
+#define HUDS(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 634 - (n * (sz) * 17 / 10);         letter_string_screen((txt), lx, (yy), (sz), (col)); } while (0)
     HUDS("BULLETS", 2, 6, 0xFF8C8CA0u);
     rr_snprintf(b, sizeof(b), "%d", g_perf_mode ? elem_live_count() : foe_live_count());
     HUDS(b, 26, 12, 0xFFEEEEF8u);
@@ -452,9 +449,9 @@ static void render_frame(void)
 #endif
     for (i = 0; i < LASER_MAX; i++) {
         if (lasers[i].cnt == NOT_EXIST) continue;
-        d2_laser((float)ship.x / FIELD_SCREEN_RATIO,
-                 -(float)(ship.y + lasers[i].y) / FIELD_SCREEN_RATIO,
-                 (float)laserWidth / FIELD_SCREEN_RATIO, 4096.0f / FIELD_SCREEN_RATIO,
+        d2_laser_q((int32_t)((int64_t)ship.x * 65536 / FIELD_SCREEN_RATIO),
+                 -(int32_t)((int64_t)(ship.y + lasers[i].y) * 65536 / FIELD_SCREEN_RATIO),
+                 (int32_t)((int64_t)laserWidth * 65536 / FIELD_SCREEN_RATIO), 26843,
                  lasers[i].color, (lasers[i].color + 12) & 255,
                  (lasers[i].color + 24) & 255, (lasers[i].color + 36) & 255,
                  lasers[i].cnt, lasers[i].cnt > 1 ? 1 : (lasers[i].cnt == 1 ? 0 : 2));
@@ -488,8 +485,9 @@ static void render_frame(void)
     {
         int ic = ship.invCnt & 31;
         int inv = (ic > 0 && ic < 16) ? 1 : 0;
-        d2_ship_shape((float)ship.x / FIELD_SCREEN_RATIO, -(float)ship.y / FIELD_SCREEN_RATIO,
-                      player_ship_deg(), inv);
+        d2_ship_shape_q((int32_t)((int64_t)ship.x * 65536 / FIELD_SCREEN_RATIO),
+                      -(int32_t)((int64_t)ship.y * 65536 / FIELD_SCREEN_RATIO),
+                      player_ship_deg256(), inv);
     }
     SEC(4);
     /* drawBullets — PERF uses the element scene, normal stages use the pool */
@@ -511,7 +509,7 @@ static void render_frame(void)
                ? boss.shield * 300 / BOSS_SHIELD_MAX * (BOSS_PATTERN_CHANGE_CNT - boss.stateCnt) / BOSS_PATTERN_CHANGE_CNT
                : boss.shield * 300 / BOSS_SHIELD_MAX;
         int cwd = boss.patternChangeShield * 300 / BOSS_SHIELD_MAX;
-        if (wd > 0) d2_box(180.0f + wd / 2.0f, 24.0f, wd / 2.0f, 6.0f, 240, 240, 210);
+        if (wd > 0) d2_box_q((180<<16)+wd*32768, 24<<16, wd*32768, 6<<16, 240, 240, 210);
         num_draw_center(boss.shield, 176 + wd, 10, 6, 210, 210, 240);
         if (wd > cwd) num_draw_center(boss.patternChangeShield, 176 + cwd, 10, 6, 240, 210, 210);
     }
@@ -629,15 +627,15 @@ static void title_draw(void)
             int sz = STG_BOX_SIZE * 3 / 2;
             if (g_titleCnt < 16) sz = sz * g_titleCnt / 16;
             if (stage_is_hot(i)) { r = 250; g = 215; b = 70; }   /* 最炫关卡：选中时也保持金色 */
-            d2_box((float)sx, (float)sy, sz / 2.0f, sz / 2.0f, r, g, b);
+            d2_box_q(sx*65536, sy*65536, sz*32768, sz*32768, r, g, b);
             if (i < 0) letter_draw(10 + MODE_NUM + i, sx, sy, sz * 3 / 10, 0, 150, 150, 240);
             else if (i < QUIT_STAGE_NUM) num_draw_center(i + 1, sx + sz / 2, sy, sz / 4, 210, 210, 240);
             else letter_draw('Q' - 'A' + 10, sx, sy, sz * 3 / 10, 0, 210, 210, 240);
         } else if (stage_is_hot(i)) {          /* 最炫关卡：放大 1.7 倍 + 金色 */
-            d2_box((float)sx, (float)sy, STG_BOX_SIZE * 0.42f, STG_BOX_SIZE * 0.42f,
+            d2_box_q(sx*65536, sy*65536, STG_BOX_SIZE * 27525, STG_BOX_SIZE * 27525,
                    250, 205, 60);
         } else {
-            d2_box((float)sx, (float)sy, STG_BOX_SIZE / 4.0f, STG_BOX_SIZE / 4.0f,
+            d2_box_q(sx*65536, sy*65536, STG_BOX_SIZE * 16384, STG_BOX_SIZE * 16384,
                    r * 2 / 3, g * 2 / 3, b * 2 / 3);
         }
     }
@@ -1274,8 +1272,8 @@ int rr_game_main(void)
             tps_tick0 = (uint32_t)tick; tps_us0 = now_us2;
             rr_printf("[rr] tick %d nf %d tps %u st %d lives %d ship(%d,%d) blt %d cmds %d bbox %u cycles %u upd %u us build %u us sub %u us pres %u us wait %u ms uf %u fr %u fps %u logdrop %u\n",
                       tick, nstep, tps, g_status, lives,
-                      (int)((float)ship.x / FIELD_SCREEN_RATIO * D2_PX),
-                      (int)(-(float)ship.y / FIELD_SCREEN_RATIO * D2_PX),
+                      (int)((int64_t)ship.x * D2_PX_FIX / (FIELD_SCREEN_RATIO * 65536LL)),
+                      (int)(-(int64_t)ship.y * D2_PX_FIX / (FIELD_SCREEN_RATIO * 65536LL)),
                       foe_count_alive(),
                       d2_cmd_count(), (unsigned)d2_stats.px_bbox, (unsigned)blit2.est_cycles,
                       (unsigned)((ta - t0) / 100u), (unsigned)((t1 - ta) / 100u),

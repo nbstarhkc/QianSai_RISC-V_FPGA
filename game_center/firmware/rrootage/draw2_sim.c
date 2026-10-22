@@ -184,7 +184,18 @@ static void d2_cache_cells(void)
     for (i = 0; i < 4; i++) { snprintf(nm, sizeof(nm), "ship_r%d", i); g_ship_c[i] = d2_cell(nm); }
     /* 逐颗缩放用整数：inv_nom = 65536/nominal（Q16） */
     for (i = 0; i < g_ncells; i++)
+    {
+#ifdef RR_BOARD
+        /* atlas.bin保留IEEE元数据格式，整数解码倒数；无浮点运算。 */
+        uint32_t bits; int shift; uint64_t mant;
+        memcpy(&bits,&g_cells[i].nominal,4);
+        mant=(bits&0x7fffffu)|0x800000u;
+        shift=166-(int)((bits>>23)&255);
+        g_cells[i].inv_nom=(shift>=0 && shift<63)?(int32_t)((1ULL<<shift)/mant):0;
+#else
         g_cells[i].inv_nom = (int32_t)(65536.0f / g_cells[i].nominal);
+#endif
+    }
     for (t = 0; t < 8; t++)
         for (ci = 0; ci < 2; ci++) {
             snprintf(nm, sizeof(nm), "frag_cp%d_%d", t, ci);
@@ -203,8 +214,6 @@ static void d2_cache_cells(void)
            必须用 sctbl_const：这张表在本函数里烘，而本函数由 d2_cells_finish()
            在 rr_assets_load() 里调用，早于 foe_init_tables() —— 读运行时 sctbl
            会拿到全 0（见 foe_sim.c 的注释）。 */
-        g_sin1024[i] = (float)sctbl_const(i) * (1.0f / 256.0f);
-        g_cos1024[i] = (float)sctbl_const((i + 256) & 1023) * (1.0f / 256.0f);
         g_sinq[i] = sctbl_const(i) << 8;
         g_cosq[i] = sctbl_const((i + 256) & 1023) << 8;
 #else
@@ -1085,42 +1094,19 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
         }
     }
 }
-/* 翼板四边形：先恢复原 float 实现（Q16 版本在板上把翼板画没了），
-   d2_square_q 只做坐标换算。回归定位：命令数 sq 正常但像素不出现 ⇒
-   问题在坐标/矩阵，不在提交。 */
-static void d2_square_f(float x1, float y1, float z1, float x2, float y2, float z2,
-                        float x3, float y3, float z3, float x4, float y4, float z4)
+/* 翼板使用Q16端点，矩阵中间量保留64位。 */
+void d2_square_q(int32_t x1q,int32_t y1q,int32_t z1q,int32_t x2q,int32_t y2q,int32_t z2q,
+ int32_t x3q,int32_t y3q,int32_t z3q,int32_t x4q,int32_t y4q,int32_t z4q)
 {
-    const D2Cell* tri = g_tri_c;
-    float vx[4], vy[4];
-    int i;
-    g_n_sq++;
-    if (!tri) return;
-    vx[0] = w2sx(x1, z1); vy[0] = w2sy(y1, z1);
-    vx[1] = w2sx(x2, z2); vy[1] = w2sy(y2, z2);
-    vx[2] = w2sx(x3, z3); vy[2] = w2sy(y3, z3);
-    vx[3] = w2sx(x4, z4); vy[3] = w2sy(y4, z4);
-    {
-        int32_t x0f = (int32_t)(vx[0] * 65536.0f), y0f = (int32_t)(vy[0] * 65536.0f);
-        for (i = 0; i < 2; i++) {
-            int32_t axf = mul16((int32_t)((vx[i + 1] - vx[0]) * 65536.0f), g_inv_dpx);
-            int32_t ayf = mul16((int32_t)((vy[i + 1] - vy[0]) * 65536.0f), g_inv_dpx);
-            int32_t bxf = mul16((int32_t)((vx[i + 2] - vx[0]) * 65536.0f), g_inv_dpx);
-            int32_t byf = mul16((int32_t)((vy[i + 2] - vy[0]) * 65536.0f), g_inv_dpx);
-            emit_tri_i(tri, x0f, y0f, axf, ayf, bxf, byf, 64);
-        }
-    }
-}
-
-void d2_square_q(int32_t x1q, int32_t y1q, int32_t z1q,
-                 int32_t x2q, int32_t y2q, int32_t z2q,
-                 int32_t x3q, int32_t y3q, int32_t z3q,
-                 int32_t x4q, int32_t y4q, int32_t z4q)
-{
-    d2_square_f(x1q / 65536.0f, y1q / 65536.0f, z1q / 65536.0f,
-                x2q / 65536.0f, y2q / 65536.0f, z2q / 65536.0f,
-                x3q / 65536.0f, y3q / 65536.0f, z3q / 65536.0f,
-                x4q / 65536.0f, y4q / 65536.0f, z4q / 65536.0f);
+ const D2Cell* tri=g_tri_c;
+ int32_t vx[4],vy[4]; int i;
+ g_n_sq++; if(!tri)return;
+ vx[0]=w2sx_q16(x1q,z1q);vy[0]=w2sy_q16(y1q,z1q);
+ vx[1]=w2sx_q16(x2q,z2q);vy[1]=w2sy_q16(y2q,z2q);
+ vx[2]=w2sx_q16(x3q,z3q);vy[2]=w2sy_q16(y3q,z3q);
+ vx[3]=w2sx_q16(x4q,z4q);vy[3]=w2sy_q16(y4q,z4q);
+ for(i=0;i<2;i++)emit_tri_i(tri,vx[0],vy[0],mul16(vx[i+1]-vx[0],g_inv_dpx),
+ mul16(vy[i+1]-vy[0],g_inv_dpx),mul16(vx[i+2]-vx[0],g_inv_dpx),mul16(vy[i+2]-vy[0],g_inv_dpx),64);
 }
 
 void d2_star_q(int f, int32_t wxq, int32_t wyq, int32_t wzq, int alpha, int32_t sizeq)
@@ -1178,23 +1164,23 @@ void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int typ
 }
 
 
-void d2_laser(float x, float y, float width, float height,
+void d2_laser_q(int32_t x, int32_t y, int32_t width, int32_t height,
               int c0, int c1, int c2, int c3, int cnt, int t)
 {
     int h = (c0 / 32) % 8;
-    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
+    int32_t sxq = w2sx_q16(x, 0), syq = w2sy_q16(y, 0);
     (void)width; (void)height; (void)c1; (void)c2; (void)c3; (void)cnt;
-    emit_cell_ang(g_laser_c[t % 3][h], sxq, syq, 0, 1.0f, 255, AF_ADD);
+    emit_cell_ang_fx(g_laser_c[t % 3][h], sxq, syq, 0, 65536, 255, AF_ADD);
 }
 
-void d2_ship_shape(float x, float y, float d, int inv)
+void d2_ship_shape_q(int32_t x, int32_t y, int d, int inv)
 {
-    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
-    if (inv) { emit_cell_ang(g_ship_inv_c, sxq, syq, 0, 1.0f, 255, AF_ADD); return; }
+    int32_t sxq = w2sx_q16(x, 0), syq = w2sy_q16(y, 0);
+    if (inv) { emit_cell_ang_fx(g_ship_inv_c, sxq, syq, 0, 65536, 255, AF_ADD); return; }
     {
-        int phase = ((int)(d / 11.25f)) % 4;
+        int phase = (d / 2880) % 4;
         if (phase < 0) phase += 4;
-        emit_cell_ang(g_ship_c[phase], sxq, syq, 0, 1.0f, 255, AF_ADD);
+        emit_cell_ang_fx(g_ship_c[phase], sxq, syq, 0, 65536, 255, AF_ADD);
     }
 }
 
@@ -1267,12 +1253,27 @@ void d2_frag_q(int32_t wxq, int32_t wyq, int32_t wzq, int32_t wq, int a,
 void d2_title_logo(int x0, int y0, int x1, int y1)
 {
     const D2Cell* c = d2_cell("title");
-    float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
-    float sx, sy;
-    if (!c || c->w <= 0 || c->h <= 0) return;
-    sx = (float)(x1 - x0) / (float)c->w;
-    sy = (float)(y1 - y0) / (float)c->h;
-    emit_cell(c, cx, cy, sx, 0.0f, 0.0f, sy, 255, AF_ADD, -1);
+    int dx=x1-x0,dy=y1-y0,bx=x0-1,by=y0-1,bw=dx+3,bh=dy+3;
+    int32_t ia,id,u,v;
+    if (!c || c->w<=0 || c->h<=0 || dx<=0 || dy<=0) return;
+    { int64_t xn=(int64_t)(x0+x1)*c->w-(int64_t)2*dx*c->ax;
+      int64_t yn=(int64_t)(y0+y1)*c->h-(int64_t)2*dy*c->ay;
+      int64_t xd=2*c->w,yd=2*c->h;
+      bx=(int)(xn/xd-(xn%xd<0))-1;by=(int)(yn/yd-(yn%yd<0))-1;
+      xn+=(int64_t)2*dx*c->w;yn+=(int64_t)2*dy*c->h;
+      bw=(int)(xn/xd+(xn%xd>0))+2-bx;bh=(int)(yn/yd+(yn%yd>0))+2-by; }
+    if(bx<0){bw+=bx;bx=0;} if(by<0){bh+=by;by=0;}
+    if(bx+bw>FB_W)bw=FB_W-bx;if(by+bh>FB_H)bh=FB_H-by;
+    if(bx<g_cli0){bw-=g_cli0-bx;bx=g_cli0;}if(bx+bw>g_cli1)bw=g_cli1-bx;
+    if(bw<=0 || bh<=0)return;
+    ia=(int32_t)((int64_t)c->w*65536/dx);id=(int32_t)((int64_t)c->h*65536/dy);
+    u=(int32_t)((int64_t)c->w*(2*bx-x0-x1)*32768/dx)+(c->ax*65536)+32768;
+    v=(int32_t)((int64_t)c->h*(2*by-y0-y1)*32768/dy)+(c->ay*65536)+32768;
+    g_n_ec++;
+    if(rr_submit_affine(c->addr,g_fb+(uint32_t)by*FB_STRIDE+(uint32_t)bx*4u,bw,bh,FB_STRIDE,
+       ia,0,0,id,u,v,c->w,c->h,0xffffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
+       g_cmds++;d2_stats.cmds++;d2_stats.cmds_affine++;d2_stats.px_bbox+=(long)bw*bh;}
+
 }
 
 /* 整数版：x/y 是中心，w/h 是半宽半高（与浮点版 (int)(x-width) 同义）。
@@ -1331,10 +1332,9 @@ void d2_box_core(int x0, int y0, int w, int h, int r, int g, int b)
 #endif
 }
 
-void d2_box(float x, float y, float width, float height, int r, int g, int b)
+void d2_box_q(int32_t x, int32_t y, int32_t width, int32_t height, int r, int g, int b)
 {
-    d2_box_core((int)(x - width), (int)(y - height),
-                (int)(2.0f * width), (int)(2.0f * height), r, g, b);
+    d2_box_core((x-width)/65536, (y-height)/65536, width/32768, height/32768, r,g,b);
 }
 
 void d2_box_i(int x, int y, int w, int h, int r, int g, int b)

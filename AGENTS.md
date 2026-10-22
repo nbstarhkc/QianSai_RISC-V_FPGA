@@ -1,5 +1,8 @@
 # riscv_hdmi：操作约定与当前状态
 
+2026-10-23 软件阶段：fonly-base 全五游戏镜像已用 RR_SOFTFLOAT=1 构建，app/boot ELF零软浮点入口与零F指令（含启动guard），应用4,950,180 B。真实函数对拍、量化误差与未完成板测见 docs/plan-c/STATE.md 顶部；本轮未烧录、未改RTL，后续由主agent接无FPU SoC。
+
+
 更新：2026-10-21 main 合入 bench demo 并通过板上全矩阵：`firmware/bench.c` 可从大厅键盘 `6` 或 START×3 进入；扫描后按 `m` 跑 4 块数 × 5 尺寸 × 固定/随机 = **40 格**。main 仍是 **64 槽环 + 32 位引擎**，bench 的 256 槽/64 位 w2 引擎和 `blit_fill_list` 未合（64 槽下批量会等满环，已改回逐条提交）。main 位流 `8f6af478…`（XLR 48,462/60,800、mem 238/256、core setup +0.079 ns），应用 4,950,156 B；40 格全部 `chk=0`/underflow 0。数据见 `docs/bench-main-20261021.md`、`logs/main_demo_matrix.json`。main 同时含 2026-10-21 审计修复（手柄断链清轴、无 VALID 不排震动、lightning spans、测试台/测试修复）。未写 Flash。
 
 更新：2026-10-20 从 bench 支线合并三项非 demo 优化（**bench demo 未合**）：① `ring_emit_blit` 的 op1..3 只写前 11 个描述符字（11..19 是 affine-only），240 条提交 −7.1%；② `ring_flush_all` 等 `B(0x64)` 完成计数（队列空闲≠完成；修前启动 92/60 帧、战斗 4/1380 帧早返回，修后 0，性能不变）；③ `kit_live_count` 改为在 `draw_world` 的剔除/渲染循环里缓存可见计数（敌人 ±48/弹 ±32/掉落 ±24），`hud_live` 0.55/1.08→0.00 ms，`lvchk` 每 phase 用旧全扫描校验。未合：`bench.c`/bench 入口、mode 7、随机矩形/`&` 地面键、HUD 计时、直方图（这些留在 `bench/system-bench`）。main 未综合、未上板、未写 Flash。

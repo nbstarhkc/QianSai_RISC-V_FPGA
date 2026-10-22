@@ -70,7 +70,7 @@ static void hud_panel(void)
     rr_fill_screen(0, 0, 80, 360, 0xFF000000u);      /* 左右边带统一纯黑 */
     rr_fill_screen(560, 0, 80, 360, 0xFF000000u);
     if (g_perf_mode) { w = h = elem_display_px(); } else foe_dominant_cell(&w, &h);
-#define HUDS(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 634 - (int)(n * (sz) * 1.7f);         letter_string_screen((txt), lx, (yy), (sz), (col)); } while (0)
+#define HUDS(txt, yy, sz, col) do { n = 0; while ((txt)[n]) n++;         lx = 634 - (n * (sz) * 17 / 10);         letter_string_screen((txt), lx, (yy), (sz), (col)); } while (0)
     HUDS("BULLETS", 2, 6, 0xFF8C8CA0u);
     rr_snprintf(b, sizeof(b), "%d", g_perf_mode ? elem_live_count() : foe_live_count());
     HUDS(b, 26, 12, 0xFFEEEEF8u);

@@ -10,6 +10,7 @@
  */
 #include "player_sim.h"
 #include "frag_sim.h"
+#include "rr_wide.h"
 #include "shot_sim.h"     /* 模式常量 NORMAL/PSY/IKA/GW（与 boss_sim.c 同值） */
 
 #include <string.h>
@@ -96,7 +97,7 @@ void player_init(int mode)
     ship.invCnt = SHIP_INVINCIBLE_CNT_BASE;   /* 开局给一段无敌 */
 }
 
-float player_ship_deg(void) { return (float)ship.d / 256.0f; }
+int player_ship_deg256(void) { return ship.d; }
 
 void player_add_laser(void)
 {
@@ -147,8 +148,8 @@ void player_destroy(void)
 {
     if (ship.invCnt > 0 || ship.grzInvCnt > 0) return;
     /* Q(v) 是 boss_sim.c 里的 static 函数，这里直接写换算（同式） */
-    frag_add_ship((fix_t)((double)ship.x / FIELD_SCREEN_RATIO * 281474976710656.0),
-                  (fix_t)(-(double)ship.y / FIELD_SCREEN_RATIO * 281474976710656.0));
+    frag_add_ship((fix_t)rr_mul_div(ship.x, 281474976710656LL, FIELD_SCREEN_RATIO),
+                  (fix_t)-rr_mul_div(ship.y, 281474976710656LL, FIELD_SCREEN_RATIO));
     shipUsed++;
     player_reset_state();
     lives--;
