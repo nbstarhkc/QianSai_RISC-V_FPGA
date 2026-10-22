@@ -9,6 +9,7 @@
  */
 #include "draw2_sim.h"  /* D2Cell/D2_PX */
 #include "foe_sim.h"
+#include "foe_sctbl.h"
 #include "player_sim.h"   /* 瞄准要用 ship 的位置（原版 getPlayerDeg） */
 
 extern int mode;   /* boss_sim.c（IKA 模式的弹色收敛 / 电池翻色） */
@@ -234,7 +235,7 @@ void foe_init_tables(void)
 {
     int i;
     for (i = -SC_IDX_BASE; i < SC_IDX_N - SC_IDX_BASE; i++)
-        sctbl[i] = (int)(sin(i * (6.28 / DIV)) * 256);
+        sctbl[i] = sctbl_tab[i + SC_IDX_BASE];
     foe_init_tantbl();
 }
 
@@ -589,7 +590,7 @@ static inline void foe_sync_appearance(Foe* fe)
     fe->bshape = fe->morphBulletShape[t];
     fe->bsize = fe->morphBulletSize[t];
     /* same expression as frame_sim qd_of — must stay in lockstep for bit-identity */
-    fe->bsize_f = (float)fe->bsize * (1.0f / 281474976710656.0f);
+    fe->bsize_f = (float)(int32_t)(fe->bsize >> 32) * (1.0f / 65536.0f);
     { int _i = foe_index_of(fe);   /* 外观同步到热视图：绘制只读 h[] */
       if (_i >= 0 && foe_live_flag[_i]) {
           h[_i].bshape = (unsigned char)fe->bshape;

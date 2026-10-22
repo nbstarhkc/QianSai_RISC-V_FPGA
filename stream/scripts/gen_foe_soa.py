@@ -557,8 +557,8 @@ def rep2(old, new, tag):
     if old not in text:
         raise SystemExit('gen_foe_soa: ' + tag + ' not found')
     text = text.replace(old, new, 1)
-rep2('    fe->bsize_f = (float)fe->bsize * (1.0f / 281474976710656.0f);',
-     '    fe->bsize_f = (float)fe->bsize * (1.0f / 281474976710656.0f);' + chr(10) +
+rep2('    fe->bsize_f = (float)(int32_t)(fe->bsize >> 32) * (1.0f / 65536.0f);',
+     '    fe->bsize_f = (float)(int32_t)(fe->bsize >> 32) * (1.0f / 65536.0f);' + chr(10) +
      '    { int _i = foe_index_of(fe);   /* 外观同步到热视图：绘制只读 h[] */' + chr(10) +
      '      if (_i >= 0 && foe_live_flag[_i]) {' + chr(10) +
      '          h[_i].bshape = (unsigned char)fe->bshape;' + chr(10) +

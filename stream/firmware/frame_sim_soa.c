@@ -70,7 +70,7 @@ uint32_t g_n_qd;   /* QD 调用次数（性能诊断） */
  * 1/65536 的精度，取高 32 位（Q16.16）再乘 2^-16 即可，误差 < 1.6e-5
  * （世界单位）≈ 0.0006 px。 */
 static inline float qd_of(int64_t v)
-{ ++g_n_qd; return (float)v * (1.0f / 281474976710656.0f); }
+{ ++g_n_qd; return (float)(int32_t)(v >> 32) * (1.0f / 65536.0f); }
 #define QD(v) qd_of(v)
 
 /* ---- 关卡参数（attractmanager.c: initStageState）---- */
