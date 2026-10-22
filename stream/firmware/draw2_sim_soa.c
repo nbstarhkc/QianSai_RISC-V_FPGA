@@ -87,6 +87,8 @@ int rr_diag_nopush;            /* runtime ablation, see rr_board.h */
    stores + cache publish + ring back-pressure). 1 = measure, 0 = release. */
 int rr_diag_prof;
 uint32_t g_t_submit;
+/* 线段发射分级计数（诊断：碎片/线段不可见时定位丢在哪一步） */
+uint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;
 /* 'o': force one segment per line (fewer, larger descriptors). */
 int rr_diag_nosplit;
 /* Per-frame A/B driver, written by rr_port.c each frame. */
@@ -810,7 +812,7 @@ static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, fl
             d2_stats.cmds++;
             d2_stats.cmds_affine++;
             d2_stats.px_bbox += (long)bw * bh;
-        }
+        } else g_seg_fail++;
     }
 }
 
@@ -894,8 +896,8 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
         if (x0 + bw > g_cli1) bw = g_cli1 - x0;
         if (bw <= 0) return;
     }
-    if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
-    g_n_ec++;
+    if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) { g_seg_rej++; return; }
+    g_n_ec++; g_seg_in++;
     {   /* 直接提交：碎片/线段路径每帧几百条，省掉描述符往返最值钱 */
         int32_t u0f=(int32_t)((int32_t)ia * (x0 - cx) + (int32_t)ib * (y0 - cy) + ((int32_t)c->ax * 65536) + 32768);
         int32_t v0f=(int32_t)((int32_t)ic * (x0 - cx) + (int32_t)id * (y0 - cy) + ((int32_t)c->ay * 65536) + 32768);
@@ -903,6 +905,7 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
                             (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
                             ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
                             ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
+            g_seg_ok++;
             g_cmds++;
             d2_stats.cmds++;
             d2_stats.cmds_affine++;

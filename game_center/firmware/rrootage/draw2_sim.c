@@ -84,6 +84,8 @@ int rr_diag_nopush;            /* runtime ablation, see rr_board.h */
    stores + cache publish + ring back-pressure). 1 = measure, 0 = release. */
 int rr_diag_prof;
 uint32_t g_t_submit;
+/* 线段发射分级计数（诊断：碎片/线段不可见时定位丢在哪一步） */
+uint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;
 /* 'o': force one segment per line (fewer, larger descriptors). */
 int rr_diag_nosplit;
 /* Per-frame A/B driver, written by rr_port.c each frame. */

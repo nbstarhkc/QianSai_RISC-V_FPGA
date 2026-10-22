@@ -284,9 +284,12 @@ void frag_move(void)
         g_dbg_frag_alive = (uint32_t)a;
         if (++n >= 60) { n = 0;
             { extern uint32_t g_fr_call,g_fr_w0,g_fr_zc,g_fr_scr,g_fr_nocell,g_fr_emit;
-              printf("[frs] add=%u alive=%d draw=%u w0=%u z=%u scr=%u nocell=%u emit=%u\n",
-                     g_dbg_frag_add, a, g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit);
-              g_fr_call=g_fr_w0=g_fr_zc=g_fr_scr=g_fr_nocell=g_fr_emit=0; }
+              extern uint32_t g_seg_in,g_seg_rej,g_seg_ok,g_seg_fail;
+              printf("[frs] add=%u alive=%d draw=%u scr=%u emit=%u seg=%u/rej%u/ok%u/fail%u\n",
+                     g_dbg_frag_add, a, g_fr_call, g_fr_scr, g_fr_emit,
+                     g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail);
+              g_fr_call=g_fr_w0=g_fr_zc=g_fr_scr=g_fr_nocell=g_fr_emit=0;
+              g_seg_in=g_seg_rej=g_seg_ok=g_seg_fail=0; }
             g_dbg_frag_add = 0;
         }
     }

@@ -366,5 +366,37 @@ int d2_end_frame(void)
 else:
     raise SystemExit('gen_draw2_soa: d2_frag pattern not found')
 
+
+# ---- 线段发射分级计数（碎片不可见定位用）----
+_seg_old1 = """    if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
+    g_n_ec++;"""
+_seg_new1 = """    if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) { g_seg_rej++; return; }
+    g_n_ec++; g_seg_in++;"""
+if _seg_old1 in text:
+    text = text.replace(_seg_old1, _seg_new1, 1)
+_seg_old2 = """        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
+                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+                            ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
+                            ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
+            g_cmds++;"""
+_seg_new2 = """        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
+                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+                            ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
+                            ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
+            g_seg_ok++;
+            g_cmds++;"""
+if _seg_old2 in text:
+    text = text.replace(_seg_old2, _seg_new2, 1)
+    text = text.replace("""            d2_stats.px_bbox += (long)bw * bh;
+        }
+    }
+}""","""            d2_stats.px_bbox += (long)bw * bh;
+        } else g_seg_fail++;
+    }
+}""",1)
+# 全局定义挂在 g_fr_* 一起
+text = text.replace("uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;   /* 碎片绘制分级计数 */",
+ "uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;   /* 碎片绘制分级计数 */\nuint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;                      /* 线段发射分级计数 */",1)
+
 DST.write_text(text, encoding='utf-8')
 print('wrote', DST)
