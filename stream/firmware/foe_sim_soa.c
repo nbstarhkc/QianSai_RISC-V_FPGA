@@ -258,6 +258,13 @@ static void foe_init_tantbl(void)
 }
 
 int sctbl_shared(int i) { return sctbl[i]; }
+
+/* 同一张表的编译期版本：直接读 flash 里的 const 表，不等 foe_init_tables()。
+   d2 的 1024 档角度表在 d2_cells_finish() 里烘，而板端启动顺序是
+   rr_assets_load() -> ... -> foe_init_tables()，sctbl_raw 那时还是全 0
+   （静态零初始化）——用 sctbl_shared 会把整张角度表烘成 0，所有查表的
+   绘制（碎片线、光圈、爆炸星…）全部退化。这里与初始化顺序无关。 */
+int sctbl_const(int i) { return sctbl_tab[i + SC_IDX_BASE]; }
 int tantbl_get(int i)
 {
     if (i < 0) i = 0;

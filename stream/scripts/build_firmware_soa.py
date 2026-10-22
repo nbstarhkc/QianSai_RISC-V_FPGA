@@ -38,8 +38,7 @@ src = src.replace(old, new, 1)
 # 外部叠加：给 SoA 树加 -DRR_SOA=1 宏（自检代码只在 SoA 树编译）
 src = src.replace("    rr_opts += rr_prof_opts",
                   """    rr_prof_opts += ['-DRR_SOA=1']
-    rr_opts += rr_prof_opts
-    rr_opts += ['-DFRAG_PROBE_IMMORTAL', '-DFRAG_PROBE_DUMP']   # 临时""", 1)
+    rr_opts += rr_prof_opts""", 1)
 _RRPORT = "game_center_sources.append((str(__import__('pathlib').Path(r'{root}')/'stream'/'firmware'/'rr_port_soa.c'), [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))"
 _RRPERF = "    game_center_sources.append((str(__import__('pathlib').Path(r'{root}')/'stream'/'firmware'/'rr_perf.c'), [*opts,'-I',rr], 'rr_perf.o'))"
 src = src.replace(

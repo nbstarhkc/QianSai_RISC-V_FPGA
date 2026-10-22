@@ -28,7 +28,8 @@
 #include <string.h>
 #include <math.h>
 
-int sctbl_shared(int i);      /* foe_sim.c 提供（degutil 的 sctbl） */
+int sctbl_shared(int i);      /* foe_sim.c 提供（degutil 的 sctbl，需先 init） */
+int sctbl_const(int i);       /* 同上表的编译期版本：不依赖 foe_init_tables() */
 
 #define D2_MAX_CELLS 160
 static D2Cell g_cells[D2_MAX_CELLS];
@@ -195,11 +196,14 @@ static void d2_cache_cells(void)
     g_inv_dpx = (int32_t)(65536.0f / D2_PX + 0.5f);   /* (1/D2_PX) 的 s16.16 */
     for (i = 0; i < D2_TRIG_N; i++) {      /* 只烘 1/4 圈；其余象限查表时翻符号 */
 #ifdef RR_BOARD
-        /* 复用 foe 的 sctbl（sin*256），板端不再调 libm 的 double sin/cos */
-        g_sin1024[i] = (float)sctbl_shared(i) * (1.0f / 256.0f);
-        g_cos1024[i] = (float)sctbl_shared((i + 256) & 1023) * (1.0f / 256.0f);
-        g_sinq[i] = sctbl_shared(i) << 8;
-        g_cosq[i] = sctbl_shared((i + 256) & 1023) << 8;
+        /* 复用 foe 的 sctbl（sin*256），板端不再调 libm 的 double sin/cos。
+           必须用 sctbl_const：这张表在本函数里烘，而本函数由 d2_cells_finish()
+           在 rr_assets_load() 里调用，早于 foe_init_tables() —— 读运行时 sctbl
+           会拿到全 0（见 foe_sim.c 的注释）。 */
+        g_sin1024[i] = (float)sctbl_const(i) * (1.0f / 256.0f);
+        g_cos1024[i] = (float)sctbl_const((i + 256) & 1023) * (1.0f / 256.0f);
+        g_sinq[i] = sctbl_const(i) << 8;
+        g_cosq[i] = sctbl_const((i + 256) & 1023) << 8;
 #else
         double a = (double)i * 6.283185307179586476925286766559 / 1024.0;
         double cv = cos(a), sv = sin(a);
@@ -767,16 +771,6 @@ static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, fl
     {   /* 直接提交：省掉 20 字描述符的写内存再读回 */
         int32_t u0f=(int32_t)(ia * (x0 - cx) + ib * (y0 - cy) + (c->ax * 65536) + 32768);
         int32_t v0f=(int32_t)(ic * (x0 - cx) + id * (y0 - cy) + (c->ay * 65536) + 32768);
-#ifdef FRAG_PROBE_DUMP
-        if (g_dump_n > 0) { g_dump_n--;
-            printf("[aff%c] src=%08x wh=%ux%u twth=%ux%u ss=%u m=%d,%d,%d,%d u0=%d v0=%d tint=%08x add=%08x\n",
-                   g_dump_tag, (unsigned)c->addr, (unsigned)bw, (unsigned)bh,
-                   (unsigned)c->w, (unsigned)c->h, (unsigned)FB_STRIDE,
-                   (int)ia, (int)ib, (int)ic, (int)id, (int)u0f, (int)v0f,
-                   (unsigned)(((uint32_t)alpha<<24)|0xffffffu),
-                   (unsigned)(0x80000000u|((uint32_t)AF_ADD<<24)));
-        }
-#endif
         if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
                             (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
                             ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
@@ -975,9 +969,6 @@ static void emit_line(float x1, float y1, float x2, float y2, const char* cellna
 void d2_line(float x1, float y1, float z1, float x2, float y2, float z2,
              int r, int g, int b, int a)
 {
-#ifdef FRAG_PROBE_DUMP
-    if (!g_dump_n) { g_dump_tag = 76; g_dump_n = 1; }
-#endif
     (void)r; (void)g; (void)b; (void)a;
     emit_line_fx(g_line_c, w2sx_q(x1, z1), w2sy_q(y1, z1),
                  w2sx_q(x2, z2), w2sy_q(y2, z2), a);
@@ -1231,9 +1222,6 @@ void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
     return;
 #endif
     if (width <= 0.0f) return;             /* 消散末帧：整段退化，原 L<0.5 同义 */
-#ifdef FRAG_PROBE_DUMP
-    if (g_fr_call == 1) { g_dump_tag = 70; g_dump_n = 1; }
-#endif
     {   /* 世界->屏幕（Q16）：sx = 320 + x*D2_PX*r，r = 15/(15-z)；z==0 时 r=1 */
         int32_t xq = (int32_t)(x * 65536.0f);
         int32_t yq = (int32_t)(y * 65536.0f);
@@ -1250,19 +1238,6 @@ void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
     if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
         syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) return;
     ang = d1 & 1023;
-#ifdef FRAG_PROBE_BOX
-    /* 探针：同一位置画 4x4 红色实心块（走 box 队列，帧末 flush，必在最上层） */
-    d2_box((float)sxq / 65536.0f, (float)syq / 65536.0f, 2.0f, 2.0f, 255, 0, 0);
-#endif
-#ifdef FRAG_PROBE_LONG
-    {   /* 探针：同一点画 5 倍长的线段（≈193px），判别 kf/invkf≈1 的退化 */
-        int32_t wpxq2 = mul16((int32_t)(width * 65536.0f), D2_PX_FIX) * 5;
-        int32_t exq2 = mul16(d2_sinf_q(ang), wpxq2);
-        int32_t eyq2 = -mul16(d2_cosi(ang), wpxq2);
-        const D2Cell* c2 = c ? c : g_line_c;
-        if (c2) emit_line_fx(c2, sxq - exq2, syq - eyq2, sxq + exq2, syq + eyq2, a);
-    }
-#endif
     wpxq = mul16((int32_t)(width * 65536.0f), D2_PX_FIX);
     exq = mul16(d2_sinf_q(ang), wpxq);
     eyq = -mul16(d2_cosi(ang), wpxq);

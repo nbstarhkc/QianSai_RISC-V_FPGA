@@ -276,27 +276,7 @@ void frag_move(void)
         fr->z += fr->mz;
         fr->d1 = (fr->d1 + fr->md1) & 1023;
         fr->d2 = (fr->d2 + fr->md2) & 1023;
-#ifndef FRAG_PROBE_IMMORTAL
         fr->cnt--;
-#endif
         if (fr->cnt <= 0) g_active[(unsigned)i >> 5] &= ~(1u << (i & 31));
-    }
-    {   static uint32_t n; int a = 0;
-        for (i = frag_next(0); i < FRAG_MAX; i = frag_next(i + 1)) if (g_frag[i].cnt > 0) a++;
-        g_dbg_frag_alive = (uint32_t)a;
-        if (++n >= 60) { n = 0;
-            { extern uint32_t g_fr_call,g_fr_w0,g_fr_zc,g_fr_scr,g_fr_nocell,g_fr_emit;
-              extern uint32_t g_seg_in,g_seg_rej,g_seg_ok,g_seg_fail;
-              { extern uint32_t g_line_call,g_line_nocell,g_line_cull,g_line_short;
-                printf("[frs] add=%u alive=%d draw=%u emit=%u line=%u/nocell%u/cull%u/short%u seg=%u/ok%u/fail%u\n",
-                     g_dbg_frag_add, a, g_fr_call, g_fr_emit,
-                     g_line_call, g_line_nocell, g_line_cull, g_line_short,
-                     g_seg_in, g_seg_ok, g_seg_fail);
-                g_line_call=g_line_nocell=g_line_cull=g_line_short=0; }
-              g_seg_rej=0;
-              g_fr_call=g_fr_w0=g_fr_zc=g_fr_scr=g_fr_nocell=g_fr_emit=0;
-              g_seg_in=g_seg_rej=g_seg_ok=g_seg_fail=0; }
-            g_dbg_frag_add = 0;
-        }
     }
 }
