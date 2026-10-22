@@ -807,3 +807,21 @@ player_sim 6 / foe_sim 4 / shot_sim 4 / rr_port 2），全部在冷路径。
 若仍未恢复 ⇒ 说明问题不在 `d2_square`，而在上游：`bt->qfp/qx/qy/qz` 的 Q16.16 镜像
 （`(int32_t)(x[m] >> 32)`）或 `szq = wing.size >> 32`。下一步用一次性探针打印
 第一个翼板四边形的 12 个入参（Q16 与 float 两版）逐值对比。
+
+### 翼板回归：恢复 float 实现后仍然不显示（2026-10-23）
+
+用户确认：`2423446`（`d2_square_q` 内部恢复原 float 实现）烧上板后**翼板仍然不显示**。
+⇒ 问题不在 `d2_square` 的矩阵换算，而在**上游入参**。
+
+已核对的：
+- `wing.size` 每帧由 `boss_prepare` 系函数写入（`crBpl/255` 或 `/128`，Q16.48），
+  所以 `szq = size>>32` 应该是 ~65536，不是 0（否则 `szq<=65` 会提前 return）。
+- `qfp/qx/qy/qz` 镜像是 `(int32_t)(x>>32)`，填充点在 `setBossTree`/`setBossWing`，
+  与 float 镜像同一循环，左右两侧都写了。
+- `sq=34` ⇒ 四边形命令确实在发（`g_n_sq++` 在 `if(!tri)` 之前），但可能**退化成零面积**：
+  `emit_tri_i` 的 bbox ≤0 时直接返回，而 `g_n_sq` 早已加过 —— 与"看不见但逻辑在"吻合。
+
+**下一步（需要新会话，本会话上下文已满）**：在 `draw_wing_engine` 里加一次性探针，打印
+第一个翼板的 `szq`、`wingNum`、`qx/qy/qz[0][0..1]`、四角 Q16 值、以及 `d2_square_f`
+里算出的 `vx[]/vy[]`；如果四角重合 ⇒ 就是 `qmul16(qx,szq)` 或 `szq` 为 0；
+如果四角正常但 `emit_tri_i` 提前返回 ⇒ 看它内部的 `bw/bh` 判据（alpha=64 那条路径）。
