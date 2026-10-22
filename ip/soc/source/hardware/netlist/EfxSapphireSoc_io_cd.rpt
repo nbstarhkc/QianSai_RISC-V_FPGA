@@ -12,6 +12,14 @@ jtagCtrl_shift sampled by jtagCtrl_tck
 jtagCtrl_update sampled by 
 jtagCtrl_reset sampled by 
 jtagCtrl_tdo clocked by jtagCtrl_tck
+cpu0_customInstruction_cmd_valid clocked by io_systemClk
+cpu0_customInstruction_cmd_ready sampled by io_systemClk
+cpu0_customInstruction_function_id clocked by io_systemClk
+cpu0_customInstruction_inputs_0 clocked by io_systemClk
+cpu0_customInstruction_inputs_1 clocked by io_systemClk
+cpu0_customInstruction_rsp_valid sampled by io_systemClk
+cpu0_customInstruction_rsp_ready clocked by io_systemClk
+cpu0_customInstruction_outputs_0 sampled by io_systemClk
 io_ddrA_ar_valid clocked by io_memoryClk
 io_ddrA_ar_ready sampled by io_memoryClk
 io_ddrA_ar_payload_addr clocked by io_memoryClk
