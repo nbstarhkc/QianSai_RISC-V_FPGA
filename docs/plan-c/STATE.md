@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 07:02（定时任务轮次）
+更新：2026-10-22 07:35（定时任务轮次）
 阶段：M4 — SoC 去 D 评估（进行中）
-下一动作：清 `%.17g`/`%f` 诊断打印与帧统计里的 double，然后重跑
-F-only 固件链接。板端对拍仍待 UART。
+下一动作：F-only 仍超 12.8 KB——是 newlib `printf` 的 `%f` 浮点格式化
+被整体链接（host `rr_game_main`/`dump_shape` 仍带 `%f`）。先清 host 打印再测。
 
 ## 已完成
 
@@ -119,6 +119,13 @@ F-only 固件链接。板端对拍仍待 UART。
   - 剩余 double：`dump_shape`/`main` 的 `%.17g`（host 诊断，板端未调用，
     `--gc` 可丢）、`rr_format` 的 `%f`、`frame_sim` 的 `double bs[3]` 与
     `g_sec_us`（host 计时）。
+- M4 第四片：板端可达的 `%f` 清零 + F-only 复测
+  - `shot_sim.c` 的 `SHOT_TRACE` 打印（原来把 fix_t 直接喂 `%.2f`，参数类型都
+    不匹配）改成 `%d`；`draw2_sim.c` 的图集 KiB 打印从 `%.1f` 改成整数；
+  - D 版固件构建通过；F-only 复测仍然失败，而且**超得更多（12800 B）**：
+    说明 `%f` 不是主要来源，而是 newlib `printf` 的浮点格式化被整体拉进来；
+    host 侧 `rr_game_main`/`dump_shape` 的 `%.17g` 仍让这个路径可达；
+  - settings 已恢复 `FPEXT=1`。
 
 ## 待用户验证
 

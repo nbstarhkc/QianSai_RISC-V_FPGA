@@ -263,8 +263,8 @@ static void d2_cells_finish(void)
         (void)lu;
     }
     d2_cache_cells();      /* cell 指针表 + 1024 角度表（必须在所有 cell 建好之后） */
-    printf("[draw2] atlas: %d cells, DDR used %.1f KiB\n", N,
-           (double)(blit2_alloc(0) - DDR_BASE) / 1024.0);
+    printf("[draw2] atlas: %d cells, DDR used %d KiB\n", N,
+           (int)((blit2_alloc(0) - DDR_BASE) / 1024u));
 }
 
 #ifdef RR_BOARD

@@ -87,8 +87,8 @@ void drawShots(void)
     for (i = 0; i < SHOT_MAX; i++) {
         if (shots[i].cnt < 0) continue;
         if (getenv("SHOT_TRACE"))
-            fprintf(stderr, "[shot] draw %d pos=(%.2f,%.2f) d=%.0f col=%d\n",
-                    i, shots[i].x, shots[i].y, shots[i].d, shots[i].color);
+            fprintf(stderr, "[shot] draw %d pos=(%d,%d) d=%d col=%d\n",
+                    i, (int)shots[i].x, (int)shots[i].y, (int)shots[i].d, shots[i].color);
         d2_shot(shots[i].x, shots[i].y, shots[i].d, shots[i].color,
                 shots[i].width, shots[i].height);
     }
