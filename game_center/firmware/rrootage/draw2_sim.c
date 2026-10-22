@@ -1234,6 +1234,15 @@ void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
     /* 探针：同一位置画 4x4 红色实心块（走 box 队列，帧末 flush，必在最上层） */
     d2_box((float)sxq / 65536.0f, (float)syq / 65536.0f, 2.0f, 2.0f, 255, 0, 0);
 #endif
+#ifdef FRAG_PROBE_LONG
+    {   /* 探针：同一点画 5 倍长的线段（≈193px），判别 kf/invkf≈1 的退化 */
+        int32_t wpxq2 = mul16((int32_t)(width * 65536.0f), D2_PX_FIX) * 5;
+        int32_t exq2 = mul16(d2_sinf_q(ang), wpxq2);
+        int32_t eyq2 = -mul16(d2_cosi(ang), wpxq2);
+        const D2Cell* c2 = c ? c : g_line_c;
+        if (c2) emit_line_fx(c2, sxq - exq2, syq - eyq2, sxq + exq2, syq + eyq2, a);
+    }
+#endif
     wpxq = mul16((int32_t)(width * 65536.0f), D2_PX_FIX);
     exq = mul16(d2_sinf_q(ang), wpxq);
     eyq = -mul16(d2_cosi(ang), wpxq);

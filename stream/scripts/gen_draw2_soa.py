@@ -333,7 +333,7 @@ _frag_probe_new = """void d2_frag(float x, float y, float z, float width, int r,
 if _frag_probe_old in text:
     text = text.replace(_frag_probe_old, _frag_probe_new, 1)
     text = text.replace("    if (width <= 0.0f) return;             /* 消散末帧：整段退化，原 L<0.5 同义 */",
-                        "    if (width <= 0.0f) { g_fr_w0++; return; }   /* 消散末帧 */", 1)
+                        "    if (width <= 0.0f) { g_fr_w0++; return; }   /* 消散末帧 */\n#ifdef FRAG_PROBE_DUMP\n    if (g_fr_call == 1) g_probe_dump_frag = 2;\n#endif", 1)
     text = text.replace("            if (den <= 0) return;          /* 原版这里得到 inf/NaN，最终也是丢弃 */",
                         "            if (den <= 0) { g_fr_zc++; return; }   /* 原版 inf/NaN，丢弃 */", 1)
     text = text.replace("""    if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
@@ -396,7 +396,8 @@ if _seg_old2 in text:
 }""",1)
 # 全局定义挂在 g_fr_* 一起
 text = text.replace("uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;   /* 碎片绘制分级计数 */",
- "uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;   /* 碎片绘制分级计数 */\nuint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;                      /* 线段发射分级计数 */",1)
+ "uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;   /* 碎片绘制分级计数 */\nuint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;\nint g_probe_dump_frag, g_probe_dump_line;   /* 描述符 dump（诊断） */                      /* 线段发射分级计数 */",1)
+
 
 DST.write_text(text, encoding='utf-8')
 print('wrote', DST)

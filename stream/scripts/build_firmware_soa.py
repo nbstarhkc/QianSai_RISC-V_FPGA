@@ -39,7 +39,7 @@ src = src.replace(old, new, 1)
 src = src.replace("    rr_opts += rr_prof_opts",
                   """    rr_prof_opts += ['-DRR_SOA=1']
     rr_opts += rr_prof_opts
-    # 探针开关（默认关）：-DFRAG_PROBE_BOX 画位置红块，-DFRAG_PROBE_IMMORTAL 碎片不死""", 1)
+    # 探针默认关：-DFRAG_PROBE_BOX/-DFRAG_PROBE_IMMORTAL/-DFRAG_PROBE_DUMP""", 1)
 _RRPORT = "game_center_sources.append((str(__import__('pathlib').Path(r'{root}')/'stream'/'firmware'/'rr_port_soa.c'), [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))"
 _RRPERF = "    game_center_sources.append((str(__import__('pathlib').Path(r'{root}')/'stream'/'firmware'/'rr_perf.c'), [*opts,'-I',rr], 'rr_perf.o'))"
 src = src.replace(

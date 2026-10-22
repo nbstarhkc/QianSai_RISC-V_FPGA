@@ -129,7 +129,7 @@ def build(init=False, rr_prof=False):
         rr_prof_opts += ['-DRR_PERF_REPLAY']
     rr_prof_opts += ['-DRR_SOA=1']
     rr_opts += rr_prof_opts
-    # 探针开关（默认关）：-DFRAG_PROBE_BOX 画位置红块，-DFRAG_PROBE_IMMORTAL 碎片不死
+    # 探针默认关：-DFRAG_PROBE_BOX/-DFRAG_PROBE_IMMORTAL/-DFRAG_PROBE_DUMP
     for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format','rr_bench']:
         soa = __import__('pathlib').Path(r'C:/Users/Eren_change/Desktop/some_document/code/2026qs/main_latest')/'stream'/'firmware'
         src_path = str(soa/'foe_sim_soa.c') if n=='foe_sim' else (str(soa/'frame_sim_soa.c') if n=='frame_sim' else (str(soa/'draw2_sim_soa.c') if n=='draw2_sim' else (str(soa/'rr_port_soa.c') if n=='rr_port' else rr+'/'+n+'.c')))
