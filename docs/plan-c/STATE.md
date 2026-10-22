@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 12:05（用户交互轮次）
+更新：2026-10-22 12:15（用户交互轮次）
 阶段：M4 — F-only 固件已链接；下一步 F-only 位流
-下一动作：把主 `ip/soc` 切到 FPEXT=0 并重新 GenerateIP，编 F-only 位流；
-板端冷启动由用户验。
+下一动作：等 F-only 位流编译完成，读资源/时序报告；通过后烧写+回读，
+冷启动由用户验。
 
 ## 已完成
 
@@ -169,6 +169,12 @@
   - F-only 的 app：`firmware/build/app.flash.bin`，sha256
     （见本条提交时的 sha）；settings 已恢复 FPEXT=1；
   - 仍未做：主 `ip/soc` 的 FPEXT=0 IP 重生成与位流、板端冷启动。
+- M4 第十一片：主 SoC 切 F-only + 位流编译中
+  - 把 `logs/rr_soc_f_only/ip/soc` 的 F-only 网表装进主 `ip/soc`
+    （settings FPEXT=0，netlist 仍含 FpuCore，D 不在）；
+  - `stream/scripts/build_fpga_w2.cmd` 已在后台启动（日志 `tmp/fpga_f_only.log`），
+    完成后看 `outflow/riscv_hdmi.hier_util.rpt` 的资源变化与 timing；
+  - 板端冷启动属于用户验证。
 
 ## 待用户验证
 
