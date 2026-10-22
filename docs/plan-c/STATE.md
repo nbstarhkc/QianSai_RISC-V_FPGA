@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 09:20（用户交互轮次）
+更新：2026-10-22 10:05（用户交互轮次）
 阶段：M4 — SoC 去 D 评估（进行中）
-下一动作：F-only 稳定停在 8.7 KB，是 libgcc 软双精度（`Q(1.2)`/`atof`、
-`g_sec_us`、`dump_shape` 的 `%.17g` 仍可达）。继续孤立这些调用点。
+下一动作：F-only 的软双精度来自 libm 的 cos/sin（draw2 的 host 分支）与
+foo 的 sqrt/bsize；按 map 继续孤立，直到 8.7 KB 消失。
 
 ## 已完成
 
@@ -140,6 +140,16 @@
     仍是运行期 double，但只在 host main 里；
   - D 版构建通过；F-only 仍超 **8,704 B**，且不再随这些调用点变化——说明 8.7 KB
     是 libgcc 软双精度本身（`__adddf3` 等）被某条可达路径拉入。
+- M4 第七片：按 F-only 的 map 定位软双精度调用链
+  - `firmware/build/blit.map`（F-only 失败时的 map）显示：
+    `rr_draw2_sim.o (__adddf3)`、`rr_foe_sim.o (__divdf3/__muldf3/__fixdfsi/__floatsidf)`、
+    `libm.a(k_cos.o/s_sin.o) (__adddf3/__subdf3)`；
+  - 已改：`foe_f_sqrt` 用 `rr_isqrt64(x<<48)`；`foe_init_tantbl` 用 sctbl 代替
+    sin/cos；draw2 的 `d2_cache_cells` 板端三角表改用 `sctbl_shared`；
+    `bsize_f→bsize` 去掉 double；
+  - F-only 仍超 8,704 B，但 map 显示 libm 的 `k_cos/s_sin` 仍在链接——
+    说明还有一条 cos/sin 调用在板端可达（候选：`emit_cell_rs` 的 `cosf/sinf`，
+    或 draw2 的 host 分支没有被 `--gc` 完全孤立）。
 
 ## 待用户验证
 

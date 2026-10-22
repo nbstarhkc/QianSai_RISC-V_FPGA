@@ -189,12 +189,20 @@ static void d2_cache_cells(void)
     g_ship_inv_c = d2_cell("ship_inv");
     g_inv_dpx = (int32_t)(65536.0f / D2_PX + 0.5f);   /* (1/D2_PX) 的 s16.16 */
     for (i = 0; i < D2_TRIG_N; i++) {      /* 只烘 1/4 圈；其余象限查表时翻符号 */
+#ifdef RR_BOARD
+        /* 复用 foe 的 sctbl（sin*256），板端不再调 libm 的 double sin/cos */
+        g_sin1024[i] = (float)sctbl_shared(i) * (1.0f / 256.0f);
+        g_cos1024[i] = (float)sctbl_shared((i + 256) & 1023) * (1.0f / 256.0f);
+        g_sinq[i] = sctbl_shared(i) << 8;
+        g_cosq[i] = sctbl_shared((i + 256) & 1023) << 8;
+#else
         double a = (double)i * 6.283185307179586476925286766559 / 1024.0;
         double cv = cos(a), sv = sin(a);
         g_cos1024[i] = (float)cv;
         g_sin1024[i] = (float)sv;
         g_cosq[i] = (int32_t)(cv * 65536.0 + (cv < 0 ? -0.5 : 0.5));
         g_sinq[i] = (int32_t)(sv * 65536.0 + (sv < 0 ? -0.5 : 0.5));
+#endif
     }
 }
 

@@ -131,7 +131,8 @@ fix_t foe_f_sqrt(fix_t x)
      * （只喂 speedRank 的乘数），1e-16 的相对误差在像素上看不见。 */
     if (x <= 0) return 0;
 #ifdef RR_BOARD
-    return (fix_t)(sqrt((double)x / 281474976710656.0) * 281474976710656.0);
+    /* 整数开方：sqrt(x/2^48)*2^48 = floor(isqrt(x * 2^48))，精确且不用 double。 */
+    return (fix_t)rr_isqrt64((uint64_t)x << 48);
 #else
     {
     rr_uwide v, lo, hi, mid;
@@ -246,9 +247,9 @@ static int tantbl[1024 + 2];
 static void foe_init_tantbl(void)
 {
     int i, d = 0;
-    double od = 6.28 / DIV;
+    /* 用已建好的 sctbl（sin*256）代替 sin/cos 的 double；tan*1024 = sin*1024/cos。 */
     for (i = 0; i < 1024; i++) {
-        while ((int)(sin(d * od) / cos(d * od) * 1024) < i) d++;
+        while ((sctbl[d] * 1024) / sctbl[(d + 256) & 1023] < i) d++;
         tantbl[i] = d;
     }
     tantbl[1024] = tantbl[1025] = 128;
@@ -1238,7 +1239,7 @@ static void perf_spawn_one(int ang_idx)
     fe->color = (g_pa_act >= 1) ? (idx & 3) : 0;
     fe->bsize_f = (float)g_pa_size_q8 / 256.0f;
     if (g_pa_act >= 3 && (idx % 3) == 2) fe->bsize_f *= 0.8f;
-    fe->bsize = (fix_t)((double)fe->bsize_f * 281474976710656.0);
+    fe->bsize = (fix_t)(fe->bsize_f * 281474976710656.0f);   /* float 路径，去 double */
     fe->x = fe->px = 0;          /* boss 嘴部（屏幕上方中央） */
     fe->y = fe->py = -20000;
     fe->xReverse = 1;

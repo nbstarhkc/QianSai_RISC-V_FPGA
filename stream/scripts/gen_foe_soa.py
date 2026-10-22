@@ -426,7 +426,7 @@ static void perf_spawn_one(int ang_idx)
     fe->color = (g_pa_act >= 1) ? (idx & 3) : 0;
     fe->bsize_f = (float)g_pa_size_q8 / 256.0f;
     if (g_pa_act >= 3 && (idx % 3) == 2) fe->bsize_f *= 0.8f;
-    fe->bsize = (fix_t)((double)fe->bsize_f * 281474976710656.0);
+    fe->bsize = (fix_t)(fe->bsize_f * 281474976710656.0f);   /* float 路径，去 double */
     fe->x = fe->px = 0;          /* boss 嘴部（屏幕上方中央） */
     fe->y = fe->py = -20000;
     fe->xReverse = 1;
