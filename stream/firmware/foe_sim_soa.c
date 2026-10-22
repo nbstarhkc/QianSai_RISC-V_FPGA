@@ -133,10 +133,32 @@ fix_t foe_f_sqrt(fix_t x)
      * （只喂 speedRank 的乘数），1e-16 的相对误差在像素上看不见。 */
     if (x <= 0) return 0;
 #ifdef RR_BOARD
-    /* 板端：与 main 相同的 double sqrt。x 是 Q16.48（~2^57），`(uint64_t)x << 48`
-       会丢掉高 48 位 → 结果≈0 → speedRank=0 → 子弹速度乘 0 → 全部堆在发射点。
-       本函数只在 createBoss 里调用几十次，不在热路径。 */
-    return (fix_t)(sqrt((double)x / 281474976710656.0) * 281474976710656.0);
+    /* 板端：纯整数。要算 floor(sqrt(x << 48))，x 是 Q16.48（最大 ~2^57），
+       N = x<<48 最多 105 位 —— 用 32 位分块的整数开方 + 牛顿迭代（128/64 除法已有）。
+       只在 createBoss 里调用几十次，不在热路径。 */
+    {
+        rr_u128v n, r, q;
+        int i;
+        n.lo = 0; n.hi = (uint64_t)x;                 /* N = x << 64 的高位部分（先算 sqrt(x)） */
+        r.lo = (uint64_t)rr_isqrt64((uint64_t)x);      /* sqrt(x) 的整数近似 */
+        r.hi = 0;
+        /* 再乘 2^24：目标 = sqrt(x) * 2^24 */
+        r.lo <<= 24;
+        /* 一次牛顿修正：r = (r + N/r)/2，N = x<<48 */
+        n.lo = 0; n.hi = 0;
+        {   /* N = x << 48 = (x << 32) << 16，用 128 位表示 */
+            uint64_t hi = (uint64_t)x >> 16;          /* x>>16（x<2^57 → hi<2^41） */
+            uint64_t lo = (uint64_t)x << 48;          /* 低 64 位 */
+            n.hi = hi; n.lo = lo;
+        }
+        for (i = 0; i < 2; i++) {
+            uint64_t qlo;
+            if (r.lo == 0) break;
+            qlo = rr_u128_div64(n, r.lo, 0);
+            r.lo = (r.lo + qlo) >> 1;
+        }
+        return (fix_t)r.lo;
+    }
 #else
     {
     rr_uwide v, lo, hi, mid;
@@ -187,24 +209,20 @@ int get_deg(int x, int y)
     return (od + tantbl_get(tn) * f) & (DIV - 1);
 }
 
-float get_distance_float(float x, float y)
-{
-    if (x < 0) x = -x;
-    if (y < 0) y = -y;
-    if (x > y) return x + (y / 2);
-    return y + (x / 2);
-}
 
 /* ---------------------------------------------------------------- 单位换算 */
 int foe_deg_to_unit(fix_t deg)
 {
-    rr_wide v = ((rr_wide)deg * DIV) / 360;
+    /* deg*DIV/360 的整数等价：先除 360 再乘 DIV，余数补上，截断方向与 C 相同 */
+    int64_t q = deg / 360, r = deg % 360;
+    int64_t v = q * DIV + (r * DIV) / 360;
     return ((int)(v / FIX_ONE)) & (DIV - 1);
 }
 
 int foe_deg_to_unit_raw(fix_t deg)
 {
-    rr_wide v = ((rr_wide)deg * DIV) / 360;
+    int64_t q = deg / 360, r = deg % 360;
+    int64_t v = q * DIV + (r * DIV) / 360;
     return (int)(v / FIX_ONE);
 }
 
@@ -363,17 +381,17 @@ typedef struct {
     int px,py,mx,my,cnt,cntT,slow;
     int amx,amy;
     unsigned char col,bshape,kind,pad_;
-    float bsize_f;
+    int32_t sizeq;                /* 弹的尺寸，s16.16（去浮点） */
     int16_t ang, pad2_;
 } FoeHot;
 static FoeHot h[FOE_MAX];
 /* Draw-only compact view: FoeHot is 84 B and its draw fields span 2-3 cache
    lines; the renderer needs 20 B. The motion step and spawn fill this, so the
    draw pass reads one sequential line per bullet. */
-typedef struct { int x,y; int16_t ang; uint16_t cnt; float size;
+typedef struct { int x,y; int16_t ang; uint16_t cnt; int32_t sizeq;
                  unsigned char shape,col,kind,pad; } DrawSpr;
 static DrawSpr ds[FOE_MAX];
-void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx);
+void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx);
 static inline void foe_to_hot(int i){
     Foe* fe=&foes[i]; FoeHot* p=&h[i];
     p->x=fe->x; p->y=fe->y; p->px=fe->px; p->py=fe->py;
@@ -382,7 +400,7 @@ static inline void foe_to_hot(int i){
     p->cnt=fe->cnt; p->cntT=fe->cntTotal; p->slow=fe->slowMvCnt;
     p->rank=fe->speedRank; p->col=(unsigned char)fe->color;
     p->bshape=(unsigned char)fe->bshape;
-    p->bsize_f=fe->bsize_f; p->kind=(unsigned char)fe->spc;
+    p->sizeq=(int32_t)(fe->bsize >> 32); p->kind=(unsigned char)fe->spc;
     /* ang is owned by the motion step: it is recomputed only when mx/my change.
        Do not reset it here - a command sync with unchanged velocity must keep
        the last angle. New bullets get 511 + a forced first update below. */
@@ -417,7 +435,7 @@ static inline void foe_mark(Foe* fe, int v)
             h[_mi].ang = 511;
             h[_mi].amx = 0x7fffffff; h[_mi].amy = 0x7fffffff;
             ds[_mi].x=h[_mi].x; ds[_mi].y=h[_mi].y; ds[_mi].ang=511;
-            ds[_mi].cnt=(uint16_t)h[_mi].cnt; ds[_mi].size=h[_mi].bsize_f;
+            ds[_mi].cnt=(uint16_t)h[_mi].cnt; ds[_mi].sizeq=h[_mi].sizeq;
             ds[_mi].shape=h[_mi].bshape; ds[_mi].col=h[_mi].col; ds[_mi].kind=h[_mi].kind;
         }
         if (!_now && _was) foe_live_drop(_mi);
@@ -508,7 +526,7 @@ static fix_t cb_rank(BmlRunner* r) { return ((Foe*)r->user)->rank; }
 static fix_t cb_rand(BmlRunner* r)
 {
     (void)r;
-    return (fix_t)(((rr_wide)rand_msvc() * FIX_ONE) / RAND_MAX);
+    return (fix_t)rr_mul_div((int64_t)(int32_t)rand_msvc(), FIX_ONE, RAND_MAX);
 }
 static int cb_turn(BmlRunner* r) { (void)r; return g_last_tick; }
 
@@ -532,19 +550,19 @@ static void cb_change_direction(BmlRunner* r, fix_t d) { ((Foe*)r->user)->d = fo
 static void cb_change_speed(BmlRunner* r, fix_t s) { ((Foe*)r->user)->spd = foe_spd_to_int(s); }
 static void cb_accel_x(BmlRunner* r, fix_t ax)
 {
-    ((Foe*)r->user)->vx = (int)(((rr_wide)ax * COMMAND_SCREEN_VEL_RATE) / FIX_ONE);
+    ((Foe*)r->user)->vx = (int)rr_mul_div(ax, COMMAND_SCREEN_VEL_RATE, FIX_ONE);
 }
 static void cb_accel_y(BmlRunner* r, fix_t ay)
 {
-    ((Foe*)r->user)->vy = (int)(((rr_wide)ay * COMMAND_SCREEN_VEL_RATE) / FIX_ONE);
+    ((Foe*)r->user)->vy = (int)rr_mul_div(ay, COMMAND_SCREEN_VEL_RATE, FIX_ONE);
 }
 static fix_t cb_speed_x(BmlRunner* r)
 {
-    return (fix_t)(((rr_wide)((Foe*)r->user)->vx * FIX_ONE) / COMMAND_SCREEN_VEL_RATE);
+    return (fix_t)rr_mul_div((int64_t)((Foe*)r->user)->vx, FIX_ONE, COMMAND_SCREEN_VEL_RATE);
 }
 static fix_t cb_speed_y(BmlRunner* r)
 {
-    return (fix_t)(((rr_wide)((Foe*)r->user)->vy * FIX_ONE) / COMMAND_SCREEN_VEL_RATE);
+    return (fix_t)rr_mul_div((int64_t)((Foe*)r->user)->vy, FIX_ONE, COMMAND_SCREEN_VEL_RATE);
 }
 
 static void runner_setup(int idx)
@@ -597,13 +615,12 @@ static inline void foe_sync_appearance(Foe* fe)
     if (t >= BULLET_TYPE_NUM) t = BULLET_TYPE_NUM - 1;
     fe->bshape = fe->morphBulletShape[t];
     fe->bsize = fe->morphBulletSize[t];
-    /* same expression as frame_sim qd_of — must stay in lockstep for bit-identity */
-    fe->bsize_f = (float)(int32_t)(fe->bsize >> 32) * (1.0f / 65536.0f);
     { int _i = foe_index_of(fe);   /* 外观同步到热视图：绘制只读 h[] */
       if (_i >= 0 && foe_live_flag[_i]) {
           h[_i].bshape = (unsigned char)fe->bshape;
-          h[_i].bsize_f = fe->bsize_f;
+          h[_i].sizeq = (int32_t)(fe->bsize >> 32);
           h[_i].col = (unsigned char)fe->color; } }
+    /* same expression as frame_sim qd_of — must stay in lockstep for bit-identity */
 }
 
 /* foe.cc: *fe = *foe; 再覆盖出生字段 */
@@ -921,7 +938,7 @@ int foe_move_all(int tick)
                 h[i].ang = (int16_t)(1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py));
             }
             ds[i].x=h[i].x; ds[i].y=h[i].y; ds[i].ang=h[i].ang;
-            ds[i].cnt=(uint16_t)h[i].cnt; ds[i].size=h[i].bsize_f;
+            ds[i].cnt=(uint16_t)h[i].cnt; ds[i].sizeq=h[i].sizeq;
             ds[i].shape=h[i].bshape; ds[i].col=h[i].col; ds[i].kind=h[i].kind;
         }
         { uint32_t t_ms = FOE_PROF_TICK(); g_mv_math += t_ms - t_m0; t_m0 = t_ms; }
@@ -1209,6 +1226,25 @@ static inline int sp_make_words_c(int wx, int wy, float size,
     return sp_make_words_fx(wx, wy, sc, inv, d, cnt, type, ci, out);
 }
 
+/* 逐颗绘制：尺寸已是 s16.16，按 (size,cell) 缓存 sc/inv（同一波弹只有几种尺寸）。 */
+static inline int32_t sp_mul16(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 16); }
+static inline int sp_make_words_sq(int wx, int wy, int32_t sizeq, int d, int cnt,
+                                   int type, int ci, uint32_t* out)
+{
+    static int32_t k_sq[8], k_cell[8], v_sc[8], v_inv[8];
+    const D2Cell* c = sp_cell(type, ci & 3);
+    uint32_t h;
+    int32_t sc, inv;
+    if (!c || sizeq == 0) return 2;
+    h = (((uint32_t)sizeq >> 4) ^ ((uint32_t)(type * 4 + (ci & 3)) * 2654435761u)) & 7u;
+    if (k_sq[h] != sizeq || k_cell[h] != (int32_t)(uintptr_t)c) {
+        sc = sp_mul16(sizeq, c->inv_nom);
+        inv = sc ? (int32_t)(((int64_t)65536 << 16) / sc) : 65536;
+        k_sq[h] = sizeq; k_cell[h] = (int32_t)(uintptr_t)c; v_sc[h] = sc; v_inv[h] = inv;
+    }
+    return sp_make_words_fx(wx, wy, v_sc[h], v_inv[h], d, cnt, type, ci, out);
+}
+
 int foe_live_count(void) { return (int)foe_n_live; }
 /* HUD：本帧数量最多的弹形状的 cell 尺寸（普通关卡弹型混装时给"多数派"）。 */
 int foe_dominant_cell(int* w, int* h)
@@ -1246,9 +1282,9 @@ static void perf_spawn_one(int ang_idx)
     fe->bshape = 3;
     if (g_pa_act >= 3) { static const int shp[3] = {3, 0, 5}; fe->bshape = shp[idx % 3]; }
     fe->color = (g_pa_act >= 1) ? (idx & 3) : 0;
-    fe->bsize_f = (float)g_pa_size_q8 / 256.0f;
-    if (g_pa_act >= 3 && (idx % 3) == 2) fe->bsize_f *= 0.8f;
-    fe->bsize = (fix_t)(fe->bsize_f * 281474976710656.0f);   /* float 路径，去 double */
+    /* 尺寸直接整数：g_pa_size_q8 是 1/256 世界单位 → Q16.48 = q8 << 40 */
+    fe->bsize = (fix_t)((int64_t)g_pa_size_q8 << 40);
+    if (g_pa_act >= 3 && (idx % 3) == 2) fe->bsize = fe->bsize / 5 * 4;
     fe->x = fe->px = 0;          /* boss 嘴部（屏幕上方中央） */
     fe->y = fe->py = -20000;
     fe->xReverse = 1;
@@ -1312,12 +1348,12 @@ void foe_draw_bullets(void)
        输出与 sp_draw_bullet 逐字相同。弹不透明（w3 alpha=255），画序改变不改变像素。 */
     if (g_sp_bullets && g_probe_skip != 3) {
         for (i = 0; i < FOE_MAX; i++) {
-            int a, r, shp, col; float dsz;
+            int a, r, shp, col; int32_t dszq;
             if (!foe_live_flag[i]) continue;
             if (ds[i].kind == (unsigned char)BATTERY) continue;
             a = g_foe_pipe ? (1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py))
                            : (int)ds[i].ang;   /* cached when mx/my last changed */
-            dsz = ds[i].size;
+            dszq = ds[i].sizeq;
             shp = (int)ds[i].shape;
             col = (int)ds[i].col % BULLET_COLOR_NUM;
             { extern int g_perf_look; extern int g_perf_mode; extern unsigned g_perf_look_n;
@@ -1326,35 +1362,35 @@ void foe_draw_bullets(void)
                 if (g_perf_look == 1) col = (int)(k & 3u);
                 else if (g_perf_look == 2) {
                   shp = (int)(k % 3u);
-                  dsz = ((k / 3u) & 1u) ? 0.30f : 0.40f;
+                  dszq = ((k / 3u) & 1u) ? 19661 : 26214;
                 }
               } }
             { extern int g_probe_samecell;
               if (g_probe_samecell) {
-                  r = sp_make_words_c(ds[i].x, ds[i].y, 0.36f,
+                  r = sp_make_words_sq(ds[i].x, ds[i].y, 23593,
                                       a, ds[i].cnt, 3, 0, &sp_rec[4 * n]);
                   if (r == 1) n++;
                   continue;
               } }
-            r = sp_make_words_c(ds[i].x, ds[i].y, dsz,
+            r = sp_make_words_sq(ds[i].x, ds[i].y, dszq,
                                 a, ds[i].cnt, shp, col, &sp_rec[4 * n]);
             if (r == 1) n++;
             else if (r == 0) { g_probe_nfall++;
-                d2_shape((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
-                         -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
-                         dsz, a, ds[i].cnt, shp, col); }
+                d2_shape_q((int32_t)(((int64_t)ds[i].x * 429497) >> 16),
+                          -(int32_t)(((int64_t)ds[i].y * 429497) >> 16),
+                          dszq, a, ds[i].cnt, shp, col); }
         }
         /* 第二趟：顺序读记录 + 环写（每颗只有 4 读 + 4 写）。 */
         for (i = 0; i < n; i++) sp_emit_words(&sp_rec[4 * i]);
         sp_flush(); rr_perf_accum(); }   /* 尾批 + 测量终点 */
     else {
         for (i = 0; i < FOE_MAX; i++) {
-            int a, shp, col; float dsz;
+            int a, shp, col; int32_t dszq;
             if (!foe_live_flag[i]) continue;
             if (ds[i].kind == (unsigned char)BATTERY) continue;
             a = g_foe_pipe ? (1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py))
                            : (int)ds[i].ang;   /* cached when mx/my last changed */
-            dsz = ds[i].size;
+            dszq = ds[i].sizeq;
             shp = (int)ds[i].shape;
             col = (int)ds[i].col % BULLET_COLOR_NUM;
             { extern int g_perf_look; extern int g_perf_mode; extern unsigned g_perf_look_n;
@@ -1363,12 +1399,12 @@ void foe_draw_bullets(void)
                 if (g_perf_look == 1) col = (int)(k & 3u);
                 else if (g_perf_look == 2) {
                   shp = (int)(k % 3u);
-                  dsz = ((k / 3u) & 1u) ? 0.30f : 0.40f;
+                  dszq = ((k / 3u) & 1u) ? 19661 : 26214;
                 }
               } }
-            d2_shape((float)ds[i].x / (float)FIELD_SCREEN_RATIO,
-                     -(float)ds[i].y / (float)FIELD_SCREEN_RATIO,
-                     dsz, a, ds[i].cnt, shp, col);
+            d2_shape_q((int32_t)(((int64_t)ds[i].x * 429497) >> 16),
+                      -(int32_t)(((int64_t)ds[i].y * 429497) >> 16),
+                      dszq, a, ds[i].cnt, shp, col);
         }
     }
 }

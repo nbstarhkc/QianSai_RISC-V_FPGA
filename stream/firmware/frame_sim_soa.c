@@ -46,16 +46,17 @@ int elem_live_count(void); void elem_draw(void);
 #include "shot_sim.h"
 
 #define BG_PLANES 3
-typedef struct { int xn, yn; float w, h, z, d1; float mx, my; const char* cell; int alpha; } BgPlane;
+typedef struct { int xn, yn; int32_t wq, hq, zq, mxq, myq; int d1; const char* cell; int alpha; } BgPlane;
+/* 字段顺序：xn, yn, wq, hq, zq, mxq, myq, d1, cell, alpha
+   （d1 是 1024 分度角，不是定点；mx/my 是 s16.16 世界单位/帧） */
 static BgPlane g_bg[BG_PLANES] = {
-    { 8, 16, 3.0f, 2.0f, -10.0f,    0.0f, 0.00f, 0.05f, "line_bg0", 100 },
-    { 8, 16, 3.0f, 2.0f, -10.0f,   32.0f, 0.04f, 0.05f, "line_bg1", 50 },
-    { 8, 16, 3.0f, 2.0f, -10.0f, 1024.0f - 32.0f, -0.04f, 0.05f, "line_bg1", 50 },
+    { 8, 16, 3 << 16, 2 << 16, -(10 << 16),     0, 3277,    0, "line_bg0", 100 },
+    { 8, 16, 3 << 16, 2 << 16, -(10 << 16),  2621, 3277,   32, "line_bg1",  50 },
+    { 8, 16, 3 << 16, 2 << 16, -(10 << 16), -2621, 3277,  992, "line_bg1",  50 },
 };
-static float g_bg_ox[BG_PLANES], g_bg_oy[BG_PLANES];
+static int32_t g_bg_ox[BG_PLANES], g_bg_oy[BG_PLANES];
 /* 平铺背景（1 层 1 条 COPY 命令）。实测：ADD 版 8.1M cycles（要读 dst），
  * COPY + 预乘清屏色版 ~1.0M；视觉相同的前提是背景紧跟整屏清屏之后画。 */
-static int g_bg_tiled = 1;
 static uint32_t g_bg_tiles[3];
 void rr_grid_colors(uint32_t* colors){
     for(int p=0;p<3;p++)colors[p]=*(const uint32_t*)(uintptr_t)g_bg_tiles[p];
@@ -63,15 +64,7 @@ void rr_grid_colors(uint32_t* colors){
 
 
 
-/* Q16.48 -> double */
-uint32_t g_n_qd;   /* QD 调用次数（性能诊断） */
-/* Q16.48 -> float。原版是 (double)v / 2^48：RV32 上是软 double 除法，而 boss 的
- * 翼板/骨架循环每帧要几千次 —— 实测这是命令生成段的头号开销。渲染只需要
- * 1/65536 的精度，取高 32 位（Q16.16）再乘 2^-16 即可，误差 < 1.6e-5
- * （世界单位）≈ 0.0006 px。 */
-static inline float qd_of(int64_t v)
-{ ++g_n_qd; return (float)(int32_t)(v >> 32) * (1.0f / 65536.0f); }
-#define QD(v) qd_of(v)
+uint32_t g_n_qd;   /* 兼容遥测字段：QD 已随绘制整数化删除，恒 0 */
 
 /* ---- 关卡参数（attractmanager.c: initStageState）---- */
 #define STAGE_NUM 40
@@ -81,49 +74,61 @@ static fix_t stageRank;
 static int   stageSeed;
 static void init_stage_state(int stg)
 {
-    float rb = 0, rank = 0.1f;
+    /* rank 以百分之一为单位累加（0.1→10、RANK_UP_BASE 1.25→125），全整数。
+       先乘后除：0.1 不会被截成 0（否则 createBoss 里 tr=0 → boss 不发弹）。 */
+    int rb100 = 0, rank100 = 10;
     int rn = stg / SAME_RANK_STAGE_NUM, sn = stg % SAME_RANK_STAGE_NUM, i;
     if (sn == SAME_RANK_STAGE_NUM - 1) stageSeed = (int)(nextRand() & 0x7fffffff);
     else stageSeed = stg * 10357 + 5449 + mode * 947;
-    for (i = 0; i < rn; i++) { rb += RANK_UP_BASE; rank += rb; }
-    if (stg >= STAGE_NUM || stg < 0) rank = 0;
-    /* 先乘后取整：rank 是浮点（stage 0 = 0.1），(fix_t)rank 会截成 0，
-       再移位仍是 0 → createBoss 里 tr=0 → 所有攻击 NOT_EXIST → boss 不发弹。 */
-    stageRank = (fix_t)((double)rank * 281474976710656.0);
+    for (i = 0; i < rn; i++) { rb100 += 125; rank100 += rb100; }
+    if (stg >= STAGE_NUM || stg < 0) rank100 = 0;
+    stageRank = (fix_t)((int64_t)rank100 * 281474976710656LL / 100);
 }
 
 /* ---- 翼板（boss.cc: drawBossWing -> drawSquare；世界坐标，z 带透视）----
  * 颜色必须用 boss.r/g/b（原版 drawBossWing 传的就是它）：boss 受击时
  * moveBoss 会把 boss.r/g/b 改成 (shape.r/2, 255, shape.b/2)，整只 boss 连翼板一起闪绿。
  * 写成常量 240,240,120 会让翼板不跟着闪（骨架线恰好等于常量所以看不出来）。 */
-static void draw_wing_engine(BossTree* bt, int j, float x1, float y1, float z1,
-                             float x2, float y2, float z2, float sz)
+/* s16.16 乘法（draw2_sim.c 里的 mul16 是本文件的私有实现，这里不能直接用） */
+static inline int32_t qmul16(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 16); }
+
+/* 入参是 s16.16 世界坐标（Q16.16）：整条翼板路径不碰浮点。 */
+static void draw_wing_engine(BossTree* bt, int j,
+                             int32_t x1q, int32_t y1q, int32_t z1q,
+                             int32_t x2q, int32_t y2q, int32_t z2q, int32_t szq)
 {
     int i;
-    if (sz <= 0.001f) return;
+    if (szq <= 65) return;                     /* 原版 sz <= 0.001 */
     for (i = 0; i < bt->wing[j].wingNum; i++) {
-        /* 读 float 镜像：原来每角一次 (float)int64 = libgcc __floatdisf（软件）*/
-        float ax0 = bt->wing[j].fx[i][0], ay0 = bt->wing[j].fy[i][0], az0 = bt->wing[j].fz[i][0];
-        float ax1 = bt->wing[j].fx[i][1], ay1 = bt->wing[j].fy[i][1], az1 = bt->wing[j].fz[i][1];
-        d2_square(x2, y2, z2, x1, y1, z1,
-                  x1 + ax0 * (float)sz, y1 + ay0 * (float)sz, z1 + az0 * (float)sz,
-                  x2 + ax1 * (float)sz, y2 + ay1 * (float)sz, z2 + az1 * (float)sz,
-                  boss.r, boss.g, boss.b);
+        /* 角点 = 端点 + 偏移*sz，全部 s16.16 定点 */
+        int32_t ax0 = qmul16(bt->wing[j].qx[i][0], szq);
+        int32_t ay0 = qmul16(bt->wing[j].qy[i][0], szq);
+        int32_t az0 = qmul16(bt->wing[j].qz[i][0], szq);
+        int32_t ax1 = qmul16(bt->wing[j].qx[i][1], szq);
+        int32_t ay1 = qmul16(bt->wing[j].qy[i][1], szq);
+        int32_t az1 = qmul16(bt->wing[j].qz[i][1], szq);
+        d2_square_q(x2q, y2q, z2q, x1q, y1q, z1q,
+                    x1q + ax0, y1q + ay0, z1q + az0,
+                    x2q + ax1, y2q + ay1, z2q + az1);
     }
 }
 
-static void draw_ewing_engine(BossTree* bt, int j, float x1, float y1, float z1,
-                              float x2, float y2, float z2, float sz)
+static void draw_ewing_engine(BossTree* bt, int j,
+                              int32_t x1q, int32_t y1q, int32_t z1q,
+                              int32_t x2q, int32_t y2q, int32_t z2q, int32_t szq)
 {
     int i;
-    if (sz <= 0.001f) return;
+    if (szq <= 65) return;
     for (i = 0; i < bt->eWing[j].wingNum; i++) {
-        float ax0 = bt->eWing[j].fx[i][0], ay0 = bt->eWing[j].fy[i][0], az0 = bt->eWing[j].fz[i][0];
-        float ax1 = bt->eWing[j].fx[i][1], ay1 = bt->eWing[j].fy[i][1], az1 = bt->eWing[j].fz[i][1];
-        d2_square(x2, y2, z2, x1, y1, z1,
-                  x1 + ax0 * (float)sz, y1 + ay0 * (float)sz, z1 + az0 * (float)sz,
-                  x2 + ax1 * (float)sz, y2 + ay1 * (float)sz, z2 + az1 * (float)sz,
-                  boss.r, boss.g, boss.b);
+        int32_t ax0 = qmul16(bt->eWing[j].qx[i][0], szq);
+        int32_t ay0 = qmul16(bt->eWing[j].qy[i][0], szq);
+        int32_t az0 = qmul16(bt->eWing[j].qz[i][0], szq);
+        int32_t ax1 = qmul16(bt->eWing[j].qx[i][1], szq);
+        int32_t ay1 = qmul16(bt->eWing[j].qy[i][1], szq);
+        int32_t az1 = qmul16(bt->eWing[j].qz[i][1], szq);
+        d2_square_q(x2q, y2q, z2q, x1q, y1q, z1q,
+                    x1q + ax0, y1q + ay0, z1q + az0,
+                    x2q + ax1, y2q + ay1, z2q + az1);
     }
 }
 
@@ -134,12 +139,12 @@ static void bg_move(void)
 {
     int p;
     for (p = 0; p < BG_PLANES; p++) {
-        g_bg_ox[p] -= g_bg[p].mx;
-        if (g_bg_ox[p] < 0) g_bg_ox[p] += g_bg[p].w;
-        if (g_bg_ox[p] >= g_bg[p].w) g_bg_ox[p] -= g_bg[p].w;
-        g_bg_oy[p] -= g_bg[p].my;
-        if (g_bg_oy[p] < 0) g_bg_oy[p] += g_bg[p].h;
-        if (g_bg_oy[p] >= g_bg[p].h) g_bg_oy[p] -= g_bg[p].h;
+        g_bg_ox[p] -= g_bg[p].mxq;
+        if (g_bg_ox[p] < 0) g_bg_ox[p] += g_bg[p].wq;
+        if (g_bg_ox[p] >= g_bg[p].wq) g_bg_ox[p] -= g_bg[p].wq;
+        g_bg_oy[p] -= g_bg[p].myq;
+        if (g_bg_oy[p] < 0) g_bg_oy[p] += g_bg[p].hq;
+        if (g_bg_oy[p] >= g_bg[p].hq) g_bg_oy[p] -= g_bg[p].hq;
     }
 }
 
@@ -151,63 +156,38 @@ static void bg_move(void)
 
 static void draw_background(void)
 {
-    int p, i;
-    if (g_bg_tiled) {
+    int p;
+    {
         for (p = 0; p < BG_PLANES; p++) {
             BgPlane* pl = &g_bg[p];
-            float px0 = -(float)pl->xn * pl->w * 0.5f;
-            float py0 = -(float)pl->yn * pl->h * 0.5f;
-            d2_bg_plane_tile(g_bg_tiles[p], pl->d1 * 360.0f / 1024.0f,
-                             px0 + g_bg_ox[p], py0 + g_bg_oy[p], pl->w, pl->h,
-                             BG_FIELD_X, 0, BG_FIELD_W, FB_H, d2_clear_color());
+            int32_t px0 = -(int32_t)(((int64_t)pl->xn * pl->wq) >> 1);
+            int32_t py0 = -(int32_t)(((int64_t)pl->yn * pl->hq) >> 1);
+            d2_bg_plane_tile_q(g_bg_tiles[p], pl->d1,
+                               px0 + g_bg_ox[p], py0 + g_bg_oy[p], pl->wq, pl->hq,
+                               BG_FIELD_X, 0, BG_FIELD_W, FB_H, d2_clear_color());
         }
         return;
-    }
-    for (p = 0; p < BG_PLANES; p++) {
-        BgPlane* pl = &g_bg[p];
-        float px0 = -(float)pl->xn * pl->w * 0.5f;
-        float py0 = -(float)pl->yn * pl->h * 0.5f;
-        float m = 15.0f / (15.0f - pl->z);
-        float th = pl->d1 * 360.0f / 1024.0f * 3.14159265f / 180.0f;
-        float cs = cosf(th), sn = sinf(th);
-        float x, y;
-#define BGP(wx, wy) do {         float rx = (wx) * cs - (wy) * sn, ry = (wx) * sn + (wy) * cs;         bx1 = 320.0f + rx * m * D2_PX; by1 = 240.0f - ry * m * D2_PX; } while (0)
-        float bx1, by1, bx2, by2;
-        x = px0 + g_bg_ox[p];
-        for (i = 0; i < pl->xn; i++) {
-            BGP(x, py0 + g_bg_oy[p]);
-            { float ax = bx1, ay = by1; BGP(x, py0 + g_bg_oy[p] + pl->h * pl->yn);
-      if (!d2_bg_line_axis(ax, ay, bx1, by1, 0,0,0, pl->alpha))
-          d2_bg_line(ax, ay, bx1, by1, pl->cell, 0,0,0, pl->alpha); }
-            x += pl->w;
-        }
-        y = py0 + g_bg_oy[p];
-        for (i = 0; i < pl->yn; i++) {
-            BGP(px0 + g_bg_ox[p], y);
-            { float ax = bx1, ay = by1; BGP(px0 + g_bg_ox[p] + pl->w * pl->xn, y);
-      if (!d2_bg_line_axis(ax, ay, bx1, by1, 0,0,0, pl->alpha))
-          d2_bg_line(ax, ay, bx1, by1, pl->cell, 0,0,0, pl->alpha); }
-            y += pl->h;
-        }
-#undef BGP
-        (void)bx2; (void)by2;
     }
 }
 
 /* ---------------- boss（对应 render_sim.draw_boss） ---------------- */
+extern int g_rr_skip_boss, g_rr_skip_hud;   /* 归因探针（rr_port.c） */
 static void draw_boss_engine(void)
 { if (g_probe_skip == 1) return;
     int t, j, k;
+    if (g_rr_skip_boss) return;
 #ifdef RR_BOSS_PROF
     uint32_t bp_t0 = bp_tick();
 #endif
     int state = boss.state, stateCnt = boss.stateCnt;
-    float bdf = (float)bossShape.diffuse;
-    float bxw = (float)boss.x / FIELD_SCREEN_RATIO;
-    float byw = -(float)boss.y / FIELD_SCREEN_RATIO;
+    int bdf = bossShape.diffuse;
+    /* s16.16 世界坐标（去浮点路径用）。byq 已含 y 方向取负，与原版 byw 同义。 */
+    int32_t bxq = (int32_t)(((int64_t)boss.x << 16) / FIELD_SCREEN_RATIO);
+    int32_t byq = (int32_t)(((int64_t)(-boss.y) << 16) / FIELD_SCREEN_RATIO);
     if (bdf > 0 && state < DESTROIED) {
-        d2_star(1, bxw, byw, 0.0f, (int)bdf, (int)bdf, (int)bdf, (bdf + 256.0f) / 500.0f);
-        d2_star(1, bxw, byw, 0.0f, (int)bdf, (int)bdf, (int)bdf, (bdf + 128.0f) / 500.0f);
+        int dfi = (int)bdf;
+        d2_star_q(1, bxq, byq, 0, dfi, (int32_t)(((int64_t)(dfi + 256) << 16) / 500));
+        d2_star_q(1, bxq, byq, 0, dfi, (int32_t)(((int64_t)(dfi + 128) << 16) / 500));
     }
     for (t = 0; t < boss.batteryGroupNum; t++) {
         BossTree* bt = &bossShape.tree[t];
@@ -219,68 +199,74 @@ static void draw_boss_engine(void)
               crBpl = per ? 255 - (stateCnt % per * 256) / per : 0; }
         }
         for (j = 0; j < bpn; j++) {
-            float x1, y1, z1, x2, y2, z2;
+            int32_t X1q, Y1q, Z1q, X2q, Y2q, Z2q;
             float fq;
             /* boss.cc: x2 = x + bt->x[j+1]（x = boss.x/RATIO），y2 = y - bt->y[j+1]
              * （y = -boss.y/RATIO，世界 y 向上）；bt->y 是"向下"的树坐标。 */
-            x1 = bxw + bt->fp[j][0];     y1 = byw - bt->fp[j][1];     z1 = bt->fp[j][2];
-            x2 = bxw + bt->fp[j + 1][0]; y2 = byw - bt->fp[j + 1][1]; z2 = bt->fp[j + 1][2];
+            X1q = bxq + bt->qfp[j][0];     Y1q = byq - bt->qfp[j][1];     Z1q = bt->qfp[j][2];
+            X2q = bxq + bt->qfp[j + 1][0]; Y2q = byq - bt->qfp[j + 1][1]; Z2q = bt->qfp[j + 1][2];
             if (state == CREATING) {
                 fq = (float)crBpl / 256.0f;
                 if (j == crBpn) {
-                    d2_line_part(x1, y1, z1, x2, y2, z2, 240, 240, 120, 240, crBpl);
+                    d2_line_part_q(X1q, Y1q, Z1q, X2q, Y2q, Z2q, 240, crBpl);
                 } else if (j < crBpn) {
-                    d2_line(x1, y1, z1, x2, y2, z2, 240, 240, 120, 240);
+                    d2_line_q(X1q, Y1q, Z1q, X2q, Y2q, Z2q, 240);
                 }
-                if (crBpn == bpn) draw_wing_engine(bt, j, x1, y1, z1, x2, y2, z2,
-                                                   (float)crBpl / 255.0f);
+                if (crBpn == bpn) draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q,
+                                                   (int32_t)(((int64_t)crBpl << 16) / 255));
                 (void)fq;
             } else if (state == CHANGE) {
-                d2_line(x1, y1, z1, x2, y2, z2, 240, 240, 120, 240);
-                if (crBpn == bpn) draw_wing_engine(bt, j, x1, y1, z1, x2, y2, z2,
-                                                   (float)crBpl / 128.0f);
+                d2_line_q(X1q, Y1q, Z1q, X2q, Y2q, Z2q, 240);
+                if (crBpn == bpn) draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q,
+                                                   (int32_t)(((int64_t)crBpl << 16) / 128));
             } else if (state == ATTACKING || state == LAST_ATTACK || state == DESTROIED) {
-                d2_line(x1, y1, z1, x2, y2, z2, 240, 240, 120, 240);
+                d2_line_q(X1q, Y1q, Z1q, X2q, Y2q, Z2q, 240);
 #ifdef RR_BOSS_PROF
                 { uint32_t bp_t0 = bp_tick();
-                draw_wing_engine(bt, j, x1, y1, z1, x2, y2, z2, qd_of(bt->wing[j].size));
+                draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q, (int32_t)(bt->wing[j].size >> 32));
                 g_bp_wing += bp_tick() - bp_t0; }
 #else
-                draw_wing_engine(bt, j, x1, y1, z1, x2, y2, z2, qd_of(bt->wing[j].size));
+                draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q, (int32_t)(bt->wing[j].size >> 32));
 #endif
             }
             if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
-                float df = (float)bt->diffuse;
-                d2_star(0, x2, y2, z2, (int)df, (int)df, (int)df, (df + 256.0f) / 900.0f);
-                d2_star(0, x2, y2, z2, (int)df, (int)df, (int)df, (df + 128.0f) / 900.0f);
+                int dfi = (int)bt->diffuse;
+                d2_star_q(0, X2q, Y2q, Z2q, dfi, (int32_t)(((int64_t)(dfi + 256) << 16) / 900));
+                d2_star_q(0, X2q, Y2q, Z2q, dfi, (int32_t)(((int64_t)(dfi + 128) << 16) / 900));
             }
         }
         /* 端点 + eWing */
         {
-            float lx = bxw + bt->fp[bpn][0], ly = byw - bt->fp[bpn][1], lz = bt->fp[bpn][2];
+            int32_t lxq = bxq + bt->qfp[bpn][0];
+            int32_t lyq = byq - bt->qfp[bpn][1];
+            int32_t lzq = bt->qfp[bpn][2];
             for (j = 0; j < bt->epNum; j++) {
-                float ex = bxw + bt->fex[j][0], ey = byw - bt->fex[j][1], ez = bt->fex[j][2];
+                int32_t exq = bxq + bt->qfex[j][0];
+                int32_t eyq = byq - bt->qfex[j][1];
+                int32_t ezq = bt->qfex[j][2];
                 if (state == CREATING) {
                     if (crBpn == bpn) {
-                        d2_line_part(lx, ly, lz, ex, ey, ez, 240, 240, 120, 220, crBpl);
-                        draw_ewing_engine(bt, j, lx, ly, lz, ex, ey, ez, (float)crBpl / 255.0f);
+                        d2_line_part_q(lxq, lyq, lzq, exq, eyq, ezq, 220, crBpl);
+                        draw_ewing_engine(bt, j, lxq, lyq, lzq, exq, eyq, ezq,
+                                          (int32_t)(((int64_t)crBpl << 16) / 255));
                     }
                 } else if (state == CHANGE) {
-                    d2_line(lx, ly, lz, ex, ey, ez, 240, 240, 120, 220);
-                    if (crBpn == bpn) draw_ewing_engine(bt, j, lx, ly, lz, ex, ey, ez,
-                                                        (float)crBpl / 128.0f);
+                    d2_line_q(lxq, lyq, lzq, exq, eyq, ezq, 220);
+                    if (crBpn == bpn) draw_ewing_engine(bt, j, lxq, lyq, lzq, exq, eyq, ezq,
+                                                        (int32_t)(((int64_t)crBpl << 16) / 128));
                 } else if (state == ATTACKING || state == LAST_ATTACK || state == DESTROIED) {
-                    d2_line(lx, ly, lz, ex, ey, ez, 240, 240, 120, 220);
-                    draw_ewing_engine(bt, j, lx, ly, lz, ex, ey, ez, qd_of(bt->eWing[j].size));
+                    d2_line_q(lxq, lyq, lzq, exq, eyq, ezq, 220);
+                    draw_ewing_engine(bt, j, lxq, lyq, lzq, exq, eyq, ezq,
+                                      (int32_t)(bt->eWing[j].size >> 32));
                 }
                 if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
-                    float df = (float)bt->diffuse;
-                    d2_star(1, ex, ey, ez, (int)df, (int)df, (int)df, (df + 256.0f) / 640.0f);
+                    int dfi = (int)bt->diffuse;
+                    d2_star_q(1, exq, eyq, ezq, dfi, (int32_t)(((int64_t)(dfi + 256) << 16) / 640));
                 }
             }
         }
     }
-    d2_core(bxw, byw, boss.cnt, boss.r, boss.g, boss.b);
+    d2_core_q(bxq, byq, boss.cnt, boss.r, boss.g, boss.b);
     (void)k;
 #ifdef RR_BOSS_PROF
     g_bp_core += bp_tick() - bp_t0;
@@ -408,7 +394,7 @@ static void render_frame(void)
 #ifdef RR_SOA
     { int _bi; for (_bi = 0; _bi < 14; _bi++) g_bg_snap[_bi] = *(volatile uint32_t*)(0xF8100210u + 4u * _bi); }
 #endif
-    if((blit2_ext_features & 1u) && g_bg_tiled) {
+    if(blit2_ext_features & 1u) {
         d2_set_clear_color(5,7,13);
         /* 游戏内两侧是静态底色：只写场地。换状态后必须先做满 4 帧全宽 —— 三缓冲有 3 块
          * framebuffer，只擦 2 帧会漏掉一块，那块的两侧会永久留着上一状态的内容
@@ -489,9 +475,9 @@ static void render_frame(void)
             int c;
             if (fp[i].cnt <= 0) continue;
             c = fp[i].cnt & (FRAG_COLOR_NUM - 1);
-            d2_frag(QD(fp[i].x), QD(fp[i].y), QD(fp[i].z), QD(fp[i].width),
-                    fp[i].r[c], fp[i].g[c], fp[i].b[c], 255, fp[i].d1, fp[i].d2,
-                    fp[i].cp, c);
+            d2_frag_q((int32_t)(fp[i].x >> 32), (int32_t)(fp[i].y >> 32),
+                      (int32_t)(fp[i].z >> 32), (int32_t)(fp[i].width >> 32),
+                      255, fp[i].d1, fp[i].d2, fp[i].cp, c);
         }
     }
     SEC(3);
@@ -511,6 +497,7 @@ static void render_frame(void)
       if (g_perf_mode) elem_draw(); else foe_draw_bullets(); }
     SEC(5);
     /* drawBossState（原版只在 IN_GAME / STAGE_CLEAR 画） */
+    if (g_rr_skip_hud) goto hud_done;
 #ifdef RR_BOARD
     if (g_shell_status == 1 || g_shell_status == 3)
 #endif
@@ -532,6 +519,7 @@ static void render_frame(void)
     if (g_shell_status == 0) title_draw();          /* TITLE：logo + 关卡格子 */
     else if (g_shell_status == 2) gameover_draw();  /* GAME OVER 文字 */
 #endif
+hud_done:
     hud_panel();
     SEC(6);   /* 6 = HUD/文字 */
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
@@ -861,7 +849,7 @@ int rr_game_main(void)
         for (bi = 0; bi < 5; bi++) {
             blit2.desc_count = 0;
             for (k = 0; k < (int)per; k++)
-                d2_line(320.0f + k, 240.0f, 0.0f, 360.0f + k, 260.0f, 0.0f, 240,240,120, 240);
+                d2_line_q(((320 + k) << 16), (240 << 16), 0, ((360 + k) << 16), (260 << 16), 0, 240);
         }
         b1 = blit2_hal_tick();
         rr_printf("[rr] BENCH d2_line: %u cycle/call\n", (unsigned)((b1 - b0) / (per * 5u) / 10u));
@@ -870,8 +858,8 @@ int rr_game_main(void)
         for (bi = 0; bi < 5; bi++) {
             blit2.desc_count = 0;
             for (k = 0; k < (int)per; k++)
-                d2_square(300.0f + k, 200.0f, 0.0f, 340.0f + k, 200.0f, 0.0f,
-                          300.0f + k, 230.0f, 0.0f, 340.0f + k, 230.0f, 0.0f, 240,240,120);
+                d2_square_q(((300 + k) << 16), (200 << 16), 0, ((340 + k) << 16), (200 << 16), 0,
+                            ((300 + k) << 16), (230 << 16), 0, ((340 + k) << 16), (230 << 16), 0);
         }
         b1 = blit2_hal_tick();
         rr_printf("[rr] BENCH d2_square: %u cycle/call\n", (unsigned)((b1 - b0) / (per * 5u) / 10u));
@@ -1397,7 +1385,6 @@ int main(int argc, char** argv)
 
     blit2_init();
     if (blit2_selftest() != 0) return 1;
-    if (getenv("RR_BG_LINES")) g_bg_tiled = 0;   /* 调试：走原来的逐线背景（对拍用） */
     /* 描述符环放 DDR（板端就是"固件往 DDR 写描述符 + 敲 desc_count 门铃"） */
     blit2.desc_base = blit2_alloc(4096u * 80u);
     printf("# desc ring @ %08x (4096 cmds)\n", blit2.desc_base);

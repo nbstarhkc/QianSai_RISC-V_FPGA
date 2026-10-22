@@ -185,6 +185,9 @@ static void d2_cache_cells(void)
             g_laser_c[t][i] = d2_cell(nm);
         }
     for (i = 0; i < 4; i++) { snprintf(nm, sizeof(nm), "ship_r%d", i); g_ship_c[i] = d2_cell(nm); }
+    /* 逐颗缩放用整数：inv_nom = 65536/nominal（Q16） */
+    for (i = 0; i < g_ncells; i++)
+        g_cells[i].inv_nom = (int32_t)(65536.0f / g_cells[i].nominal);
     for (t = 0; t < 8; t++)
         for (ci = 0; ci < 2; ci++) {
             snprintf(nm, sizeof(nm), "frag_cp%d_%d", t, ci);
@@ -575,18 +578,9 @@ static void push_cmd(const uint32_t d[20])
 #endif
 }
 
-uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;
 int d2_end_frame(void)
 {
     int n = blit2_queue_run();
-    {   static uint32_t _fr_on;
-        if (g_fr_call && !_fr_on) {     /* 爆发首帧打印一次 */
-            printf("[frag] call=%u w0=%u z=%u scr=%u nocell=%u emit=%u\n",
-                   g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit);
-            _fr_on = 1;
-        } else if (!g_fr_call) _fr_on = 0;
-        g_fr_call = g_fr_w0 = g_fr_zc = g_fr_scr = g_fr_nocell = g_fr_emit = 0;
-    }
     return n;
 }
 
@@ -720,60 +714,39 @@ static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, 
  * 全程整数（矩阵 s16.16）：正变换查表 × scale，反变换有解析解
  * （M = R(θ)·s 时 det = s²、M⁻¹ = R(θ)/s），所以只需要 1 次浮点除法算 1/s、
  * 几次 float→int；不再有每命令 ~35 次的软浮点库调用。 */
-static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, float scale,
-                          int alpha, int afop)
+/* 整数缩放版（与 emit_cell_ang 同几何）：scale 已是 Q16。
+   1/scale 只在 scale 变化时算一次 —— 同一帧的弹只有几种尺寸。 */
+static void emit_cell_ang_fx(const D2Cell* c, int32_t sxq, int32_t syq, int ang,
+                             int32_t sc_fix, int alpha, int afop)
 {
-    int cx, cy, sc_fix, inv_fix;
+    static int32_t last_sc, last_inv;
+    int cx, cy, inv_fix;
     int32_t cs, sn, a, b, cc, d, ia, ib, ic, id;
-    /* scalar corners — arrays spill into a 128 B frame and cost more than the math */
     int x0f, y0f, x1f, y1f, x0, y0, bw, bh;
-#ifdef RR_BULLET_PROF
-    uint32_t _ta = d2_tick();
-#endif
-    if (!c || scale == 0.0f) return;
+    if (!c || sc_fix == 0) return;
     g_n_ec++;
-    if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放退回浮点路径 */
-        emit_cell(c, (float)sxq * (1.0f / 65536.0f), (float)syq * (1.0f / 65536.0f),
-                  d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
-                  d2_sinf(ang) * scale, d2_cosf(ang) * scale, alpha, afop, -1);
-        return;
-    }
     ang &= 1023;
-    {   /* scale -> (sc_fix, inv_fix): the same few sizes repeat every frame
-           (boss/player/laser/fallback); a miss computes the exact old values. */
-        static int32_t ec_sc[16], ec_inv[16];
-        static uint32_t ec_key[16];
-        uint32_t k, slot;
-        memcpy(&k, &scale, 4);
-        k ^= 0x9e3779b1u;
-        slot = (k ^ (k >> 16)) & 15u;
-        if (ec_key[slot] != k) {
-            ec_key[slot] = k;
-            ec_sc[slot] = (int32_t)(scale * 65536.0f);
-            ec_inv[slot] = (int32_t)(65536.0f / scale);
+    {   /* 角度只有 1024 档，且 4 个主轴角占多数：直接给常量，省两次查表 */
+        static int32_t c_ang = -1, c_cs, c_sn;
+        if (c_ang != (int32_t)ang) {
+            if (ang == 0)         { c_cs =  65536; c_sn =      0; }
+            else if (ang == 256)  { c_cs =      0; c_sn =  65536; }
+            else if (ang == 512)  { c_cs = -65536; c_sn =      0; }
+            else if (ang == 768)  { c_cs =      0; c_sn = -65536; }
+            else                  { c_cs = d2_cosi(ang); c_sn = d2_sini(ang); }
+            c_ang = (int32_t)ang;
         }
-        sc_fix = ec_sc[slot];
-        inv_fix = ec_inv[slot];
+        cs = c_cs; sn = c_sn;
     }
-    {
-        static int32_t c_ang = -1, c_sc, c_a, c_b, c_cc, c_d, c_ia, c_ib, c_ic, c_id, c_inv;
-        if (c_ang == (int32_t)ang && c_sc == sc_fix) {
-            a=c_a; b=c_b; cc=c_cc; d=c_d;
-            ia=c_ia; ib=c_ib; ic=c_ic; id=c_id; inv_fix=c_inv;
-        } else {
-            if (ang == 0)         { cs =  65536; sn =      0; }
-            else if (ang == 256)  { cs =      0; sn =  65536; }
-            else if (ang == 512)  { cs = -65536; sn =      0; }
-            else if (ang == 768)  { cs =      0; sn = -65536; }
-            else                  { cs = d2_cosi(ang); sn = d2_sini(ang); }
-            a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
-            cc =  mul16(sn, sc_fix); d  =  mul16(cs, sc_fix);
-            ia =  mul16(cs, inv_fix); ib =  mul16(sn, inv_fix);
-            ic = -ib;                 id = ia;
-            c_ang=(int32_t)ang; c_sc=sc_fix; c_a=a; c_b=b; c_cc=cc; c_d=d;
-            c_ia=ia; c_ib=ib; c_ic=ic; c_id=id; c_inv=inv_fix;
-        }
+    if (sc_fix != last_sc) {
+        last_inv = (int32_t)(((int64_t)65536 << 16) / sc_fix);
+        last_sc = sc_fix;
     }
+    inv_fix = last_inv;
+    a  =  mul16(cs, sc_fix); b  = -mul16(sn, sc_fix);
+    cc =  mul16(sn, sc_fix); d  =  mul16(cs, sc_fix);
+    ia =  mul16(cs, inv_fix); ib =  mul16(sn, inv_fix);
+    ic = -ib;                 id = ia;
     cx = sxq >= 0 ? (int)((sxq + 32768) >> 16) : -(int)(((-sxq) + 32768) >> 16);
     cy = syq >= 0 ? (int)((syq + 32768) >> 16) : -(int)(((-syq) + 32768) >> 16);
     {   int px, py;
@@ -798,17 +771,13 @@ static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, fl
     if (y0 < 0) { bh += y0; y0 = 0; }
     if (x0 + bw > FB_W) bw = FB_W - x0;
     if (y0 + bh > FB_H) bh = FB_H - y0;
-    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
     if (g_cli0 > 0 || g_cli1 < FB_W) {
         if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
         if (x0 + bw > g_cli1) bw = g_cli1 - x0;
         if (bw <= 0) return;
     }
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
-#ifdef RR_BULLET_PROF
-    g_t_angmath += d2_tick() - _ta;
-#endif
-    {   /* 直接提交：省掉 20 字描述符的写内存再读回 */
+    {
         int32_t u0f=(int32_t)(ia * (x0 - cx) + ib * (y0 - cy) + (c->ax * 65536) + 32768);
         int32_t v0f=(int32_t)(ic * (x0 - cx) + id * (y0 - cy) + (c->ay * 65536) + 32768);
         if(rr_submit_affine_xy(c->addr,x0,y0,
@@ -821,6 +790,19 @@ static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, fl
             d2_stats.px_bbox += (long)bw * bh;
         } else g_seg_fail++;
     }
+}
+
+static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, float scale,
+                          int alpha, int afop)
+{
+    if (!c || scale == 0.0f) return;
+    if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放：原浮点路径（几何同样整数化） */
+        emit_cell(c, (float)sxq * (1.0f / 65536.0f), (float)syq * (1.0f / 65536.0f),
+                  d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
+                  d2_sinf(ang) * scale, d2_cosf(ang) * scale, alpha, afop, -1);
+        return;
+    }
+    emit_cell_ang_fx(c, sxq, syq, ang, (int32_t)(scale * 65536.0f), alpha, afop);
 }
 
 /* ---------------- 世界 -> 屏幕 ---------------- */
@@ -850,6 +832,30 @@ static inline int32_t w2sy_q(float y, float z)
     int32_t rq = w2s_ratio_q(z);
     if (rq == 0x40000000) return rq;
     return (240 << 16) - mul16(mul16((int32_t)(y * 65536.0f), D2_PX_FIX), rq);
+}
+
+/* ---- Q16.16 世界坐标版（入参已是 s16.16 世界单位）----
+   boss 线框每帧几十次映射，原来是 float 入参 + 每次 (int32_t)(x*65536.0f)；
+   直接把世界坐标按 s16.16 传进来，省掉每角两次浮点转换，数值差别 < 1/65536 世界单位。 */
+static inline int32_t w2s_ratio_q16(int32_t zq)
+{
+    int32_t den;
+    if (zq == 0) return 65536;
+    den = (15 << 16) - zq;
+    if (den <= 0) return 0x40000000;
+    return (int32_t)(((int64_t)15 << 32) / den);
+}
+static inline int32_t w2sx_q16(int32_t xq, int32_t zq)
+{
+    int32_t rq = w2s_ratio_q16(zq);
+    if (rq == 0x40000000) return rq;
+    return (320 << 16) + mul16(mul16(xq, D2_PX_FIX), rq);
+}
+static inline int32_t w2sy_q16(int32_t yq, int32_t zq)
+{
+    int32_t rq = w2s_ratio_q16(zq);
+    if (rq == 0x40000000) return rq;
+    return (240 << 16) - mul16(mul16(yq, D2_PX_FIX), rq);
 }
 
 /* ---------------- screen.c 的原语 ---------------- */
@@ -1007,23 +1013,25 @@ static void emit_line(float x1, float y1, float x2, float y2, const char* cellna
     emit_line_c(d2_cell(cellname), x1, y1, x2, y2, alpha);
 }
 
-void d2_line(float x1, float y1, float z1, float x2, float y2, float z2,
-             int r, int g, int b, int a)
+void d2_line_q(int32_t x1q, int32_t y1q, int32_t z1q,
+               int32_t x2q, int32_t y2q, int32_t z2q, int a)
 {
-    (void)r; (void)g; (void)b; (void)a;
-    emit_line_fx(g_line_c, w2sx_q(x1, z1), w2sy_q(y1, z1),
-                 w2sx_q(x2, z2), w2sy_q(y2, z2), a);
+    emit_line_fx(g_line_c, w2sx_q16(x1q, z1q), w2sy_q16(y1q, z1q),
+                 w2sx_q16(x2q, z2q), w2sy_q16(y2q, z2q), a);
 }
 
-void d2_line_part(float x1, float y1, float z1, float x2, float y2, float z2,
-                  int r, int g, int b, int a, int len)
+
+void d2_line_part_q(int32_t x1q, int32_t y1q, int32_t z1q,
+                    int32_t x2q, int32_t y2q, int32_t z2q, int a, int len)
 {
-    float f = (float)len / 256.0f;
-    (void)r; (void)g; (void)b; (void)a;
-    emit_line_fx(g_line_c, w2sx_q(x1, z1), w2sy_q(y1, z1),
-                 w2sx_q(x1 + (x2 - x1) * f, z1 + (z2 - z1) * f),
-                 w2sy_q(y1 + (y2 - y1) * f, z1 + (z2 - z1) * f), a);
+    /* 端点 = p1 + (p2-p1)*len/256，s16.16 下用 64 位中间量 */
+    int32_t dx = (int32_t)(((int64_t)(x2q - x1q) * len) / 256);
+    int32_t dy = (int32_t)(((int64_t)(y2q - y1q) * len) / 256);
+    int32_t dz = (int32_t)(((int64_t)(z2q - z1q) * len) / 256);
+    emit_line_fx(g_line_c, w2sx_q16(x1q, z1q), w2sy_q16(y1q, z1q),
+                 w2sx_q16(x1q + dx, z1q + dz), w2sy_q16(y1q + dy, z1q + dz), a);
 }
+
 
 /* ---- 整数三角形发射（通用 2x2 仿射）----
  * 用于 d2_square（boss 翼板）：逆矩阵只需 1 次除法（1/det）+ 4 次 mul16。*/
@@ -1092,80 +1100,67 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
         }
     }
 }
-void d2_square(float x1, float y1, float z1, float x2, float y2, float z2,
-               float x3, float y3, float z3, float x4, float y4, float z4,
-               int r, int g, int b)
+void d2_square_q(int32_t x1q, int32_t y1q, int32_t z1q,
+                 int32_t x2q, int32_t y2q, int32_t z2q,
+                 int32_t x3q, int32_t y3q, int32_t z3q,
+                 int32_t x4q, int32_t y4q, int32_t z4q)
 {
-    /* 仿射把三角形映射成三角形：四边形拆两个三角，各一次 tri_unit 贴图。
-     * 用启动时缓存好的 g_tri_c —— 原来这里每次调 d2_cell()，那是 85 个 cell 的线性
-     * strcmp；d2_square 每帧 56 次调用 × 2 个三角 = 112 次查找，是 boss 段的主要开销。 */
+    /* 仿射把四边形拆成两个三角形，各一次 tri_unit 贴图（g_tri_c 启动时缓存）。 */
     const D2Cell* tri = g_tri_c;
-    float vx[4], vy[4];
+    int32_t vx[4], vy[4];
     int i;
-    (void)r; (void)g; (void)b;
     g_n_sq++;
     if (!tri) return;
-    vx[0] = w2sx(x1, z1); vy[0] = w2sy(y1, z1);
-    vx[1] = w2sx(x2, z2); vy[1] = w2sy(y2, z2);
-    vx[2] = w2sx(x3, z3); vy[2] = w2sy(y3, z3);
-    vx[3] = w2sx(x4, z4); vy[3] = w2sy(y4, z4);
-    {   /* 整数路径：1/D2_PX 用预先算好的定点倒数，逆矩阵 1 次除法（见 emit_tri_i）*/
-        int32_t x0f = (int32_t)(vx[0] * 65536.0f), y0f = (int32_t)(vy[0] * 65536.0f);
+    vx[0] = w2sx_q16(x1q, z1q); vy[0] = w2sy_q16(y1q, z1q);
+    vx[1] = w2sx_q16(x2q, z2q); vy[1] = w2sy_q16(y2q, z2q);
+    vx[2] = w2sx_q16(x3q, z3q); vy[2] = w2sy_q16(y3q, z3q);
+    vx[3] = w2sx_q16(x4q, z4q); vy[3] = w2sy_q16(y4q, z4q);
+    {   /* 1/D2_PX 用预先算好的定点倒数，逆矩阵 1 次除法（见 emit_tri_i） */
+        int32_t x0f = vx[0], y0f = vy[0];
         for (i = 0; i < 2; i++) {
-            int32_t axf = mul16((int32_t)((vx[i + 1] - vx[0]) * 65536.0f), g_inv_dpx);
-            int32_t ayf = mul16((int32_t)((vy[i + 1] - vy[0]) * 65536.0f), g_inv_dpx);
-            int32_t bxf = mul16((int32_t)((vx[i + 2] - vx[0]) * 65536.0f), g_inv_dpx);
-            int32_t byf = mul16((int32_t)((vy[i + 2] - vy[0]) * 65536.0f), g_inv_dpx);
-            /* 原版 screen.c drawSquare: glColor4ub(r,g,b,64) —— 填充只有 25% alpha。
-             * 这里原来给 255，实物上亮了 4 倍。 */
+            int32_t axf = mul16(vx[i + 1] - vx[0], g_inv_dpx);
+            int32_t ayf = mul16(vy[i + 1] - vy[0], g_inv_dpx);
+            int32_t bxf = mul16(vx[i + 2] - vx[0], g_inv_dpx);
+            int32_t byf = mul16(vy[i + 2] - vy[0], g_inv_dpx);
+            /* 原版 screen.c drawSquare: glColor4ub(r,g,b,64) —— 填充只有 25% alpha。 */
             emit_tri_i(tri, x0f, y0f, axf, ayf, bxf, byf, 64);
         }
     }
 }
 
-void d2_star(int f, float x, float y, float z, int r, int g, int b, float size)
+void d2_star_q(int f, int32_t wxq, int32_t wyq, int32_t wzq, int alpha, int32_t sizeq)
 {
-    /* screen.c: drawStar —— 贴 star/smoke 的四边形，size 是半边长（世界单位） */
     const D2Cell* c = g_star_c[f ? 1 : 0];
-    int32_t sxq = w2sx_q(x, z), syq = w2sy_q(y, z);
-    float scale;
-    int alpha;
     if (!c) return;
-    scale = (2.0f * size) / c->nominal;        /* cell nominal 是四边形跨度 */
-    alpha = (r > 255 ? 255 : (r < 0 ? 0 : r)); /* 原版用 (r,g,b)=(df,df,df) */
-    (void)g; (void)b;
-    emit_cell_ang(c, sxq, syq, 0, scale, alpha, AF_ADD);
+    /* scale = 2*size/nominal（整数）；alpha 与原版同样钳到 0..255 */
+    emit_cell_ang_fx(c, w2sx_q16(wxq, wzq), w2sy_q16(wyq, wzq), 0,
+                     mul16(sizeq, c->inv_nom) * 2,
+                     alpha < 0 ? 0 : (alpha > 255 ? 255 : alpha), AF_ADD);
 }
 
-void d2_core(float x, float y, int cnt, int r, int g, int b)
+void d2_core_q(int32_t wxq, int32_t wyq, int cnt, int r, int g, int b)
 {
-    /* screen.c: drawCore —— 中心方块 + 四环；环按 cnt 自转/摆动，颜色随受击态 */
-    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
+    /* 中心方块 + 四环；环的垂直偏移是常数（(0.5-0.2i)*D2_PX，Q16） */
+    static const int32_t off[4] = { 1265742, 759445, 253148, -253148 };
+    int32_t sxq = w2sx_q16(wxq, 0), syq = w2sy_q16(wyq, 0);
     int i;
     int dmg = !(r == 240 && g == 240 && b == 120);
-    emit_cell_ang(g_core_c[dmg ? 1 : 0], sxq, syq, 0, 1.0f, 255, AF_ADD);
+    emit_cell_ang_fx(g_core_c[dmg ? 1 : 0], sxq, syq, 0, 65536, 255, AF_ADD);
     for (i = 0; i < 4; i++) {
-        int32_t cyq = syq + (int32_t)((0.5f - 0.2f * i) * D2_PX * 65536.0f);
         int d1 = (cnt * (4 + i)) & 1023;
         int d2v = (sctbl_shared((cnt * (5 + i)) & 1023) / 4) & 1023;
         int frame = (d2v / 256) % 4;
-        emit_cell_ang(g_ring_c[frame][dmg ? 1 : 0], sxq, cyq, d1, 1.0f, 255, AF_ADD);
+        emit_cell_ang_fx(g_ring_c[frame][dmg ? 1 : 0], sxq, syq + off[i], d1, 65536, 255, AF_ADD);
     }
 }
 
-void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorIdx)
+void d2_shape_q(int32_t wxq, int32_t wyq, int32_t sizeq, int d, int cnt, int type, int colorIdx)
 {
-#ifdef RR_BULLET_PROF
-    uint32_t _ts = d2_tick();
-#endif
-    /* 与 Python 合成器一致：cell 名 = bullet_t{shape}_c{color%4}，scale = size/0.36。
-     * colorIdx 直接来自游戏层（foe.cc 的 bulletColor 下标），不再从 RGB 反推。 */
     const D2Cell* c;
-    int32_t sxq = w2sx_q(x, 0.0f), syq = w2sy_q(y, 0.0f);
+    int32_t sxq = w2sx_q16(wxq, 0), syq = w2sy_q16(wyq, 0);
     int sx = sxq >> 16, sy = syq >> 16;
     int ci = (colorIdx & 3);
     int ang;
-    /* 角度本来就只有 1024 档（游戏的角度单位），直接算整数下标查表 */
     switch (type) {
     case 0: case 2: case 5: ang = d & 1023; break;
     case 1: ang = (cnt * 23) & 1023; break;
@@ -1173,29 +1168,20 @@ void d2_shape(float x, float y, float size, int d, int cnt, int type, int colorI
     case 4: ang = (cnt * 53) & 1023; break;
     default: ang = (cnt * 13) & 1023; break;
     }
-    if (type < 0 || type > 7) return;   /* 越界弹型原来查不到 cell，这里同样跳过 */
+    if (type < 0 || type > 7) return;
     c = g_bullet_c[type][ci];
     if (!c) return;
-#ifdef RR_BULLET_PROF
-    g_t_shape += d2_tick() - _ts;
-#endif
-    /* 弹幕叠加：默认 max（lighten）—— 多颗叠一起取最大值，不会累加溢出到白。
-     * 想回到原版的加算观感，编译时加 -DRR_BULLET_ADD。 */
-    {   float sc, pad;
-        if (size == 0.0f) return;
-        sc = size / c->nominal;
-        pad = (float)((c->w > c->h ? c->w : c->h) * (sc < 0 ? -sc : sc)) * 0.75f + 2.0f;
-        if (sx < -pad || sx > (float)FB_W + pad || sy < -pad || sy > (float)FB_H + pad) return;
-#ifdef RR_MM_DIAG   /* dump 诊断（默认关） */
-#endif
-        emit_cell_ang(c, sxq, syq, ang, sc, 255, D2_BULLET_AFOP);
+    if (sizeq == 0) return;
+    {   /* 出屏剔除：pad = max(w,h)*|scale|*0.75 + 2（整数） */
+        int32_t m = (int32_t)((c->w > c->h ? c->w : c->h) << 16);
+        int32_t sc = mul16(sizeq, c->inv_nom);
+        int32_t pad = mul16(m, sc < 0 ? -sc : sc);
+        pad = pad / 4 * 3 + (2 << 16); pad >>= 16;
+        if (sx < -pad || sx > FB_W + pad || sy < -pad || sy > FB_H + pad) return;
+        emit_cell_ang_fx(c, sxq, syq, ang, sc, 255, D2_BULLET_AFOP);
     }
 }
 
-void d2_shape_dmg(float x, float y, float size, int d, int cnt, int type, int colorIdx)
-{
-    d2_shape(x, y, size, d, cnt, type, colorIdx);   /* 受击闪色由游戏层决定 cell，暂同色 */
-}
 
 void d2_laser(float x, float y, float width, float height,
               int c0, int c1, int c2, int c3, int cnt, int t)
@@ -1245,48 +1231,36 @@ uint32_t g_n_fragdraw2;
 uint32_t g_t_line_s;    /* 抽样计时：emit_line_c 的 CLINT tick 总和 */
 uint32_t g_n_line_s;    /* 抽样次数 */
 #endif
-void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
-             int d1, int d2, int cp, int cidx)
+void d2_frag_q(int32_t wxq, int32_t wyq, int32_t wzq, int32_t wq, int a,
+               int d1, int d2, int cp, int cidx)
 {
     const D2Cell* c = (cp >= 0 && cp < 8) ? g_frag_c[cp][cidx & 1] : NULL;
-    g_fr_call++;
     int32_t sxq, syq, wpxq, exq, eyq;
     int ang;
-    (void)r; (void)g; (void)b; (void)a; (void)d2;
+    (void)a; (void)d2;
     g_n_fragcall++;
 #ifdef RR_FRAG_PROF
     g_n_fragdraw++;
 #endif
     g_n_fragdraw2++;
 #ifdef RR_FRAG_NOOP
-    (void)x;(void)y;(void)z;(void)width;
+    (void)wxq;(void)wyq;(void)wzq;(void)wq;
     (void)d1;(void)d2;(void)cp;(void)cidx;
     return;
 #endif
-    if (width <= 0.0f) { g_fr_w0++; return; }   /* 消散末帧 */
-#ifdef FRAG_PROBE_DUMP
-    if (g_fr_call == 1) g_probe_dump_frag = 2;
-#endif
-    {   /* 世界->屏幕（Q16）：sx = 320 + x*D2_PX*r，r = 15/(15-z)；z==0 时 r=1 */
-        int32_t xq = (int32_t)(x * 65536.0f);
-        int32_t yq = (int32_t)(y * 65536.0f);
-        int32_t rq = 65536;
-        if (z != 0.0f) {
-            int32_t zq = (int32_t)(z * 65536.0f);
-            int32_t den = (15 << 16) - zq;
-            if (den <= 0) { g_fr_zc++; return; }   /* 原版 inf/NaN，丢弃 */
-            rq = (int32_t)(((int64_t)15 << 32) / den);
-        }
-        sxq = (320 << 16) + mul16(mul16(xq, D2_PX_FIX), rq);
-        syq = (240 << 16) - mul16(mul16(yq, D2_PX_FIX), rq);
+    if (wq <= 0) return;                   /* 消散末帧：整段退化，原 L<0.5 同义 */
+    {   /* 世界->屏幕（Q16）：入参已是 s16.16，直接用 */
+        sxq = w2sx_q16(wxq, wzq);
+        syq = w2sy_q16(wyq, wzq);
+        if (sxq == 0x40000000) return;     /* 原版 inf/NaN，最终也是丢弃 */
     }
     if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
-        syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) { g_fr_scr++; return; }
+        syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) return;
     ang = d1 & 1023;
-    wpxq = mul16((int32_t)(width * 65536.0f), D2_PX_FIX);
+    wpxq = mul16(wq, D2_PX_FIX);
     exq = mul16(d2_sinf_q(ang), wpxq);
     eyq = -mul16(d2_cosi(ang), wpxq);
-    if (!c) { c = g_line_c; if (!c) g_fr_nocell++; }   /* 退回白线 */
+    if (!c) c = g_line_c;                  /* 该配色没预烘就退回白线 */
 #ifdef RR_FRAG_SAMPLE
     if ((g_n_fragdraw2 & 7u) == 0u) {          /* 每 8 个抽一个，扰动 1/8 */
         uint32_t t0 = blit2_hal_tick();
@@ -1295,7 +1269,6 @@ void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
         g_n_line_s++;
     } else
 #endif
-    g_fr_emit++;
     emit_line_fx(c, sxq - exq, syq - eyq, sxq + exq, syq + eyq, a);
 }
 
@@ -1311,11 +1284,10 @@ void d2_title_logo(int x0, int y0, int x1, int y1)
     emit_cell(c, cx, cy, sx, 0.0f, 0.0f, sy, 255, AF_ADD, -1);
 }
 
-void d2_box(float x, float y, float width, float height, int r, int g, int b)
+/* 整数版：x/y 是中心，w/h 是半宽半高（与浮点版 (int)(x-width) 同义）。
+   HUD 点阵字走这条，避免为了一个矩形调用进软浮点。 */
+void d2_box_core(int x0, int y0, int w, int h, int r, int g, int b)
 {
-    /* drawBox：SOLID 填充矩形（UI 血条） */
-    int x0 = (int)(x - width), y0 = (int)(y - height);
-    int w = (int)(2.0f * width), h = (int)(2.0f * height);
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
     uint32_t color = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 #else
@@ -1368,6 +1340,17 @@ void d2_box(float x, float y, float width, float height, int r, int g, int b)
 #endif
 }
 
+void d2_box(float x, float y, float width, float height, int r, int g, int b)
+{
+    d2_box_core((int)(x - width), (int)(y - height),
+                (int)(2.0f * width), (int)(2.0f * height), r, g, b);
+}
+
+void d2_box_i(int x, int y, int w, int h, int r, int g, int b)
+{
+    d2_box_core(x - w, y - h, 2 * w, 2 * h, r, g, b);
+}
+
 void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r, int g, int b, int a)
 {
     (void)r; (void)g; (void)b;
@@ -1383,7 +1366,7 @@ void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r,
 static uint32_t g_bg_tile_addr;
 /* BG3 的线宽阈值（texel 单位）：像素中心到网格线的距离 < 半个像素才画线。
  * |grad u| = kx/s_（与平面旋转无关），所以两个阈值对所有层都相同。 */
-static float g_bg_uhalf, g_bg_vhalf;
+static int32_t g_bg_uhalf, g_bg_vhalf;   /* 半像素 = 多少 texel，Q16 */
 static uint32_t g_bg_audit_desc[3][20];
 static unsigned g_bg_audit_count;
 static int g_bg_collect;
@@ -1409,8 +1392,8 @@ void d2_bg3_submit(void)
     dd[0]=BL2_BG3; dd[1]=addr; dd[2]=g_fb; dd[3]=FB_W; dd[4]=FB_H;
     dd[6]=FB_STRIDE; dd[7]=g_clear_color; dd[8]=160; dd[16]=320;
     dd[5]=(uint32_t)(g_bg3_field_only ? 1u : 0u) | ((uint32_t)g_bg3_bleed << 8);   /* bit0=只写场地, bit[15:8]=边带 */
-    dd[10] = (uint32_t)(int32_t)(g_bg_uhalf * 65536.0f + 0.5f);   /* 半个像素 = 多少 texel */
-    dd[13] = (uint32_t)(int32_t)(g_bg_vhalf * 65536.0f + 0.5f);
+    dd[10] = (uint32_t)g_bg_uhalf;
+    dd[13] = (uint32_t)g_bg_vhalf;
     push_cmd(dd);
     d2_stats.cmds++; d2_stats.px_bbox+=(long)FB_W*FB_H;
 #endif
@@ -1465,40 +1448,38 @@ uint32_t d2_bg_tile_make(const char* cellname, int a, int lr, int lg, int lb,
     }
 }
 
-void d2_bg_plane_tile(uint32_t tile, float theta_deg, float phx, float phy,
-                      float cell_w, float cell_h, int x0, int y0, int w, int h,
-                      uint32_t key)
+void d2_bg_plane_tile_q(uint32_t tile, int ang, int32_t phxq, int32_t phyq,
+                        int32_t cellwq, int32_t cellhq, int x0, int y0, int w, int h,
+                        uint32_t key)
 {
     static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
-    const float m = 15.0f / 25.0f;           /* z = -10 的透视放大 */
-    const float s_ = D2_PX * m;              /* 世界单位 -> 屏幕像素 */
-    float th = theta_deg * 3.14159265f / 180.0f;
-    float cs = cosf(th), sn = sinf(th);
-    float kx = 64.0f / cell_w, ky = 32.0f / cell_h;      /* texel / 世界单位 */
-    g_bg_uhalf = 0.5f * kx / s_;                        /* 半像素 = 0.5*|grad u| 个 texel */
-    g_bg_vhalf = 0.5f * ky / s_;
-    float m00 =  kx * cs / s_, m01 = -kx * sn / s_;
-    float m10 = -ky * sn / s_, m11 = -ky * cs / s_;
-    /* 反查 u0/v0：u = kx*(wx-phx)，wx = cs*X + sn*Y，X=(sx-320)/s_，Y=(240-sy)/s_
-     * => u0 = u(sx=0,sy=0) = -m00*320 - m01*240 - kx*phx（m01 的符号别写反）；
-     * 目标只画场地子矩形时，再把 u0 平移到 (x0,y0)。 */
-    float u0 = -m00 * 320.0f - m01 * 240.0f - kx * phx + 0.5f + m00 * (float)x0 + m01 * (float)y0;
-    float v0 = -m10 * 320.0f - m11 * 240.0f - ky * phy + 0.5f + m10 * (float)x0 + m11 * (float)y0;
-    dd[0] = BL2_AFFINE;                      /* op7：只有 affine 路径认 wrap */
+    const int32_t s_q = mul16(D2_PX_FIX, 39322);            /* s_ = D2_PX*0.6，Q16 */
+    int32_t cs = d2_cosi(ang), sn = d2_sini(ang);
+    int32_t kx = (int32_t)(((int64_t)64 << 32) / cellwq);   /* 64/cell_w，Q16 */
+    int32_t ky = (int32_t)(((int64_t)32 << 32) / cellhq);   /* 32/cell_h，Q16 */
+    int32_t inv_s = (int32_t)(((int64_t)1 << 32) / s_q);    /* 1/s_，Q16 */
+    int32_t m00, m01, m10, m11, u0, v0;
+    g_bg_uhalf = (int32_t)(((int64_t)kx * 32768) / s_q);
+    g_bg_vhalf = (int32_t)(((int64_t)ky * 32768) / s_q);
+    m00 =  mul16(mul16(kx, cs), inv_s);
+    m01 = -mul16(mul16(kx, sn), inv_s);
+    m10 = -mul16(mul16(ky, sn), inv_s);
+    m11 = -mul16(mul16(ky, cs), inv_s);
+    u0 = mul16(m00, -(320 << 16)) + mul16(m01, -(240 << 16)) - mul16(kx, phxq) + 32768
+       + mul16(m00, x0 << 16) + mul16(m01, y0 << 16);
+    v0 = mul16(m10, -(320 << 16)) + mul16(m11, -(240 << 16)) - mul16(ky, phyq) + 32768
+       + mul16(m10, x0 << 16) + mul16(m11, y0 << 16);
+    dd[0] = BL2_AFFINE;
     dd[1] = tile;
     dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
     dd[3] = (uint32_t)w; dd[4] = (uint32_t)h;
-    dd[5] = 64u * 4u; dd[6] = FB_STRIDE;     /* ss >= sw*4：tile 行紧排 */
-    dd[7] = 0; dd[8] = key; dd[9] = 255u;   /* key 由调用者给：底层传"不可出现的颜色"=整屏覆盖 */
-    dd[10] = (uint32_t)(int32_t)lrintf(m00 * 65536.0f);
-    dd[11] = (uint32_t)(int32_t)lrintf(m01 * 65536.0f);
-    dd[12] = (uint32_t)(int32_t)lrintf(m10 * 65536.0f);
-    dd[13] = (uint32_t)(int32_t)lrintf(m11 * 65536.0f);
-    dd[14] = (uint32_t)(int32_t)lrintf(u0 * 65536.0f);
-    dd[15] = (uint32_t)(int32_t)lrintf(v0 * 65536.0f);
+    dd[5] = 64u * 4u; dd[6] = FB_STRIDE;
+    dd[7] = 0; dd[8] = key; dd[9] = 255u;
+    dd[10] = (uint32_t)m00; dd[11] = (uint32_t)m01;
+    dd[12] = (uint32_t)m10; dd[13] = (uint32_t)m11;
+    dd[14] = (uint32_t)u0;  dd[15] = (uint32_t)v0;
     dd[16] = 64u; dd[17] = 32u;
-    dd[18] = AF_BLEND;                       /* 被 flags bit1 覆盖成 KEY，占位过校验 */
-    dd[19] = 1u | 2u;                        /* bit0 = wrap（平铺），bit1 = 带 key 的只写层 */
+    dd[18] = AF_BLEND; dd[19] = 1u | 2u;
     memcpy(g_bg_audit_desc[g_bg_audit_count++ % 3], dd, sizeof(dd));
     if(g_bg_collect) return;
     push_cmd(dd);

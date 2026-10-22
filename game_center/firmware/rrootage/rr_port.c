@@ -17,7 +17,6 @@
 int g_probe_noang, g_probe_seq, g_probe_draw, g_probe_noread, g_probe_nostore;
 int g_probe_nodiv1, g_probe_nodiv2;
 int g_probe_samecell;
-float g_probe_scale = 1.0f;
 uint32_t g_probe_t_fill, g_probe_t_emit, g_probe_t_deg, g_probe_t_degn, g_probe_t_mw;
 uint32_t g_probe_nfill, g_probe_nfall;
 uint32_t g_probe_t_commit, g_probe_t_commitn, g_probe_t_slot, g_probe_t_slotn;

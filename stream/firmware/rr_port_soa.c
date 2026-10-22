@@ -18,7 +18,6 @@
 int g_probe_noang, g_probe_seq, g_probe_draw, g_probe_noread, g_probe_nostore;
 int g_probe_nodiv1, g_probe_nodiv2;
 int g_probe_samecell;
-float g_probe_scale = 1.0f;
 uint32_t g_probe_t_fill, g_probe_t_emit, g_probe_t_deg, g_probe_t_degn, g_probe_t_mw;
 uint32_t g_probe_nfill, g_probe_nfall;
 uint32_t g_probe_t_commit, g_probe_t_commitn, g_probe_t_slot, g_probe_t_slotn;
@@ -30,6 +29,9 @@ uint32_t g_hud_fps_x10 = 600u; /* 3 帧平滑后的 fps*10 */
 /* dump 调试：g_frame_no 每帧自增（确定性，用于两条构建按帧号对齐）；'z' 置 g_dump_req 让下一次绘制打印全部弹的字段 */
 uint32_t g_frame_no = 0u; uint32_t g_dump_req = 0u;uint32_t g_agg_n = 0u; int32_t g_agg[8] = {0,0,0,0,0,0,0,0};
 uint32_t g_logic_no = 0u;
+/* 归因探针（临时）：把 boss / HUD 的绘制整段跳过，用来把"真工作量"与
+   "帧末等引擎"分开。段计时谁在帧末提交换谁就大，不分离就会误判。 */
+int g_rr_skip_boss = 0, g_rr_skip_hud = 0;
 
 
 Blit2 blit2;
@@ -218,6 +220,9 @@ void rr_diag_key(char c){
     case 'i': g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); break;
     case 'h': g_hud_show ^= 1u; rr_printf("[rr] hud=%u\n", g_hud_show); break;
     case 'z': { extern uint32_t g_dump_req; g_dump_req=1u; } break;   /* dump 本帧所有已绘制弹 */
+    /* 归因：';' 跳过 boss 绘制、'.' 跳过 HUD 绘制（只用于 A/B） */
+    case ';': g_rr_skip_boss ^= 1; rr_printf("[rr] skip_boss=%d\n", g_rr_skip_boss); break;
+    case '.': g_rr_skip_hud ^= 1; rr_printf("[rr] skip_hud=%d\n", g_rr_skip_hud); break;
     case 'y': rr_bench_stop(); break;
 #ifdef RR_SOA
 #endif
@@ -410,28 +415,28 @@ static void rr_pushbench(void){
     /* 爆炸帧的碎片路径：一次 d2_frag 的完整成本（几何+包围盒+描述符构造，
        不含引擎提交）。同时给出只算几何（stage=1）的对照。 */
     {
-        extern void d2_frag(float,float,float,float,int,int,int,int,int,int,int,int);
+        extern void d2_frag_q(int32_t,int32_t,int32_t,int32_t,int,int,int,int,int);
         extern uint32_t g_n_qd;
         uint32_t t0,t1;int nop=rr_diag_nopush;
         rr_diag_nopush=1;
         t0=tick();
-        for(int i=0;i<2000;i++)d2_frag((float)((i&255)-128),(float)((i&127)-64),0.0f,0.25f,
-                                       255,255,255,255,(i*7)&1023,0,0,i&1);
+        for(int i=0;i<2000;i++)d2_frag_q(((i&255)-128)<<16,((i&127)-64)<<16,0,16384,
+                                         255,(i*7)&1023,0,0,i&1);
         t1=tick();
         rr_printf("[rr] bench d2_frag(cull) %u ticks/op\n",(t1-t0)/2000u);
         {   /* 屏内坐标：真正走完线段几何 + 包围盒 + 描述符构造 */
             int c0=d2_cmd_count();
             t0=tick();
-            for(int i=0;i<2000;i++)d2_frag((float)((i%17)-8)*0.5f,(float)((i%13)-6)*0.5f,0.0f,
-                                           0.25f,255,255,255,255,(i*7)&1023,0,0,i&1);
+            for(int i=0;i<2000;i++)d2_frag_q(((i%17)-8)*32768,((i%13)-6)*32768,0,16384,
+                                             255,(i*7)&1023,0,0,i&1);
             t1=tick();
             rr_printf("[rr] bench d2_frag(onscreen) %u ticks/op cmds=%d\n",
                       (t1-t0)/2000u,d2_cmd_count()-c0);
         }
         rr_diag_stage=1;
         t0=tick();
-        for(int i=0;i<2000;i++)d2_frag((float)((i&255)-128),(float)((i&127)-64),0.0f,0.25f,
-                                       255,255,255,255,(i*7)&1023,0,0,i&1);
+        for(int i=0;i<2000;i++)d2_frag_q(((i&255)-128)<<16,((i&127)-64)<<16,0,16384,
+                                         255,(i*7)&1023,0,0,i&1);
         t1=tick();
         rr_printf("[rr] bench d2_frag(maponly) %u ticks/op\n",(t1-t0)/2000u);
         rr_diag_stage=0;rr_diag_nopush=nop;
