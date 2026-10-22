@@ -67,25 +67,7 @@ static void rr_vformat(Sink* s, const char* fmt, va_list ap)
             break;
         case 'c': sk_put(s, (char)va_arg(ap, int)); break;
         case 's': { const char* p = va_arg(ap, const char*); sk_str(s, p ? p : "(null)"); break; }
-        case 'f': {
-            double d = va_arg(ap, double);
-            long long ip = (long long)d;
-            long long fp, lim = 1;
-            int k, nd = 0;
-            char digs[12];
-            for (k = 0; k < dec && k < 9; k++) lim *= 10;
-            fp = (long long)((d - (double)ip) * (double)lim + (d < 0 ? -0.5 : 0.5));
-            if (fp < 0) fp = -fp;
-            if (ip == 0 && d < 0) sk_put(s, '-');
-            sk_int(s, ip, width, zero ? '0' : ' ');
-            if (dec > 0) {
-                sk_put(s, '.');
-                for (k = 0; k < dec; k++) { digs[nd++] = (char)('0' + (int)(fp % 10)); fp /= 10; }
-                while (nd < dec) digs[nd++] = '0';
-                for (k = nd - 1; k >= 0; k--) sk_put(s, digs[k]);
-            }
-            break;
-        }
+        case 'f': break;   /* 方案 C：去掉浮点格式化（去 D 后不能触发软双） */
         case '%': sk_put(s, '%'); break;
         case 0: return;
         default: sk_put(s, '%'); sk_put(s, *fmt); break;

@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 07:35（定时任务轮次）
+更新：2026-10-22 08:40（用户交互轮次）
 阶段：M4 — SoC 去 D 评估（进行中）
-下一动作：F-only 仍超 12.8 KB——是 newlib `printf` 的 `%f` 浮点格式化
-被整体链接（host `rr_game_main`/`dump_shape` 仍带 `%f`）。先清 host 打印再测。
+下一动作：F-only 仍超 8.7 KB——自定义 `rr_printf` 的 `%f` 已删（回收 4 KB），
+剩余是 host `rr_game_main`/`dump_shape` 的 double 与 `Q(0.x)` 常量。继续清。
 
 ## 已完成
 
@@ -126,6 +126,12 @@
     说明 `%f` 不是主要来源，而是 newlib `printf` 的浮点格式化被整体拉进来；
     host 侧 `rr_game_main`/`dump_shape` 的 `%.17g` 仍让这个路径可达；
   - settings 已恢复 `FPEXT=1`。
+- M4 第五片：自定义 `%f` 删除
+  - `rr_format.c` 的 `case 'f'`（double 格式化）删除——板端的 `printf`/`snprintf`/
+    `fprintf` 都映射到自定义实现，这就是 F-only 下软双精度的入口；
+  - D 版构建通过；F-only 从超 12.8 KB 降到 **8.7 KB**（回收约 4 KB），仍未过；
+  - 剩余 double：host `rr_game_main` 的 `double bs[3]`/`g_sec_us`/`printf((double))`、
+    `dump_shape` 的 `%.17g`、`Q(0.x)` 常量、`Q` 的 double 形参。
 
 ## 待用户验证
 
