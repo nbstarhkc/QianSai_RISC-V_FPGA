@@ -1,6 +1,6 @@
 # RISC-V / FPGA 幸存者游戏
 
-2026-10-23 软件阶段：fonly-base 全五游戏镜像已用 RR_SOFTFLOAT=1 构建，app/boot ELF零软浮点入口与零F指令（含启动guard），应用4,950,180 B。真实函数对拍、量化误差与未完成板测见 docs/plan-c/STATE.md 顶部；本轮未烧录、未改RTL，后续由主agent接无FPU SoC。
+2026-10-23：全五游戏应用与 boot 已通过零浮点门禁；官方无 FPU 的 RV32IM SoC 已完成综合、布局布线与烧写。XLR 52,095/60,800，RAM 239/256，DSP 56，core setup +0.716ns。Flash 配置和应用均独立逐字节回读一致，五游戏操作及退出重入回归全部 PASS。物理冷启动、完整视觉观感与固定场景性能 A/B 仍待验收；完整证据见 docs/plan-c/STATE.md 顶部。
 
 
 逐文件职责地图见 [docs/file-index.md](docs/file-index.md)（每文件一行 FRAS 索引：F 职责 / R 连读 / A 契约 / S 约束）。

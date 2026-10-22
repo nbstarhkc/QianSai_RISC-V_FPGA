@@ -1,5 +1,17 @@
 # 方案 C 状态板
 
+## RV32IM 无 FPU 上板收官（2026-10-23）
+
+- 当前基线软件提交 `7e51bd1`。活动 `ip/soc` 与 `logs/rr_soc_rv32im/ip/soc` 的官方候选配置及主要网表逐字节一致，FPU=0、FPEXT=0；`soc.v` 无 system_fpu/FpuPlugin。保留已有 CFU/缓存/外设，不手编网表。
+- 经 `tmp/build_rv32im_resume.cmd` 重建 SoA 应用与 boot（--init），再跑完整 ELF 零浮点审计，通过后综合。注意 setup.bat 的 PYTHONHOME 不可给 Python38 使用：宿主步骤清除 PYTHONHOME/PYTHONPATH，调用 Efinity efx_run 前恢复 PYTHONHOME=D:/Efinity/2026.1/python311。Git Bash 启动 cmd 必须 MSYS_NO_PATHCONV=1。
+- `tmp/rv32im_full_build.log`：map/interface/pnr/pgm 全 PASS。XLR 52,095/60,800，Memory 239/256，DSP 56/160；对 F-only 的 56,026/245/62 分别减少 3,931 XLR、6 RAM、6 DSP。核心 100MHz setup +0.716ns、hold +0.007ns；所有报告时钟 setup/hold 为正。VERI-2561 的 27 条均在既有 DDR 控制器文件，无新 SoC/绘制通路隐式网。
+- 应用 payload 4,950,180 B，SHA256 `7fb530403184405981da6a469badfdc11d75ddb61ba520f0870ddca18433e33d`；app.flash.bin 4,950,212 B，SHA256 `6c9befefefa197bab8dedee362852c54488dea0610e6396b4d533f606a8f95c7`。blit/boot 浮点指令与软浮点入口均 0。
+- 位流 outflow/riscv_hdmi.bit 2,988,024 B，SHA256 `170de596f65278a3821ef71c1c287976e297bad7a0a393454e14ed0848942d6c`；Flash 配置解码载荷 996,028 B，SHA256 `1296b39c3e282efd3fe43374b39a347986bc3eee7a91bf904072d47bbc9f2e1e`。
+- 用户已明确授权本轮配置+应用烧写。`flash_image.py --configuration` 成功：应用 0x200000、配置 0x0 分别独立逐字节回读一致，游戏 FPGA JTAG 恢复。日志 `logs/flash_20261023_024330`、`tmp/rv32im_flash.log`。
+- COM11 五游戏回归：shmup 移动/开火，qb 按键/暂停恢复，ecs 移动，rrootage 移动/开火/松键/五模式循环，kit 移动/暂停恢复；五款退出重入全部 PASS，最终回大厅且串口释放。证据 `logs/rv32im_games_retry_20261023.{json,uart.log}`、`tmp/rv32im_games_retry.log`。首次脚本仍期待四模式 `(1,2,3,0)`，在合法 mode=4 失败；已只修测试为 `(1,2,3,4,0)`，完整重跑通过，没有改游戏行为。
+- 已完成：软件整数化、全镜像零浮点门禁、官方无FPU SoC 接入、位流构建、Flash 双区回读、五款功能回归。未完成：物理断电冷启动（只能用户操作），完整视觉观感确认和固定场景性能 A/B；不能据功能回归声称帧率无回退。性能/元素前端后续路线不属于本轮已验收成果。仅本地提交，不推远端。
+
+
 ## 软件整数化收官（2026-10-23，未烧录、未改RTL）
 
 用户已确认7a68f14翼板修复成功；下方原烧录记录完整保留，其“待用户确认”属于历史状态。

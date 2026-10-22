@@ -1,6 +1,6 @@
 # riscv_hdmi：操作约定与当前状态
 
-2026-10-23 软件阶段：fonly-base 全五游戏镜像已用 RR_SOFTFLOAT=1 构建，app/boot ELF零软浮点入口与零F指令（含启动guard），应用4,950,180 B。真实函数对拍、量化误差与未完成板测见 docs/plan-c/STATE.md 顶部；本轮未烧录、未改RTL，后续由主agent接无FPU SoC。
+2026-10-23 无FPU阶段完成：官方 RV32IM SoC 已接入，map/interface/pnr/pgm 全 PASS，XLR 52,095/60,800、RAM 239/256、DSP 56，core setup +0.716ns。配置与应用已烧写且独立逐字节回读一致（logs/flash_20261023_024330）；COM11 五游戏移动/操作/退出重入全部 PASS（logs/rv32im_games_retry_20261023.json），测试已覆盖 rRootage 五模式。应用+boot 零浮点门禁通过，应用4,950,180 B。物理冷启动、完整视觉观感及固定场景性能A/B尚未验收；证据与哈希见 docs/plan-c/STATE.md 顶部。
 
 
 更新：2026-10-21 main 合入 bench demo 并通过板上全矩阵：`firmware/bench.c` 可从大厅键盘 `6` 或 START×3 进入；扫描后按 `m` 跑 4 块数 × 5 尺寸 × 固定/随机 = **40 格**。main 仍是 **64 槽环 + 32 位引擎**，bench 的 256 槽/64 位 w2 引擎和 `blit_fill_list` 未合（64 槽下批量会等满环，已改回逐条提交）。main 位流 `8f6af478…`（XLR 48,462/60,800、mem 238/256、core setup +0.079 ns），应用 4,950,156 B；40 格全部 `chk=0`/underflow 0。数据见 `docs/bench-main-20261021.md`、`logs/main_demo_matrix.json`。main 同时含 2026-10-21 审计修复（手柄断链清轴、无 VALID 不排震动、lightning spans、测试台/测试修复）。未写 Flash。

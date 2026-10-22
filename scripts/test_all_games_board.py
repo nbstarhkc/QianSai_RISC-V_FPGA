@@ -170,7 +170,7 @@ def main():
                 assert stopped1['x']==stopped2['x'],(stopped1,stopped2)
                 board.tap('t')
                 modes=[]
-                for expected in (1,2,3,0):
+                for expected in (1,2,3,4,0):
                     board.tap('k');sample=rr_sample()
                     assert sample['mode']==expected and sample['status']==0,sample
                     modes.append(sample['mode'])
