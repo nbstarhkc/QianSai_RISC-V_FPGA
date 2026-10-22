@@ -573,3 +573,29 @@ FD 文档值（10-21，同一场景 16×16）：1000 颗 58 fps、2000 颗 43 fp
 **下一动作**：给 `draw_boss_engine` 加一次性的跳过 A/B（临时诊断键），同时读
 `[RREV1] busy`，把 boss 段的"真工作量 / 等待"分开；HUD 同样处理。
 先分离，再改代码 —— 不再拿被污染的段数字当目标。
+
+## 去浮点第 1 步：HUD 点阵字（2026-10-22 20:55，已上板）
+
+口径更新（用户）：**能仿真的不上板；上板用最省的方式（只烧 app，不带 --configuration）**。
+
+做法：`scripts/gen_letter_int.py` 把原版 `letterdata.h` 的 float 字形表换成十进制定点
+（坐标 ×100、笔画 ×10000，×0.66/×0.6 在生成期乘好），`letter_sim.c` 全整数，
+`draw2_sim.c` 拆出 `d2_box_core` 给 `d2_box`/`d2_box_i` 共用。
+
+等价性（仿真，不上板）：`scripts/check_letter_int.py` 对
+42 字形 × 笔画 × ltSize(2..20) × 4 方向 = **13,832 组**比对 float32 路径 → **0 处不同**。
+关键坑：Q16 定点会让 `1.15*20=23` 变成 22（Q16 表示误差 + float32 乘积舍入回 23.0），
+改用十进制定点后逐位一致。
+
+软浮点：`letter_sim.c` 在 `-mabi=ilp32` 下 **0 个** `__mulsf3/__addsf3/__floatsisf`。
+提交 `a78be61`；镜像 `Built 4971148`，app 4,971,180 B 已烧并回读一致。
+
+## 去浮点路线（后续按此顺序，每步都有仿真门禁）
+
+| 文件 | 软浮点调用点 | 主要来源 | 门禁 |
+|---|---:|---|---|
+| `letter_sim.c` | 79 → **0** | 字形表 + 常数乘法 | ✅ 13,832 组 0 差异 |
+| `draw2_sim.c` | 272 | `w2sx/w2sy` 浮点映射、`d2_square` 8 次/调用、`emit_cell` 矩阵 | 主机 A/B（float vs Q16，允许 ±1px 并逐项列出） |
+| `frame_sim.c` | 137 | boss 几何、背景、`SEC/SECU` 的 double、`QD` | 同上 |
+| `foe_sim.c` | 58 | `foe_f_sqrt` 的 double、`rr_wide` 兜底 | 整数开方 vs double，误差 <1e-12 |
+| 大厅/其它 | ~90 | 各游戏 | 冒烟 |
