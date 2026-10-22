@@ -87,7 +87,7 @@ static void init_stage_state(int stg)
     else stageSeed = stg * 10357 + 5449 + mode * 947;
     for (i = 0; i < rn; i++) { rb += RANK_UP_BASE; rank += rb; }
     if (stg >= STAGE_NUM || stg < 0) rank = 0;
-    stageRank = Q(rank);
+    stageRank = (fix_t)rank << FIX_SHIFT;
 }
 
 /* ---- 翼板（boss.cc: drawBossWing -> drawSquare；世界坐标，z 带透视）----
@@ -745,7 +745,6 @@ static void rr_init_title(void)
 int rr_game_main(void)
 {
     int tick, i;
-    double bs[3] = { 0.4, 0.36, 0.3 };
 
     blit2_init();
 #ifndef RR_BUILD_ID
@@ -774,7 +773,7 @@ int rr_game_main(void)
     player_init(mode);
     initShots();
     g_foe_ship_hit = player_foe_hit;
-    for (i = 0; i < 3; i++) baseSize[i] = Q(bs[i]);
+    baseSize[0] = Qd(4, 10); baseSize[1] = Qd(36, 100); baseSize[2] = Qd(3, 10);
     init_stage_state(RR_STAGE);
     rr_printf("[rr] title screen\n");
     title_grid_init();
@@ -1439,8 +1438,7 @@ int main(int argc, char** argv)
     player_init(mode);
     initShots();
     g_foe_ship_hit = shots_foe_hit;
-    { double bs[3] = { 0.4, 0.36, 0.3 };
-      for (i = 0; i < 3; i++) baseSize[i] = Q(bs[i]); }
+    { baseSize[0] = Qd(4, 10); baseSize[1] = Qd(36, 100); baseSize[2] = Qd(3, 10); }
     init_stage_state(startStage);
     createBoss(stageSeed, stageRank, startStage / SAME_RANK_STAGE_NUM);
 

@@ -185,6 +185,7 @@ static int allLmtOn = 0;
 static int bossDstBaseTime;
 
 /* num/den 的 Q16.48（向零截断），128 位中间值；替代原来的 double 转换。 */
+static fix_t Q(double v) { return (fix_t)(v * 281474976710656.0); }   /* 2^48 */
 static fix_t Qd(int64_t num, int64_t den)
 {
     int neg;
@@ -198,7 +199,6 @@ static fix_t Qd(int64_t num, int64_t den)
     q = rr_u128_div64(n, ud, 0);
     return (fix_t)(neg ? -(int64_t)q : (int64_t)q);
 }
-static fix_t Q(double v) { return (fix_t)(v * 281474976710656.0); }   /* 2^48 */
 
 /* ---------------- 形状生成（boss.cc） ---------------- */
 static void setBatteryGroupPos(BatteryGroup* right, BatteryGroup* left, int cx, int cy)
@@ -378,17 +378,17 @@ static void setAttackIndex(Attack* at, int center)
 
 static void setAttackRank(Attack* at, fix_t rank)
 {
-    if (rank <= Q(0.3)) {
+    if (rank <= Qd(3,10)) {
         at->rank = rank;
         at->morphCnt = 0;
         at->speedRank = FIX_ONE;
     } else {
         at->rank = bml_f_mul(rank, Qd(90 + randN(38), 256));
-        if (at->rank > Q(0.8)) {
-            at->rank = bml_f_mul(Q(0.2), Qd(randN(8) + 1, 8)) + Q(0.8);
+        if (at->rank > Qd(8,10)) {
+            at->rank = bml_f_mul(Qd(2,10), Qd(randN(8) + 1, 8)) + Qd(8,10);
         }
         {
-            fix_t r2 = bml_f_div(rank, at->rank + Q(2));
+            fix_t r2 = bml_f_div(rank, at->rank + ((fix_t)2 << FIX_SHIFT));
             if (mode == IKA_MODE) {
                 at->speedRank = bml_f_mul(foe_f_sqrt(r2), Qd(randN(80) + 256, 256));
             } else if (mode == GW_MODE) {
@@ -397,12 +397,12 @@ static void setAttackRank(Attack* at, fix_t rank)
                 at->speedRank = bml_f_mul(foe_f_sqrt(r2), Qd(randN(128) + 192, 256));
             }
         }
-        if (at->speedRank < Q(0.8)) at->speedRank = Q(0.8);
+        if (at->speedRank < Qd(8,10)) at->speedRank = Qd(8,10);
         at->morphRank = bml_f_div(rank, at->speedRank);
         at->morphCnt = 0;
         while (at->morphRank > FIX_ONE) {
             at->morphCnt++;
-            at->morphRank = bml_f_div(at->morphRank, Q(3));
+            at->morphRank = bml_f_div(at->morphRank, ((fix_t)3 << FIX_SHIFT));
         }
     }
     at->morphType = -1;
@@ -420,22 +420,22 @@ static void setAttackRank(Attack* at, fix_t rank)
             at->morphIdx[0] = randN(g_barrage_num[PSY_MORPH_BARRAGE]);
             break;
         }
-        at->morphRank = Q(0.5) + Q(0.1) * randN(6);
+        at->morphRank = Qd(5,10) + Qd(1,10) * randN(6);
     }
     switch (mode) {
     case NORMAL_MODE:
-        at->morphRank = bml_f_mul(at->morphRank, Q(0.7));
-        at->speedRank = bml_f_mul(at->speedRank, Q(0.8));
+        at->morphRank = bml_f_mul(at->morphRank, Qd(7,10));
+        at->speedRank = bml_f_mul(at->speedRank, Qd(8,10));
         break;
     case PSY_MODE:
-        at->speedRank = bml_f_mul(at->speedRank, Q(0.72));
+        at->speedRank = bml_f_mul(at->speedRank, Qd(72,100));
         break;
     case IKA_MODE:
-        at->morphRank = bml_f_mul(at->morphRank, Q(0.8));
-        at->speedRank = bml_f_mul(at->speedRank, Q(0.77));
+        at->morphRank = bml_f_mul(at->morphRank, Qd(8,10));
+        at->speedRank = bml_f_mul(at->speedRank, Qd(77,100));
         break;
     case GW_MODE:
-        at->speedRank = bml_f_mul(at->speedRank, Q(0.8));
+        at->speedRank = bml_f_mul(at->speedRank, Qd(8,10));
         break;
     }
 }
@@ -564,7 +564,7 @@ void createBoss(int seed, fix_t rank, int round)
     for (j = 0; j < boss.patternNum; j++) {
         tr = rank;
         if (j == 0) {
-            tr = bml_f_mul(tr, Q(1.2));
+            tr = bml_f_mul(tr, Qd(12, 10));
             vbgn = 1 + bgn / 2;
         } else {
             switch (randN(6)) {
@@ -584,7 +584,7 @@ void createBoss(int seed, fix_t rank, int round)
         for (i = 0; i < bgn; i++) {
             if (tr > 0 && vbg[i]) {
                 int rnd = randN((int)(bml_f_to_int(sra * 256) + 1));
-                sr = bml_f_div((fix_t)((fix_t)rnd << FIX_SHIFT), Q(256)) + bml_f_div(sra, Q(2));
+                sr = bml_f_div((fix_t)((fix_t)rnd << FIX_SHIFT), ((fix_t)256 << FIX_SHIFT)) + bml_f_div(sra, ((fix_t)2 << FIX_SHIFT));
                 if (sr > tr) sr = tr;
                 bn = boss.batteryGroup[i * 2].batteryNum;
                 tr -= sr;
@@ -675,9 +675,9 @@ static void addBossTreeFrag(BossTree* bt)
         oy = -(int)((bt->y[i + 1] - bt->y[i]) >> 40);
         dst = get_distance(ox, oy);
         deg = get_deg(ox, oy);
-        frag_add_boss(bml_f_div(bt->x[i + 1] + bt->x[i], Q(2)) + x,
-                      bml_f_div(-(bt->y[i + 1] + bt->y[i]), Q(2)) + y,
-                      bml_f_div(bt->z[i + 1] + bt->z[i], Q(2)),
+        frag_add_boss(bml_f_div(bt->x[i + 1] + bt->x[i], ((fix_t)2 << FIX_SHIFT)) + x,
+                      bml_f_div(-(bt->y[i + 1] + bt->y[i]), ((fix_t)2 << FIX_SHIFT)) + y,
+                      bml_f_div(bt->z[i + 1] + bt->z[i], ((fix_t)2 << FIX_SHIFT)),
                       (fix_t)dst * (FIX_ONE / 512), deg);
     }
     for (i = 0; i < bt->epNum; i++) {
@@ -685,9 +685,9 @@ static void addBossTreeFrag(BossTree* bt)
         oy = -(int)((bt->ey[i] - bt->y[bpn]) >> 40);
         dst = get_distance(ox, oy);
         deg = get_deg(ox, oy);
-        frag_add_boss(bml_f_div(bt->ex[i] + bt->x[bpn], Q(2)) + x,
-                      bml_f_div(-(bt->ey[i] + bt->y[bpn]), Q(2)) + y,
-                      bml_f_div(bt->ez[i] + bt->z[bpn], Q(2)),
+        frag_add_boss(bml_f_div(bt->ex[i] + bt->x[bpn], ((fix_t)2 << FIX_SHIFT)) + x,
+                      bml_f_div(-(bt->ey[i] + bt->y[bpn]), ((fix_t)2 << FIX_SHIFT)) + y,
+                      bml_f_div(bt->ez[i] + bt->z[bpn], ((fix_t)2 << FIX_SHIFT)),
                       (fix_t)dst * (FIX_ONE / 512), deg);
     }
 }
@@ -752,9 +752,9 @@ void boss_damage(int dmg)
     if (tn < boss.batteryGroupNum) {
         bt = &bossShape.tree[tn];
         pn = randN(bt->posNum);
-        bt->wing[pn].size = bml_f_mul(bt->wing[pn].size, Q(0.996));
+        bt->wing[pn].size = bml_f_mul(bt->wing[pn].size, Qd(996,1000));
         bn = randN(boss.batteryGroup[tn].batteryNum);
-        bt->eWing[bn].size = bml_f_mul(bt->eWing[bn].size, Q(0.996));
+        bt->eWing[bn].size = bml_f_mul(bt->eWing[bn].size, Qd(996,1000));
     }
     boss.shield -= dmg;
     boss.damaged = 1;
@@ -983,9 +983,9 @@ void moveBoss(void)
         for (i = 0; i < boss.batteryGroupNum; i++) {
             BossTree* bt = &bossShape.tree[i];
             for (j = 0; j < bt->posNum; j++)
-                bt->wing[j].size = bml_f_mul(bt->wing[j].size, Q(0.99));
+                bt->wing[j].size = bml_f_mul(bt->wing[j].size, Qd(99,100));
             for (j = 0; j < boss.batteryGroup[i].batteryNum; j++)
-                bt->eWing[j].size = bml_f_mul(bt->eWing[j].size, Q(0.985));
+                bt->eWing[j].size = bml_f_mul(bt->eWing[j].size, Qd(985,1000));
         }
         if (boss.stateCnt <= 0) {
             int bs;
@@ -1026,7 +1026,7 @@ void moveBoss(void)
             int per = BOSS_PATTERN_CHANGE_CNT / (bpn + 1);
             int crBpl = per ? 255 - (boss.stateCnt % per * 256) / per : 0;
             if (crBpn == bpn) {
-                fix_t div = (boss.state == CREATING) ? Q(255.0) : Q(128.0);
+                fix_t div = (boss.state == CREATING) ? ((fix_t)255 << FIX_SHIFT) : ((fix_t)128 << FIX_SHIFT);
                 fix_t sz = bml_f_div((fix_t)((fix_t)crBpl << FIX_SHIFT), div);
                 for (j = 0; j < bt->posNum; j++) bt->wing[j].size = sz;
                 for (j = 0; j < bt->epNum; j++) bt->eWing[j].size = sz;
@@ -1096,7 +1096,7 @@ int main(int argc, char** argv)
         char path[512];
         int b;
         round_ = atoi(argv[2]);
-        rank = Q(atof(argv[3]));
+        rank = Qd((int64_t)(atof(argv[3]) * 10000.0), 10000);
         frames = atoi(argv[4]);
         frames_arg = frames;
         seed = (argc > 5) ? atoi(argv[5]) : 1;
@@ -1146,11 +1146,7 @@ int main(int argc, char** argv)
     frag_init();
     player_init(mode);
     if (getenv("BOSS_DEBUG")) fprintf(stderr, "[dbg] tables+foes ready");
-    for (i = 0; i < 3; i++) {
-        /* baseSize[] = {0.4, 0.36, 0.3}（boss.cc 的 static float baseSize[]） */
-        double bs[3] = { 0.4, 0.36, 0.3 };
-        baseSize[i] = Q(bs[i]);
-    }
+    baseSize[0] = Qd(4, 10); baseSize[1] = Qd(36, 100); baseSize[2] = Qd(3, 10);
 
     boss.x = BOSS_INITIAL_X; boss.y = BOSS_INITIAL_Y;
     boss.d = 0;

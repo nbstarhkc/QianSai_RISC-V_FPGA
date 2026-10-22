@@ -1,9 +1,9 @@
 # 方案 C 状态板
 
-更新：2026-10-22 08:40（用户交互轮次）
+更新：2026-10-22 09:20（用户交互轮次）
 阶段：M4 — SoC 去 D 评估（进行中）
-下一动作：F-only 仍超 8.7 KB——自定义 `rr_printf` 的 `%f` 已删（回收 4 KB），
-剩余是 host `rr_game_main`/`dump_shape` 的 double 与 `Q(0.x)` 常量。继续清。
+下一动作：F-only 稳定停在 8.7 KB，是 libgcc 软双精度（`Q(1.2)`/`atof`、
+`g_sec_us`、`dump_shape` 的 `%.17g` 仍可达）。继续孤立这些调用点。
 
 ## 已完成
 
@@ -132,6 +132,14 @@
   - D 版构建通过；F-only 从超 12.8 KB 降到 **8.7 KB**（回收约 4 KB），仍未过；
   - 剩余 double：host `rr_game_main` 的 `double bs[3]`/`g_sec_us`/`printf((double))`、
     `dump_shape` 的 `%.17g`、`Q(0.x)` 常量、`Q` 的 double 形参。
+- M4 第六片：Boss/帧的 double 常量清整
+  - Boss 的 `Q(0.3/0.8/0.2/0.5/0.1/0.7/0.72/0.77/0.996/0.99/0.985/255/128)`
+    全部换 `Qd`/移位；帧的 `double bs[3]` 与 `Q(bs[i])` 换成 `Qd`；Boss 渲染的
+    `Q(boss.x/y)` 也换 `Qd`；
+  - 残余 `Q(2/3/256/1.2)` 保留小 `Q`（编译期折成常量），host 的 `Q(atof)`
+    仍是运行期 double，但只在 host main 里；
+  - D 版构建通过；F-only 仍超 **8,704 B**，且不再随这些调用点变化——说明 8.7 KB
+    是 libgcc 软双精度本身（`__adddf3` 等）被某条可达路径拉入。
 
 ## 待用户验证
 
