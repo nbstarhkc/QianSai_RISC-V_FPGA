@@ -885,14 +885,14 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
     ic = mul16(uxf, invkf); id = mul16(uyf, invkf);
 #define SEG_CORNER(UX, UY) do {                                   \
         ux = (UX); uy = (UY);                                     \
-        px = cx + (int)(((int32_t)a * ux + (int32_t)b * uy) >> 16);   \
-        py = cy + (int)(((int32_t)cc * ux + (int32_t)d * uy) >> 16);  \
+        px = cx + (int)(((int64_t)a * ux + (int64_t)b * uy) >> 16);   \
+        py = cy + (int)(((int64_t)cc * ux + (int64_t)d * uy) >> 16);  \
         if (px < x0f) x0f = px; if (px > x1f2) x1f2 = px;         \
         if (py < y0f) y0f = py; if (py > y1f2) y1f2 = py;         \
     } while (0)
     ux = -c->ax;       uy = -c->ay;
-    px = cx + (int)(((int32_t)a * ux + (int32_t)b * uy) >> 16);
-    py = cy + (int)(((int32_t)cc * ux + (int32_t)d * uy) >> 16);
+    px = cx + (int)(((int64_t)a * ux + (int64_t)b * uy) >> 16);
+    py = cy + (int)(((int64_t)cc * ux + (int64_t)d * uy) >> 16);
     x0f = x1f2 = px; y0f = y1f2 = py;
     SEG_CORNER(c->w - c->ax, -c->ay);
     SEG_CORNER(c->w - c->ax, c->h - c->ay);
@@ -912,8 +912,8 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) { g_seg_rej++; return; }
     g_n_ec++; g_seg_in++;
     {   /* 直接提交：碎片/线段路径每帧几百条，省掉描述符往返最值钱 */
-        int32_t u0f=(int32_t)((int32_t)ia * (x0 - cx) + (int32_t)ib * (y0 - cy) + ((int32_t)c->ax * 65536) + 32768);
-        int32_t v0f=(int32_t)((int32_t)ic * (x0 - cx) + (int32_t)id * (y0 - cy) + ((int32_t)c->ay * 65536) + 32768);
+        int32_t u0f=(int32_t)((int64_t)ia * (x0 - cx) + (int64_t)ib * (y0 - cy) + ((int32_t)c->ax * 65536) + 32768);
+        int32_t v0f=(int32_t)((int64_t)ic * (x0 - cx) + (int64_t)id * (y0 - cy) + ((int32_t)c->ay * 65536) + 32768);
         if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
                             (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
                             ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
@@ -1042,7 +1042,7 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
     int ux[4], uy[4], px[4], py[4];
     int i, bx0, by0, bx1, by1, x0, y0, bw, bh;
     int x0i = (int)((x0f + 32768) >> 16), y0i = (int)((y0f + 32768) >> 16);
-    detf = (int32_t)(((int32_t)axf * byf - (int32_t)bxf * ayf) >> 16);
+    detf = (int32_t)(((int64_t)axf * byf - (int64_t)bxf * ayf) >> 16);
     if (detf == 0) return;
 #ifdef RR_LEGACY_LINEMATH
     inv_det = (int32_t)(((int64_t)1 << 32) / detf);
@@ -1065,8 +1065,8 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
     ux[2] = c->w - c->ax;     uy[2] = c->h - c->ay;
     ux[3] = -c->ax;           uy[3] = c->h - c->ay;
     for (i = 0; i < 4; i++) {
-        px[i] = x0i + (int)(((int32_t)axf * ux[i] + (int32_t)bxf * uy[i]) >> 16);
-        py[i] = y0i + (int)(((int32_t)ayf * ux[i] + (int32_t)byf * uy[i]) >> 16);
+        px[i] = x0i + (int)(((int64_t)axf * ux[i] + (int64_t)bxf * uy[i]) >> 16);
+        py[i] = y0i + (int)(((int64_t)ayf * ux[i] + (int64_t)byf * uy[i]) >> 16);
     }
     bx0 = bx1 = px[0]; by0 = by1 = py[0];
     for (i = 1; i < 4; i++) {
@@ -1087,8 +1087,8 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
     if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
     g_n_ec++;
     {   /* 直接提交：不再建 20 字描述符（省一次写内存再读回） */
-        int32_t u0f=(int32_t)((int32_t)ia * (x0 - x0i) + (int32_t)ib * (y0 - y0i) + ((int32_t)c->ax * 65536) + 32768);
-        int32_t v0f=(int32_t)((int32_t)ic * (x0 - x0i) + (int32_t)id * (y0 - y0i) + ((int32_t)c->ay * 65536) + 32768);
+        int32_t u0f=(int32_t)((int64_t)ia * (x0 - x0i) + (int64_t)ib * (y0 - y0i) + ((int32_t)c->ax * 65536) + 32768);
+        int32_t v0f=(int32_t)((int64_t)ic * (x0 - x0i) + (int64_t)id * (y0 - y0i) + ((int32_t)c->ay * 65536) + 32768);
         if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
                             (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
                             ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,

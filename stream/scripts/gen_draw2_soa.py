@@ -19,19 +19,7 @@ def rep(old, new, tag):
 # C 侧保持 64 位精确 mul16（描述符正确性优先）；硬件仍 32 位
 # （不再替换 mul16）
 _ = None
-# 热路径 (int64_t)a * b → int32
-text = text.replace('(int64_t)a *', '(int32_t)a *')
-text = text.replace('(int64_t)b *', '(int32_t)b *')
-text = text.replace('(int64_t)cc *', '(int32_t)cc *')
-text = text.replace('(int64_t)d *', '(int32_t)d *')
-text = text.replace('(int64_t)ia *', '(int32_t)ia *')
-text = text.replace('(int64_t)ib *', '(int32_t)ib *')
-text = text.replace('(int64_t)ic *', '(int32_t)ic *')
-text = text.replace('(int64_t)id *', '(int32_t)id *')
-text = text.replace('(int64_t)axf *', '(int32_t)axf *')
-text = text.replace('(int64_t)bxf *', '(int32_t)bxf *')
-text = text.replace('(int64_t)ayf *', '(int32_t)ayf *')
-text = text.replace('(int64_t)byf *', '(int32_t)byf *')
+# Q16 矩阵乘积在右移前需要完整的 64 位中间量，不能全局降为 int32。
 
 rep("""    ang &= 1023;
     cs = d2_cosi(ang); sn = d2_sini(ang);

@@ -1,5 +1,16 @@
 # 方案 C 状态板
 
+## 当前切片：翼板数据链修复（离线通过，尚未上板）
+
+- 纠正此前推断：首次 `szq=2570` 是展开阶段 `10/255` 的正常值，不能据此修改 `crBpl/bpn`。恢复 float 仍经过同一 stream 三角形函数，也不能排除矩阵问题；`sq` 是调用计数，不是成功绘制计数。
+- 确认并修复两个缺陷：`setBossTree` 遗漏左右 `qfex` 三轴填写；`gen_draw2_soa.py` 将矩阵乘法全局从 int64 降为 int32，导致 Q16 行列式在右移前溢出（单位矩阵会算成零）。删除该降位宽替换，保留源实现的中间精度，并重新生成。
+- 新验证 `scripts/perf/check_wing_pipeline.py`：提取并编译源/生成物的真实 `emit_tri_i`，对拍 100,002 组三角形完整提交参数；执行真实端点填写语句，对拍 80,000 个端点两侧三轴，全部 PASS。负对照恢复旧降位宽后，第 0 个单位矩阵即 FAIL，证明检查能抓旧故障。
+- 固件命令：`EFINITY_RISCV_TOOLCHAIN=D:/Efinity/efinity-riscv-ide-2026.1/toolchain/bin` 配合 Python38 执行 `stream/scripts/build_firmware_soa.py --init`，18.2 秒通过，应用 4,966,120 B。日志 `tmp/build_wing_pipeline.log`；仅 boot.elf 既存 RWX 警告。
+- `firmware/build/app.flash.bin` 4,966,152 B，SHA256 `b589653d83403c7c701ed5663a01e4becba8c64b67cfb8b7b011c70f24266fc2`。
+- 没有烧写，没有修改游戏逻辑或 SoC。这里证明的是数据及描述符正确性，尚未证明完整画面或板端翼板已经恢复。
+- 下一步：使用真实 tri_unit 完成像素闭环；需要板验时仅 app 烧写并逐字节回读。随后继续剩余浮点清理。两次子代理调用遭供应商鉴权失败，后续已由主代理直接执行；无需依赖子代理。
+
+
 更新：2026-10-22 16:50（回退到 F-only 基线，待用户上板核对行为）
 阶段：**已回退**。Plan C 全部提交归档在本地分支 `plan-c-archive`（= `1324b59`）。
 当前工作分支 `fonly-base` = `8729f20`（去 D 完成、F-only 上板 59 fps）+ `94d1a73`（stageRank 一行修复）。

@@ -324,6 +324,12 @@ static void setBossTree(BatteryGroup* bg, BossTree* left, BossTree* right)
             right->fex[m][0] = -left->fex[m][0];
             right->fex[m][1] =  left->fex[m][1];
             right->fex[m][2] =  left->fex[m][2];
+            left->qfex[m][0] = (int32_t)(left->ex[m] >> 32);
+            left->qfex[m][1] = (int32_t)(left->ey[m] >> 32);
+            left->qfex[m][2] = (int32_t)(left->ez[m] >> 32);
+            right->qfex[m][0] = -left->qfex[m][0];
+            right->qfex[m][1] =  left->qfex[m][1];
+            right->qfex[m][2] =  left->qfex[m][2];
         }
     }
 }
