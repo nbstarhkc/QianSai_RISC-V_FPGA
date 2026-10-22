@@ -276,7 +276,9 @@ void frag_move(void)
         fr->z += fr->mz;
         fr->d1 = (fr->d1 + fr->md1) & 1023;
         fr->d2 = (fr->d2 + fr->md2) & 1023;
+#ifndef FRAG_PROBE_IMMORTAL
         fr->cnt--;
+#endif
         if (fr->cnt <= 0) g_active[(unsigned)i >> 5] &= ~(1u << (i & 31));
     }
     {   static uint32_t n; int a = 0;

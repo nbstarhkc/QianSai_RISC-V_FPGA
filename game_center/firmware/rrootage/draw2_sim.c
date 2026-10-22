@@ -1230,6 +1230,10 @@ void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
     if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
         syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) return;
     ang = d1 & 1023;
+#ifdef FRAG_PROBE_BOX
+    /* 探针：同一位置画 4x4 红色实心块（走 box 队列，帧末 flush，必在最上层） */
+    d2_box((float)sxq / 65536.0f, (float)syq / 65536.0f, 2.0f, 2.0f, 255, 0, 0);
+#endif
     wpxq = mul16((int32_t)(width * 65536.0f), D2_PX_FIX);
     exq = mul16(d2_sinf_q(ang), wpxq);
     eyq = -mul16(d2_cosi(ang), wpxq);
