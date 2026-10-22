@@ -50,7 +50,7 @@ extern void rr_map_box(int x0,int y0,int w,int h,int* mx,int* my,int* mw,int* mh
    ~20 us of engine time each) they are collected here and painted by the CPU
    once the engine has drained. Pixel result is identical: the engine's op1
    solid fill writes the same 32-bit colour to the same mapped rectangle. */
-#define D2_BOXQ_MAX 512u
+#define D2_BOXQ_MAX 64u   /* UI bars per frame are a handful; 512*12B was 6KB of ddr_bss */
 static struct { uint16_t x,y,w,h; uint32_t color; } d2_boxq[D2_BOXQ_MAX]
     __attribute__((section(".ddr_bss"),aligned(64)));
 static unsigned d2_boxq_n;
