@@ -702,3 +702,20 @@ IKA/GW 的自机弹、打印），只有 `qd_of` 曾是热路径 —— 已随�
 **软浮点验收（`RR_SOFTFLOAT=1`）**：剩余符号引用 32，仍溢出 3,328 B。
 分布：frame_sim 10（背景平面/qd_of/stageRank）、draw2 6（emit_cell 矩阵、d2_shot）、
 player_sim 6、foe_sim 4、shot_sim 4、rr_port 2。
+
+## 下一步的具体做法（已勘察，下一轮直接执行）
+
+**frame_sim 的 10 个符号**
+1. `QD`/`qd_of`：已经不剩调用点，直接删宏和函数（碎片路径已改 `d2_frag_q`）。
+2. 非平铺背景分支：只由 `getenv("RR_BG_LINES")` 打开（调试用），板端恒为平铺 ⇒
+   连 `getenv` 行一起删，`draw_background` 里那段 `cosf/sinf` 的逐线背景整段消失。
+3. `stageRank`：`rank` 改用百分之一为单位的整数累加（0.1→10、步长 1.25→125），
+   最后一次 `(int64)rank100 * 2^48 / 100`；只在换关调用。
+4. `d2_bg_plane_tile` 改 Q16：角度入参直接是 1024 分度（现成的 `d2_cosi/d2_sini`，
+   不再需要 theta_deg/π），`phx/phy/cell_w/cell_h` 收 s16.16；`kx=64/cellw`、
+   `ky=32/cellh`、`1/s_`（s_ = D2_PX*0.6 常数）在入口各算一次整数除法；
+   `m00..m11/u0/v0` 全用 `mul16`；`lrintf(x*65536)` 换成 `(x+32768)>>16`。
+   `g_bg_uhalf/vhalf` 也改成 Q16 整数（只在这里写、`d2_bg3_submit` 里读）。
+   **注意**：`g_bg_audit_desc` 的 dd[10..15] 会原样写进硬件 BG3 参数，没有任何
+   独立期望值对拍，所以舍入从 `lrintf` 换成整数四舍五入不会触发审计失败；
+   但要在板上确认背景网格仍然对齐（背景是整屏 tile，1 texel 误差肉眼可见）。
