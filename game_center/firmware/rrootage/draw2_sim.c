@@ -86,6 +86,9 @@ int rr_diag_prof;
 uint32_t g_t_submit;
 /* 线段发射分级计数（诊断：碎片/线段不可见时定位丢在哪一步） */
 uint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;
+int g_dump_tag, g_dump_n;   /* 描述符 dump（诊断） */
+uint32_t g_line_nocell, g_line_cull, g_line_short, g_line_call;
+int g_probe_dump_frag, g_probe_dump_line;   /* 旧触发（保留兼容） */
 /* 'o': force one segment per line (fewer, larger descriptors). */
 int rr_diag_nosplit;
 /* Per-frame A/B driver, written by rr_port.c each frame. */
@@ -764,6 +767,16 @@ static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, fl
     {   /* 直接提交：省掉 20 字描述符的写内存再读回 */
         int32_t u0f=(int32_t)(ia * (x0 - cx) + ib * (y0 - cy) + (c->ax * 65536) + 32768);
         int32_t v0f=(int32_t)(ic * (x0 - cx) + id * (y0 - cy) + (c->ay * 65536) + 32768);
+#ifdef FRAG_PROBE_DUMP
+        if (g_dump_n > 0) { g_dump_n--;
+            printf("[aff%c] src=%08x wh=%ux%u twth=%ux%u ss=%u m=%d,%d,%d,%d u0=%d v0=%d tint=%08x add=%08x\n",
+                   g_dump_tag, (unsigned)c->addr, (unsigned)bw, (unsigned)bh,
+                   (unsigned)c->w, (unsigned)c->h, (unsigned)FB_STRIDE,
+                   (int)ia, (int)ib, (int)ic, (int)id, (int)u0f, (int)v0f,
+                   (unsigned)(((uint32_t)alpha<<24)|0xffffffu),
+                   (unsigned)(0x80000000u|((uint32_t)AF_ADD<<24)));
+        }
+#endif
         if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
                             (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
                             ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
@@ -886,7 +899,8 @@ static void emit_line_fx(const D2Cell* c, int32_t x1f, int32_t y1f,
     int32_t dxf, dyf, Lf, uxf, uyf, kf, invkf;
     int Lpx, nseg, i;
     g_n_line++;
-    if (!c) return;
+    g_line_call++;
+    if (!c) { g_line_nocell++; return; }
     {   /* 出屏剔除：贴图高度方向的 pad 用整数 Q16，和旧浮点版同义 */
         int32_t pad = (int32_t)(c->h + 4) << 16;
         int32_t lo_x = (x1f < x2f ? x1f : x2f) - pad;
@@ -894,14 +908,14 @@ static void emit_line_fx(const D2Cell* c, int32_t x1f, int32_t y1f,
         int32_t lo_y = (y1f < y2f ? y1f : y2f) - pad;
         int32_t hi_y = (y1f < y2f ? y2f : y1f) + pad;
         if (hi_x < 0 || lo_x > ((int32_t)FB_W << 16) ||
-            hi_y < 0 || lo_y > ((int32_t)FB_H << 16)) return;
+            hi_y < 0 || lo_y > ((int32_t)FB_H << 16)) { g_line_cull++; return; }
     }
     dxf = x2f - x1f; dyf = y2f - y1f;
     {
         int64_t ls = (int64_t)dxf * dxf + (int64_t)dyf * dyf;
         Lf = (int32_t)d2_isqrt64((uint64_t)ls);
     }
-    if (Lf < 32768) return;
+    if (Lf < 32768) { g_line_short++; return; }
     Lpx = (int)(Lf >> 16);
     uxf = d2_div_d((int64_t)dxf * 65536, Lf);
     uyf = d2_div_d((int64_t)dyf * 65536, Lf);
@@ -961,6 +975,9 @@ static void emit_line(float x1, float y1, float x2, float y2, const char* cellna
 void d2_line(float x1, float y1, float z1, float x2, float y2, float z2,
              int r, int g, int b, int a)
 {
+#ifdef FRAG_PROBE_DUMP
+    if (!g_dump_n) { g_dump_tag = 76; g_dump_n = 1; }
+#endif
     (void)r; (void)g; (void)b; (void)a;
     emit_line_fx(g_line_c, w2sx_q(x1, z1), w2sy_q(y1, z1),
                  w2sx_q(x2, z2), w2sy_q(y2, z2), a);
@@ -1214,6 +1231,9 @@ void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
     return;
 #endif
     if (width <= 0.0f) return;             /* 消散末帧：整段退化，原 L<0.5 同义 */
+#ifdef FRAG_PROBE_DUMP
+    if (g_fr_call == 1) { g_dump_tag = 70; g_dump_n = 1; }
+#endif
     {   /* 世界->屏幕（Q16）：sx = 320 + x*D2_PX*r，r = 15/(15-z)；z==0 时 r=1 */
         int32_t xq = (int32_t)(x * 65536.0f);
         int32_t yq = (int32_t)(y * 65536.0f);
