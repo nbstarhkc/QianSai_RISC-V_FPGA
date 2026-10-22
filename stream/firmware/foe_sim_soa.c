@@ -10,6 +10,7 @@
 #include "draw2_sim.h"  /* D2Cell/D2_PX */
 #include "foe_sim.h"
 #include "foe_sctbl.h"
+#include "foe_tantbl.h"
 #include "player_sim.h"   /* 瞄准要用 ship 的位置（原版 getPlayerDeg） */
 
 extern int mode;   /* boss_sim.c（IKA 模式的弹色收敛 / 电池翻色） */
@@ -132,8 +133,10 @@ fix_t foe_f_sqrt(fix_t x)
      * （只喂 speedRank 的乘数），1e-16 的相对误差在像素上看不见。 */
     if (x <= 0) return 0;
 #ifdef RR_BOARD
-    /* 整数开方：sqrt(x/2^48)*2^48 = floor(isqrt(x * 2^48))，精确且不用 double。 */
-    return (fix_t)rr_isqrt64((uint64_t)x << 48);
+    /* 板端：与 main 相同的 double sqrt。x 是 Q16.48（~2^57），`(uint64_t)x << 48`
+       会丢掉高 48 位 → 结果≈0 → speedRank=0 → 子弹速度乘 0 → 全部堆在发射点。
+       本函数只在 createBoss 里调用几十次，不在热路径。 */
+    return (fix_t)(sqrt((double)x / 281474976710656.0) * 281474976710656.0);
 #else
     {
     rr_uwide v, lo, hi, mid;
@@ -247,13 +250,11 @@ static int tantbl[1024 + 2];
 
 static void foe_init_tantbl(void)
 {
-    int i, d = 0;
-    /* 用已建好的 sctbl（sin*256）代替 sin/cos 的 double；tan*1024 = sin*1024/cos。 */
-    for (i = 0; i < 1024; i++) {
-        while ((sctbl[d] * 1024) / sctbl[(d + 256) & 1023] < i) d++;
-        tantbl[i] = d;
-    }
-    tantbl[1024] = tantbl[1025] = 128;
+    int i;
+    /* 预生成常量表（按 degutil.c 的浮点公式 tan=sin/cos 逐项算出）。
+       之前用 sctbl 做整数除法，截断方向相反，1026 项里有 238 项比浮点版大 1
+       → 瞄准角系统性偏 ~0.35°，aim 类弹幕方向不对。 */
+    for (i = 0; i < 1024 + 2; i++) tantbl[i] = foe_tantbl[i];
 }
 
 int sctbl_shared(int i) { return sctbl[i]; }

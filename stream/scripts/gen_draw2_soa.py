@@ -319,5 +319,52 @@ rep('    if (g_cli0 > 0 || g_cli1 < FB_W) {   /* 与精灵同一裁剪范围 */'
 rep('    if (y0 < 0) { h += y0; y0 = 0; }' + chr(10) + '    if (x0 + w > FB_W) w = FB_W - x0;',
     '    if (y0 < 0) { h += y0; y0 = 0; }' + chr(10) + '    if (!g_hud_draw && x0 + w > FB_W) w = FB_W - x0;', 'hud_clip_box')
 
+
+# ---- 碎片绘制分级计数器（诊断：死亡特效看不见时定位丢在哪一步）----
+_frag_probe_old = """void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
+             int d1, int d2, int cp, int cidx)
+{
+    const D2Cell* c = (cp >= 0 && cp < 8) ? g_frag_c[cp][cidx & 1] : NULL;"""
+_frag_probe_new = """void d2_frag(float x, float y, float z, float width, int r, int g, int b, int a,
+             int d1, int d2, int cp, int cidx)
+{
+    const D2Cell* c = (cp >= 0 && cp < 8) ? g_frag_c[cp][cidx & 1] : NULL;
+    g_fr_call++;"""
+if _frag_probe_old in text:
+    text = text.replace(_frag_probe_old, _frag_probe_new, 1)
+    text = text.replace("    if (width <= 0.0f) return;             /* 消散末帧：整段退化，原 L<0.5 同义 */",
+                        "    if (width <= 0.0f) { g_fr_w0++; return; }   /* 消散末帧 */", 1)
+    text = text.replace("            if (den <= 0) return;          /* 原版这里得到 inf/NaN，最终也是丢弃 */",
+                        "            if (den <= 0) { g_fr_zc++; return; }   /* 原版 inf/NaN，丢弃 */", 1)
+    text = text.replace("""    if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
+        syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) return;""",
+                        """    if (sxq < -(8 << 16) || sxq > ((FB_W + 8) << 16) ||
+        syq < -(8 << 16) || syq > ((FB_H + 8) << 16)) { g_fr_scr++; return; }""", 1)
+    text = text.replace("    if (!c) c = g_line_c;                  /* 该配色没预烘就退回白线 */",
+                        "    if (!c) { c = g_line_c; if (!c) g_fr_nocell++; }   /* 退回白线 */", 1)
+    text = text.replace("    emit_line_fx(c, sxq - exq, syq - eyq, sxq + exq, syq + eyq, a);\n}",
+                        "    g_fr_emit++;\n    emit_line_fx(c, sxq - exq, syq - eyq, sxq + exq, syq + eyq, a);\n}", 1)
+    text = text.replace("""int d2_end_frame(void)
+{
+    int n = blit2_queue_run();
+    return n;
+}""",
+                        """uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;
+int d2_end_frame(void)
+{
+    int n = blit2_queue_run();
+    {   static uint32_t _fr_on;
+        if (g_fr_call && !_fr_on) {     /* 爆发首帧打印一次 */
+            printf("[frag] call=%u w0=%u z=%u scr=%u nocell=%u emit=%u\\n",
+                   g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit);
+            _fr_on = 1;
+        } else if (!g_fr_call) _fr_on = 0;
+        g_fr_call = g_fr_w0 = g_fr_zc = g_fr_scr = g_fr_nocell = g_fr_emit = 0;
+    }
+    return n;
+}""", 1)
+else:
+    raise SystemExit('gen_draw2_soa: d2_frag pattern not found')
+
 DST.write_text(text, encoding='utf-8')
 print('wrote', DST)

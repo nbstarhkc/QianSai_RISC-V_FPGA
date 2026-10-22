@@ -9,6 +9,7 @@
 #include <string.h>
 
 static Frag g_frag[FRAG_MAX];
+uint32_t g_dbg_frag_add, g_dbg_frag_alive;   /* 诊断：生成次数 / 存活数 */
 static int  g_fragIdx = FRAG_MAX;
 static uint32_t g_active[(FRAG_MAX + 31) / 32];
 
@@ -140,6 +141,7 @@ static void add_line_frag(int x, int y, int z, int mx, int my, int mz,
 
 void frag_add_boss(fix_t x, fix_t y, fix_t z, fix_t width, int d)
 {
+    g_dbg_frag_add++;
     add_line_frag_float(x, y, z, randNS(1024), randNS(1024), randNS(1024),
                         width, d, 2, 52 + randN(20));
 }
@@ -248,6 +250,7 @@ void frag_add_laser(int x, int y, int width)
 
 void frag_add_ship(fix_t x, fix_t y)
 {
+    g_dbg_frag_add++;
     int i, d, s;
     for (i = 0; i < 80; i++) {
         d = randN(1024);
@@ -275,5 +278,16 @@ void frag_move(void)
         fr->d2 = (fr->d2 + fr->md2) & 1023;
         fr->cnt--;
         if (fr->cnt <= 0) g_active[(unsigned)i >> 5] &= ~(1u << (i & 31));
+    }
+    {   static uint32_t n; int a = 0;
+        for (i = frag_next(0); i < FRAG_MAX; i = frag_next(i + 1)) if (g_frag[i].cnt > 0) a++;
+        g_dbg_frag_alive = (uint32_t)a;
+        if (++n >= 60) { n = 0;
+            { extern uint32_t g_fr_call,g_fr_w0,g_fr_zc,g_fr_scr,g_fr_nocell,g_fr_emit;
+              printf("[frs] add=%u alive=%d draw=%u w0=%u z=%u scr=%u nocell=%u emit=%u\n",
+                     g_dbg_frag_add, a, g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit);
+              g_fr_call=g_fr_w0=g_fr_zc=g_fr_scr=g_fr_nocell=g_fr_emit=0; }
+            g_dbg_frag_add = 0;
+        }
     }
 }
