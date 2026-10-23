@@ -541,3 +541,6 @@ scripts/perf/check_live_index.py: F:提取真实SoA活表函数与1e0e954对拍3
 scripts/perf/normal_window.py: F:复用Board重复采样NORMAL金色stage18真实关卡 | R:scripts/test_all_games_board.py,game_center/firmware/rrootage/frame_sim.c | A:normal_window.py NAME [RUNS]，COM11独占，logs/NAME.json和UART | S:不改seed/输入/玩法；RRALIGN记录关卡内相对step/seed，两侧低频开销一致；清弹后须等下一完整报告；不与JTAG并行
 
 rr_loop.inc（2026-10-23补充）: F:板端实际逻辑与绘制调度、关卡内RRALIGN步数 | R:frame_sim.c,rr_bench.c,rr_port.c | A:RR_FRAME_TRACE有限阶段归因，RR_SCAN_BASELINE旧统计A/B | S:nimpl扫描仅bench激活时执行；不改变步数/顺序/pacing/interval；stage计数仅观测，trace默认关闭
+
+scripts/perf/compare_event_slice.py: F:按关卡起止步号、活槽数及单步工作量配对延迟输出的RRE逐帧记录 | R:game_center/firmware/rrootage/rr_loop.inc,scripts/perf/normal_window.py | A:--baseline/--candidate日志前缀、--runs、--out JSON；时间ticks按100MHz转换 | S:必须完整RREVENT done且少于384条；只比较共同单步，不替代状态/RNG与像素金标
+rr_loop.inc: F:rRootage实际更新与渲染主循环及可选有界事件采样 | R:game_center/firmware/rrootage/frame_sim.c,firmware/hw.c | A:RR_FRAME_TRACE启用step250–500高DDR记录并在窗口后集中输出 | S:发行不启用；不改变逻辑步进或插入fence；RRE活槽含电池，不代表发射尝试数

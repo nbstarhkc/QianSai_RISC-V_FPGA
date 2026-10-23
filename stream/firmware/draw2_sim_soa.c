@@ -923,8 +923,8 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
     {   /* 直接提交：碎片/线段路径每帧几百条，省掉描述符往返最值钱 */
         int32_t u0f=(int32_t)((int64_t)ia * (x0 - cx) + (int64_t)ib * (y0 - cy) + ((int32_t)c->ax * 65536) + 32768);
         int32_t v0f=(int32_t)((int64_t)ic * (x0 - cx) + (int64_t)id * (y0 - cy) + ((int32_t)c->ay * 65536) + 32768);
-        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
-                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+        if(rr_submit_affine_xy(c->addr,x0,y0,
+                            (uint32_t)bw,(uint32_t)bh,
                             ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
                             ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
             g_seg_ok++;
@@ -1098,8 +1098,8 @@ static void emit_tri_i(const D2Cell* c, int32_t x0f, int32_t y0f,
     {   /* 直接提交：不再建 20 字描述符（省一次写内存再读回） */
         int32_t u0f=(int32_t)((int64_t)ia * (x0 - x0i) + (int64_t)ib * (y0 - y0i) + ((int32_t)c->ax * 65536) + 32768);
         int32_t v0f=(int32_t)((int64_t)ic * (x0 - x0i) + (int64_t)id * (y0 - y0i) + ((int32_t)c->ay * 65536) + 32768);
-        if(rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
-                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
+        if(rr_submit_affine_xy(c->addr,x0,y0,
+                            (uint32_t)bw,(uint32_t)bh,
                             ia,ib,ic,id,u0f,v0f,(uint32_t)c->w,(uint32_t)c->h,
                             ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)AF_ADD<<24))){
             g_cmds++;

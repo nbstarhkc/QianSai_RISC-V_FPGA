@@ -29,6 +29,8 @@ static unsigned rr_stage_step;
 static int rr_stage_running;
 #ifdef RR_FRAME_TRACE
 extern uint32_t rr_trace_first,rr_trace_last,rr_trace_done,rr_trace_present;
+typedef struct { uint32_t from,to,nf0,nf,steps,logic,build,drain,present,end; } RrEventTrace;
+static RrEventTrace rr_event_trace[384] __attribute__((section(".gcram.rr_event_trace")));
 #endif
 int rr_game_main(void)
 {
@@ -45,11 +47,15 @@ int rr_game_main(void)
     title_grid_init();rr_init_title();
     uint32_t previous=blit2_hal_tick(),remainder=0;
     unsigned frame=0,logic=0;
+#ifdef RR_FRAME_TRACE
+    unsigned trace_n=0,trace_dumped=0;
+#endif
     rr_printf("[rr] ready: 40 stages, 4 modes, 68 barrages\n");
     for(;;){
         uint32_t l0=blit2_hal_tick();
 #ifdef RR_FRAME_TRACE
         uint32_t scan_ticks=0;
+        unsigned trace_from=rr_stage_step,trace_nf0=(unsigned)foe_live_count();
         rr_trace_first=rr_trace_last=rr_trace_done=rr_trace_present=0;
 #endif
         RrInput in=rr_poll();
@@ -254,12 +260,21 @@ int rr_game_main(void)
         render_frame();demo_overlay();rr_frame_end();
         uint32_t l3=blit2_hal_tick();
 #ifdef RR_FRAME_TRACE
-        if(g_status==ST_INGAME && rr_stage_step>=100 && rr_stage_step<=650 && (rr_stage_step%24)<steps){
+        if(g_status==ST_INGAME && rr_stage_step>=250 && rr_stage_step<=500 && trace_n<384){
+            RrEventTrace *e=&rr_event_trace[trace_n++];
+            e->from=trace_from;e->to=rr_stage_step;e->nf0=trace_nf0;e->nf=(unsigned)foe_live_count();e->steps=steps;
+            e->logic=l2-l1;e->build=rr_trace_last-l2;e->drain=rr_trace_done-rr_trace_last;
+            e->present=rr_trace_present-rr_trace_done;e->end=l3-l0;
+        }
+        if(g_status==ST_INGAME && rr_stage_step>500 && trace_n && !trace_dumped){
             uint32_t ca=blit2_hal_tick(),cb=blit2_hal_tick();
-            rr_printf("RRT step=%u nf=%u logic=%u build=%u first=%u last=%u done=%u present=%u end=%u scan=%u pair=%u\n",
-                rr_stage_step,(unsigned)foe_live_count(),(l2-l0)/100u,(rr_trace_last-l2)/100u,
-                rr_trace_first?(rr_trace_first-l0)/100u:0,rr_trace_last?(rr_trace_last-l0)/100u:0,
-                (rr_trace_done-l0)/100u,(rr_trace_present-l0)/100u,(l3-l0)/100u,scan_ticks/100u,cb-ca);
+            rr_printf("RREVENT count=%u pair=%u seed=%d\n",trace_n,cb-ca,stageSeed);
+            for(unsigned ti=0;ti<trace_n;ti++){
+                const RrEventTrace *e=&rr_event_trace[ti];
+                rr_printf("RRE from=%u to=%u nf0=%u nf=%u steps=%u logic=%u build=%u drain=%u present=%u end=%u\n",
+                    e->from,e->to,e->nf0,e->nf,e->steps,e->logic,e->build,e->drain,e->present,e->end);
+            }
+            rr_printf("RREVENT done\n");trace_dumped=1;
         }
 #endif
         g_loop[0]+=l1-l0;              /* rr_poll (UART + gamepad) */

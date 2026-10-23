@@ -313,5 +313,15 @@ text = text.replace("uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell
  "uint32_t g_fr_call, g_fr_w0, g_fr_zc, g_fr_scr, g_fr_nocell, g_fr_emit;   /* 碎片绘制分级计数 */\nuint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;\nint g_probe_dump_frag, g_probe_dump_line;   /* 描述符 dump（诊断） */                      /* 线段发射分级计数 */",1)
 
 
+import os
+if not os.environ.get('RR_GEOM_BASELINE'):
+    old = ('rr_submit_affine(c->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,\n'
+           '                            (uint32_t)bw,(uint32_t)bh,FB_STRIDE,')
+    new = ('rr_submit_affine_xy(c->addr,x0,y0,\n'
+           '                            (uint32_t)bw,(uint32_t)bh,')
+    if text.count(old) != 2:
+        raise SystemExit('geometry XY submission anchors changed')
+    text = text.replace(old, new)
+
 DST.write_text(text, encoding='utf-8')
 print('wrote', DST)

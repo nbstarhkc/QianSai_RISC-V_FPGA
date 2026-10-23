@@ -1,5 +1,17 @@
 # 方案 C 状态板
 
+## 同事件逐帧复核：XY直提交已采用（2026-10-23）
+
+- 起点 fonly-base/081ad67。确认无Python/OpenOCD构建或板测进程，旧event-slice锁原文保存在tmp/event_slice_previous_lock_20261023.txt后接管；本轮锁结束时释放。未改RTL、未综合、未push。
+- 将RR_FRAME_TRACE改成step250–500逐渲染帧写384条有界高DDR记录，过500才一次输出。保留from/to、steps、更新前后活槽数及logic/build/drain/present/end原始100MHz ticks；不逐帧UART、不插fence。首次误用未匹配的.gcram_bss输入段导致OCR链接溢出，已改链接器明确接收的.gcram.rr_event_trace，未上板失败构建。发行未启用采样。
+- logs/event_base_{0,1,2}.uart.log与event_xy_{0,1,2}.uart.log六轮完成。配对共同176个单逻辑步、相同起止stage-step及前后活槽数：基线平均31.414/31.472/31.304ms，XY30.360/30.505/30.410ms，约省0.89–1.11ms。不是完整状态/RNG或像素等价证明。scripts/perf/compare_event_slice.py生成logs/event_slice_comparison.json，原始trace为ticks，除100000得ms。
+- 峰值已定位到401→402，三轮均steps=1、活槽977→1023，logic21.499–21.520ms。整帧基线47.789/48.895/46.776ms，XY47.660/46.575/47.642ms，未见显著系统性尾部回归；377→378、389→390同事件均值亦改善。末drain为数十us，不能移动栅栏；活槽净增不等于发射尝试数，尚不能认定具体BML调用根因。
+- 无探针反向六轮logs/event_release_xy.json与event_release_base.json：首高弹均值候选28.087–28.875ms、基线29.600–30.107ms；后高弹候选30.633–31.184ms、基线32.187–32.487ms。报告块边界仍不同，不冒称严格同帧百分比。stage250–500块内最差观察候选45.626/46.319/47.593ms、基线46.477/46.213/48.317ms；不是p99。结合事件配对证据，采用该有界小刀，不再仅因历史错位块worst否决。
+- 默认gen_draw2_soa.py为emit_seg_i/emit_tri_i传已有裁剪x0/y0，RR_GEOM_BASELINE非空可回退旧地址解码，仅改两个锚点并严格检查数量。实际提交函数300000例全同、故意坐标偏移负对照失败；真实三角100002例、端点80000例及旧det负对照通过（tmp/event_*correctness.log）。未跑完整游戏逐像素金标。
+- 默认SoA --init发行bin与实测候选及旧实验7f223cb保存bin逐字节一致，4950324B SHA9772ab45a303260ef5eb58f8edc1d38586815424cab95c2b7097dda36089c8a2；app.flash.bin4950356B SHAc3edffb45058eabcc0500b375652841fccbeb60d11f6e0a4d5e1483e5bd072c8。全blit/boot零软浮点及F指令门禁通过，tmp/event_final_audit.json。每次装载前GC hold、关闭UART后JTAG，完整DDR回读；构建未与装载/回读并行覆盖镜像。
+- app-only Flash0x200000写入与独立回读一致，logs/flash_20261023_145005；另独立解码app_readback.hex逐字节及SHA一致。恢复游戏FPGA后真实关卡logs/event_final_flash_smoke.json：998/875/952弹时28.163/30.427/30.771ms，无FAIL/underflow/AXI，已回大厅且COM11独立open/close成功。配置区未写；未做物理冷启动或其他四游戏新回归，仍未达到50–60fps目标。
+- 下一条可疑成本仅完成只读审查：foe_get_next满池失败每次扫描1024flag，近满池也可能长扫描；不能裸用foe_n_live提前返回，因为PERF旧路径有重复push反例。需先量失败尝试次数，再做保游标/回收可见性/所有调用方的独立切片；本轮没有实施或宣称该优化有效。
+
 ## boss真实几何归因与XY切片实验（2026-10-23，拒默认）
 
 - 起点12eb33e，默认代码2a01ab4，独占boss-geometry锁。实际完成两版归因应用构建（每次--init）、JTAG全量回读、真实NORMAL stage18 seed191875测量，随后无探针候选三轮及反向基线三轮。没有改RTL/游戏规则/fence，没有综合或Flash写入。实验归档experiment/boss-xy-20261023 / 7f223cb，默认已恢复。
