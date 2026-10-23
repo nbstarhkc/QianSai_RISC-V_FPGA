@@ -1,5 +1,18 @@
 # 方案 C 状态板
 
+## 整帧有界预算复核（2026-10-23，未采用新优化）
+
+- 起点fonly-base/2a01ab4932f617902df2dd10f6e388160b65a5ba，工作树干净，独占docs/plan-c/.lock。只做三轮既有发行软件真实NORMAL stage18 seed191875、无移动开火测量；未构建、未JTAG、未综合、未写Flash、无push。未找到机制和数据同时支持的显著收益切片，按本轮止损条件结束，不制造优化成果。
+- 原始证据logs/normal_budget_current_0.uart.log、normal_budget_repeat_{0,1}.uart.log；解析JSON同名前缀。60渲染帧块均值、RRALIGN关卡内step锚点：首高弹step291/290/288，955/963/977弹，total29.868/29.583/29.598ms；后高弹409/409/407，978/978/984弹，32.206/32.166/32.237ms。中间step349两轮861弹30.792/31.191ms，第三轮该块未达850过滤掉。不是逐帧同事件A/B，也不是p99。
+- 可加整帧账：poll0.026ms + logic首5.734–5.816/后6.899–6.926ms + render首23.740–23.954/后25.167–25.212ms；total减三项仅0.071–0.075ms（报告等未归入loop区间成本，非CPU空洞）。pace约0.001ms已经在render内。engine首13.188–13.259/后13.928–13.940ms、ringwait首3.850–4.006/后4.211–4.305ms均重叠，禁止相加。离20ms尚需总墙钟约9.6–12.2ms，现有账未证明哪一个切片可兑现此量级。
+- 局部render账：boss约11.46–11.75ms，其中RRS等待约2.03–2.23ms；bullet7.311–8.579ms，其中等待1.522–1.797ms；hud4.217–4.444ms，其中等待约0.25ms。去掉已记环等待的剩余仍含提交/外设等待，不能称纯CPU忙。末drain约0.038–0.045ms、present约0.016–0.017ms，不支持移动fence。
+- 更新依赖核查：foe_move_all严格槽号递增，每槽BML→运动/DrawSpr→慢速→碰撞→越界回收；BML能同步发射/vanish，分配器反向查空槽，回收即改变随后分配可见性；NORMAL player_foe_hit可player_destroy并生成碎片。91%只是mx/my数学复用，不是可跨事件批处理覆盖。hot_to_foe/foe_to_hot仅命令及近身碰撞等边界往返，并非每颗稳定弹无条件全池拷贝。DrawSpr每活体维护20B，绘制再按池序过滤→sp_rec16B→op9四颗包；已有角度/尺寸缓存和紧凑视图。更新时直接生成绘制记录会遇到后续槽事件/多逻辑步及fallback画序约束，尚无真实事件/描述符对拍，不实施。
+- 引擎缺口：frame_sim_soa.c的RRB窗口在d2_bg3_submit提交后立即读PER1，尚未排空，busy仅几十至几百拍/帧不能解释真实背景消费；rr_perf.c的RREV窗口包围bullet生产，覆盖之前队列工作且漏后续消费，wall_us字段实际原始100MHz ticks。blit_dma_w2.v的samp含采样等待、rwait与写回并发，不能把事件相加或反推空洞。真实核心已有4行块/4背景槽、2px采样写回和写在途；queue子命令等待真实核心完成以维持混合依赖。未证明新增模块/深度可省总工作，不启动RTL/PnR。
+- 最小后续方向限定为一次消费侧归因：沿用RR_FRAME_TRACE在相同stage-step窄窗口记录boss/记录生成/提交边界，同时以命令完成序号关联PER1消费窗口（不新增中途fence，不把提交窗口当消费窗口）；先定位boss非环等待约9ms中真实几何计算和外设成本，以及背景实际busy，再选择单切片。缺互斥阶段/同时性证据前不得承诺RTL流水收益或复活9d4fe7d。本轮未做候选正确性对拍、负对照或新A/B，因为没有候选代码，未冒称验证通过。
+- 三轮均正常退出回GC hub，日志无FAIL、underflow/AXI为0，COM11另独立open/close成功。高弹块最差观察值首38.836–39.495ms、后46.593–46.756ms，非尾分位，50–60fps及不降逻辑速度目标仍未完成。
+- 现有payload4,950,372B SHAacd7290a5122549dd09b5954bb1bc4702d0a8e6c93d32f1382f104d491015c06；app.flash.bin4,950,404B SHA629b8ba8e405ddd6844ae91574f09d94918c8ef995a1ac5746a50ef2a6e4866c；bit SHA170de596f65278a3821ef71c1c287976e297bad7a0a393454e14ed0848942d6c。与既有固化记录一致，本轮没有重新读Flash，不能称新固化。物理冷启动仍仅用户可验。
+
+
 ## 正常玩法移除无用bench扫描（2026-10-23）
 
 - 起点fonly-base/b7700dc（运行684f6ff）；独占frame-critical锁。没有重试op10，不改RTL/cache/fence/发布/画序/原interval降速。实际rr_loop.inc每逻辑步无条件扫1024槽，读spc并foe_cmd_live统计nimpl，但唯一消费者rr_bench_step只在bench激活时调用；foe_cmd_live与bml_impl_is_end均只读。切片仅将原扫描限制到rr_bench_active，正常玩法不再执行。
