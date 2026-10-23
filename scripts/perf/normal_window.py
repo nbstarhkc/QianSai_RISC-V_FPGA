@@ -24,7 +24,7 @@ for run in range(runs):
         if not block.startswith('RR frame='): continue
         def kv(line): return {k:int(v) for k,v in re.findall(r'(\w+)=(-?\d+)',line)}
         row=kv(block.splitlines()[0])
-        for label,prefix in [('loop','RRL '),('sections','RRP us/frame '),('worst','RRPX ')]:
+        for label,prefix in [('loop','RRL '),('sections','RRP us/frame '),('worst','RRPX '),('cpu','RRCPU bml='),('reuse','RRCPU reuse=')]:
             lines=[l for l in block.splitlines() if l.startswith(prefix)]
             if lines: row[label]=kv(lines[0])
         if row.get('status')==1 and row.get('stage')==18: rows.append(row)

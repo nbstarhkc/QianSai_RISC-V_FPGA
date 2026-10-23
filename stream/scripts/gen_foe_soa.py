@@ -45,7 +45,7 @@ typedef struct {
     fix_t rank;                  /* 仅 rank!=FIX_ONE/0 分支用 */
     int px,py,mx,my,cnt,cntT,slow;
     int amx,amy;
-    unsigned char col,bshape,kind,pad_;
+    unsigned char col,bshape,kind,pad_; /* pad_: derived mx/my valid until foe_to_hot */
     int32_t sizeq;                /* 弹的尺寸，s16.16（去浮点） */
     int16_t ang, pad2_;
 } FoeHot;
@@ -62,6 +62,7 @@ static inline void foe_to_hot(int i){
     p->x=fe->x; p->y=fe->y; p->px=fe->px; p->py=fe->py;
     p->mx=fe->mx; p->my=fe->my; p->vx=fe->vx; p->vy=fe->vy;
     p->d=fe->d; p->spd=fe->spd; p->xr=fe->xReverse;
+    p->pad_=0; /* authoritative spawn/BML sync invalidates derived motion */
     p->cnt=fe->cnt; p->cntT=fe->cntTotal; p->slow=fe->slowMvCnt;
     p->rank=fe->speedRank; p->col=(unsigned char)fe->color;
     p->bshape=(unsigned char)fe->bshape;
@@ -120,7 +121,8 @@ rep('''        fe->cnt++; fe->cntTotal++;
 
 rep('''            int mx0 = (sctbl_get(fe->d) * fe->spd) >> 8;
             int my0 = -((sctbl_get(fe->d + 256) * fe->spd) >> 8);''',
-    '''            int mx0 = (sctbl_get(h[i].d) * h[i].spd) >> 8;
+    '''            if (!h[i].pad_ || g_foe_pipe) {
+            int mx0 = (sctbl_get(h[i].d) * h[i].spd) >> 8;
             int my0 = -((sctbl_get(h[i].d + 256) * h[i].spd) >> 8);''', 'sctbl')
 
 rep('''            if (fe->speedRank == FIX_ONE) {
@@ -148,6 +150,8 @@ rep('''            fe->mx = mx * fe->xReverse;
             else { fe->x += fe->mx; fe->y += fe->my; }''',
     '''            h[i].mx = mx * h[i].xr;
             h[i].my = my;
+            h[i].pad_ = 1;
+            }
             if (g_foe_pipe == 1) { h[i].px = h[i].x; h[i].py = h[i].y; }
             else { h[i].x += h[i].mx; h[i].y += h[i].my; }
             if (h[i].mx != h[i].amx || h[i].my != h[i].amy) {
@@ -216,7 +220,23 @@ rep('            for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);',
                 else for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);
             }''', 'zombie')
 
+# Optional attribution build; no per-bullet extra clocks in the normal image.
 import os as _os
+if _os.environ.get('RR_CPU_DETAIL'):
+    text = text.replace('uint32_t g_mv_math, g_mv_hit, g_mv_rest;',
+                        'uint32_t g_mv_math, g_mv_hit, g_mv_rest; uint32_t g_motion_hit, g_motion_miss;')
+    text = text.replace('''            if (!h[i].pad_ || g_foe_pipe) {''',
+                        '''            if (h[i].pad_ && !g_foe_pipe) g_motion_hit++; else g_motion_miss++;
+            if (!h[i].pad_ || g_foe_pipe) {''', 1)
+    text = text.replace('''        if (g_foe_ship_hit && h[i].kind != BATTERY) {''',
+                        '''        { uint32_t t_hit = FOE_PROF_TICK();
+        if (g_foe_ship_hit && h[i].kind != BATTERY) {''', 1)
+    text = text.replace('''                if (g_foe_ship_hit(fe)) {''',
+                        '''                if (g_foe_ship_hit(fe)) {
+                    g_mv_hit += FOE_PROF_TICK() - t_hit;''', 1)
+    text = text.replace('''        if (h[i].px < -FIELD_WIDTH_8 / 2''',
+                        '''        g_mv_hit += FOE_PROF_TICK() - t_hit; }
+        if (h[i].px < -FIELD_WIDTH_8 / 2''', 1)
 _NOPROBE = _os.environ.get('RR_NO_RREV')   # A/B: set to strip the [RREV] probe calls
 _SNAP = '' if _NOPROBE else ' rr_perf_snap();'
 _ACCUM = '' if _NOPROBE else ' rr_perf_accum();'

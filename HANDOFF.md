@@ -1,5 +1,8 @@
 > **2026-10-09 补记（纯文档，不改变下列各段结论）**：新建 `docs/file-index.md`——全仓库逐文件 FRAS 索引（437 个手写文件每文件一行 + 6 个树级条目），14 个分片并行精读产出，完整性核对 `logs/_fi_check.py` 全过（MISSING 0/EXTRA 0）。顺带核实：rr_div3 实际在 `rr_port.c`（非 rr_fastmath.h）、stream/firmware 四个 *_soa.c 均为 gen_*_soa.py 生成物。未动源码/RTL/固件，未综合、未上板、未写 Flash。
 
+2026-10-23 NORMAL stage18稳定运动复用：已有pad有效位在spawn/BML同步时失效，真实高弹约91%运动数学复用；三轮发行首高弹块33.849–34.463→31.609–32.236ms，仍未达50–60fps。app-only Flash独立回读一致、真实关卡冒烟通过，COM11释放；详见docs/plan-c/STATE.md顶部。
+
+
 2026-10-23 NORMAL真实黄格stage18最小回收优化已固化：保持活表swap-last次序，用2KiB逆索引消除删除线性扫描；三轮logic400–700最差中位85.130→59.592ms，仍约31逻辑Hz，千弹持续未达50–60fps。app-only独立回读一致，详见docs/plan-c/STATE.md顶部。
 
 

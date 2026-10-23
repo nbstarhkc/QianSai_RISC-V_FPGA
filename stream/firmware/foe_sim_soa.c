@@ -373,7 +373,7 @@ typedef struct {
     fix_t rank;                  /* 仅 rank!=FIX_ONE/0 分支用 */
     int px,py,mx,my,cnt,cntT,slow;
     int amx,amy;
-    unsigned char col,bshape,kind,pad_;
+    unsigned char col,bshape,kind,pad_; /* pad_: derived mx/my valid until foe_to_hot */
     int32_t sizeq;                /* 弹的尺寸，s16.16（去浮点） */
     int16_t ang, pad2_;
 } FoeHot;
@@ -390,6 +390,7 @@ static inline void foe_to_hot(int i){
     p->x=fe->x; p->y=fe->y; p->px=fe->px; p->py=fe->py;
     p->mx=fe->mx; p->my=fe->my; p->vx=fe->vx; p->vy=fe->vy;
     p->d=fe->d; p->spd=fe->spd; p->xr=fe->xReverse;
+    p->pad_=0; /* authoritative spawn/BML sync invalidates derived motion */
     p->cnt=fe->cnt; p->cntT=fe->cntTotal; p->slow=fe->slowMvCnt;
     p->rank=fe->speedRank; p->col=(unsigned char)fe->color;
     p->bshape=(unsigned char)fe->bshape;
@@ -934,6 +935,7 @@ int foe_move_all(int tick)
         h[i].px = h[i].x; h[i].py = h[i].y;
         {
             /* foe.cc: (int)(( ((sctbl[d]*spd)>>8) + vel.x) * speedRank) */
+            if (!h[i].pad_ || g_foe_pipe) {
             int mx0 = (sctbl_get(h[i].d) * h[i].spd) >> 8;
             int my0 = -((sctbl_get(h[i].d + 256) * h[i].spd) >> 8);
             int mx, my;
@@ -956,6 +958,8 @@ int foe_move_all(int tick)
             }
             h[i].mx = mx * h[i].xr;
             h[i].my = my;
+            h[i].pad_ = 1;
+            }
             if (g_foe_pipe == 1) { h[i].px = h[i].x; h[i].py = h[i].y; }
             else { h[i].x += h[i].mx; h[i].y += h[i].my; }
             if (h[i].mx != h[i].amx || h[i].my != h[i].amy) {

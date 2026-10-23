@@ -60,6 +60,23 @@ text = text.replace('(int64_t)m1*4', 'm1*4')
 text = text.replace('(int64_t)m2*4', 'm2*4')
 text = text.replace('(int64_t)m3*4', 'm3*4')
 
+# Optional CPU attribution, independent of the expensive draw-path rr-prof build.
+import os
+if os.environ.get('RR_CPU_DETAIL'):
+    anchor = '    if(rr_diag_ab>=0){\n        rr_printf("ABA pair='
+    assert anchor in text
+    text = text.replace(anchor, '''    {
+        extern uint32_t g_foe_t_bml,g_foe_t_mv,g_mv_math,g_mv_hit,g_motion_hit,g_motion_miss;
+        uint32_t a=tick(), z=tick();
+        rr_printf("RRCPU bml=%u math=%u hit=%u rest=%u clockpair=%u\\n",
+            g_foe_t_bml/(100u*nf),g_mv_math/(100u*nf),g_mv_hit/(100u*nf),
+            (g_foe_t_mv-g_mv_hit)/(100u*nf),z-a);
+        rr_printf("RRCPU reuse=%u recompute=%u\\n",g_motion_hit,g_motion_miss);
+        g_motion_hit=g_motion_miss=0;
+        g_foe_t_bml=g_foe_t_mv=g_mv_math=g_mv_hit=0;
+    }
+''' + anchor, 1)
+
 # append xy variant
 text += r'''
 /* stream: 与 rr_submit_affine 同式，但 vx,vy 由调用方给出（省掉 / 与 %） */
