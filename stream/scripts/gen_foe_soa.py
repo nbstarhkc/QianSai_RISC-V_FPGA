@@ -230,6 +230,66 @@ rep('            for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);',
 
 # Optional attribution build; no per-bullet extra clocks in the normal image.
 import os as _os
+if _os.environ.get('RR_WAIT_FAST'):
+    # Keep the pool publication: boss clearFoeShape reads cold motion directly.
+    # Only the reverse sync is redundant. Do not duplicate VM idle metadata.
+    rep('int foe_move_all(int tick)', r'''#ifndef RR_WAIT_BASELINE
+static int foe_wait_only(int i, int tick)
+{
+    const Cmd* c = &g_cmd[i];
+    const Foe* fe = &foes[i];
+    int any = 0;
+    if (g_foe_pipe || c->count < 1 || c->count > CMD_MAX_IMPL) return 0;
+    /* spc is pool-owned (foe_mark does not always refresh hot kind).
+       cntTotal is hot-owned until publication; never test stale fe->cntTotal. */
+    if (fe->spc != BULLET && fe->spc != ACTIVE_BULLET) return 0;
+    if (h[i].kind != (unsigned char)fe->spc || !h[i].pad_) return 0;
+    /* Reverse sync normally refreshes pool-owned appearance before drawing. */
+    if (h[i].col != (unsigned char)fe->color ||
+        h[i].bshape != (unsigned char)fe->bshape ||
+        h[i].sizeq != (int32_t)(fe->bsize >> 32) ||
+        ds[i].col != h[i].col || ds[i].shape != h[i].bshape ||
+        ds[i].sizeq != h[i].sizeq || ds[i].kind != h[i].kind) return 0;
+    if (h[i].cntT < 8 && fe->limiter && fe->limiter->on) return 0;
+    for (int k = 0; k < c->count; k++) {
+        const BmlImpl* im = &c->impls[k];
+        if (im->end) continue;
+        any = 1;
+        if (!im->parser ||
+            (im->has_changeDir | im->has_changeSpeed | im->has_accelx | im->has_accely) ||
+            im->actTurn <= tick) return 0;
+        if (im->act != BML_NULL &&
+            (im->act >= im->parser->hdr->nodeCount ||
+             im->node_count < 1 || im->node_count > BML_MAX_ACTIONS ||
+             im->actIte < 0 || im->actIte >= im->node_count ||
+             im->node[im->actIte] != im->act)) return 0;
+    }
+    return any;
+}
+#endif
+
+int foe_move_all(int tick)''', 'wait_predicate')
+    rep('''        if (g_cmd_used[i]) {
+            hot_to_foe(i);''', '''        if (g_cmd_used[i]) {
+#ifndef RR_WAIT_BASELINE
+            if (foe_wait_only(i, tick)) {
+                uint32_t t_wait = FOE_PROF_TICK();
+                hot_to_foe(i); /* preserve raw pool state at the old boundary */
+                for (int k = 0; k < g_cmd[i].count; k++)
+                    bml_impl_run(&g_cmd[i].impls[k]);
+                g_foe_t_bml += FOE_PROF_TICK() - t_wait;
+#ifdef RR_WIDE_PROF
+                { extern uint32_t g_t_vm; g_t_vm = g_foe_t_bml; }
+#endif
+            } else
+#endif
+            {
+            hot_to_foe(i);''', 'wait_branch')
+    rep('''        {
+        uint32_t t_m0 = FOE_PROF_TICK();''', '''        }
+        {
+        uint32_t t_m0 = FOE_PROF_TICK();''', 'wait_close')
+
 if _os.environ.get('RR_RECIPE_PROFILE'):
     rep('uint32_t g_mv_math, g_mv_hit, g_mv_rest;',
         '''uint32_t g_mv_math, g_mv_hit, g_mv_rest;

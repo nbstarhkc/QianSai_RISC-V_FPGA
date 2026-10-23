@@ -550,3 +550,5 @@ scripts/perf/check_drawspr_refresh.py: F:固定39ea537真实函数对拍静态�
 scripts/perf/op9_gap_probe.py: F:真实op9链随机背压测批次空档 | R:stream/tb/tb_op9full.sv,stream/rtl/blit_queue_w2.v,stream/rtl/sprite_batch.v | A:--seed --size，Icarus临时目录 | S:预置命令排除CPU供给；无真实DDR桥/扫描；前端暴露与核心空闲重叠不可相加
 
 scripts/perf/check_bml_operand_index.py: F:真实68程序固定child操作数索引三路VM事件状态摘要对拍 | R:game_center/firmware/rrootage/bml_vm.c,game_center/firmware/rrootage/bml_vm.h | A:Python38+Zig；77460查询及错误索引负对照 | S:mock runner96VM/600tick非完整游戏；默认关闭，未兑现板测收益
+
+scripts/perf/check_bml_wait_path.py: F:真实生成mover与VM等待免反向同步三路对拍 | R:stream/scripts/gen_foe_soa.py,game_center/firmware/rrootage/bml_vm.c | A:Python38+Zig，68程序及三故障负对照 | S:池发布不可删；候选板测回归默认关闭，非全游戏像素金标
