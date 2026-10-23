@@ -548,3 +548,5 @@ rr_loop.inc: F:rRootage实际更新与渲染主循环及可选有界事件采样
 scripts/perf/check_spawn_bitmap.py: F:真实旧新分配器及mark/init对拍 | R:game_center/firmware/rrootage/foe_sim.c | A:Python38+Zig | S:保游标与逆向首空槽、返回不预占；负对照摘要位错误须失败
 scripts/perf/check_drawspr_refresh.py: F:固定39ea537真实函数对拍静态字段条件发布 | R:stream/scripts/gen_foe_soa.py | A:临时树生成、120140比较及五负对照 | S:不改实际生成物；使用运动/簿记桩，不替代VM与像素金标
 scripts/perf/op9_gap_probe.py: F:真实op9链随机背压测批次空档 | R:stream/tb/tb_op9full.sv,stream/rtl/blit_queue_w2.v,stream/rtl/sprite_batch.v | A:--seed --size，Icarus临时目录 | S:预置命令排除CPU供给；无真实DDR桥/扫描；前端暴露与核心空闲重叠不可相加
+
+scripts/perf/check_bml_operand_index.py: F:真实68程序固定child操作数索引三路VM事件状态摘要对拍 | R:game_center/firmware/rrootage/bml_vm.c,game_center/firmware/rrootage/bml_vm.h | A:Python38+Zig；77460查询及错误索引负对照 | S:mock runner96VM/600tick非完整游戏；默认关闭，未兑现板测收益

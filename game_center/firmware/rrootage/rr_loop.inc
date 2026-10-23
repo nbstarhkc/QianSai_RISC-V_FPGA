@@ -27,6 +27,10 @@ static int mot_step(int32_t *acc,int16_t v)
 }
 static unsigned rr_stage_step;
 static int rr_stage_running;
+#ifdef RR_RECIPE_PROFILE
+extern uint32_t rr_recipe_active;
+void rr_recipe_report(void);
+#endif
 #ifdef RR_FRAME_TRACE
 extern uint32_t rr_trace_first,rr_trace_last,rr_trace_done,rr_trace_present;
 typedef struct { uint32_t from,to,nf0,nf,steps,logic,build,drain,present,end; } RrEventTrace;
@@ -212,6 +216,9 @@ int rr_game_main(void)
 #else
                 uint32_t ft0=0; /* host tick() is ++host_time — do not perturb */
 #endif
+#ifdef RR_RECIPE_PROFILE
+                rr_recipe_active=(g_status==ST_INGAME && rr_stage_step>=250 && rr_stage_step<=500);
+#endif
                 int nf=foe_move_all((int)logic);
 
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
@@ -275,6 +282,9 @@ int rr_game_main(void)
                     e->from,e->to,e->nf0,e->nf,e->steps,e->logic,e->build,e->drain,e->present,e->end);
             }
             rr_printf("RREVENT done\n");trace_dumped=1;
+#ifdef RR_RECIPE_PROFILE
+            rr_recipe_report();
+#endif
         }
 #endif
         g_loop[0]+=l1-l0;              /* rr_poll (UART + gamepad) */

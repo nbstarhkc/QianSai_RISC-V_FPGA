@@ -1,5 +1,15 @@
 # 方案 C 状态板
 
+## 配方化首刀：操作数索引未兑现，保持关闭（2026-10-23）
+
+- 起点c54f434，独占recipe-profile锁；真实NORMAL stage18 seed191875 step250–500归因完成。RR_RECIPE_PROFILE仅归因构建，窗口后一次输出，无逐帧UART；使用现有BML块tick边界（包含同步与执行内部调用，不是纯解释器成本）。程序2 normal/88way 2364calls/63.754ms，7 normal/growround 1140/77.093ms，31 morph/backshot 13196/253.358ms；合计394.204ms/251逻辑步约1.57ms/步。logs/recipe_profile_0.uart.log、recipe_program_contribution.json。不能按调用数推子节点查找收益；backshot大部分等待/运动段，不是每次发射。
+- 实现可选RR_BML_OPERAND_INDEX：复用BmlNode._r0存四个3bit child位置和valid，无额外Parser/Impl/BSS。仅fire/bullet/repeat/changeSpeed固定child查询，不缓存parent/next，不改变公式、RNG或执行顺序。重解析清并重建，超7子节点原查找。RR_BML_INDEX_BASELINE构建相同解析数据但查询仍扫描；只是数据布局一致，机器码/链接地址不一致。
+- check_bml_operand_index.py原生Zig实跑：77460节点/name检查、重复解析/共享parent变化/重复名称/容量回退通过；68程序×3seed×600tick三路事件/状态摘要一致，故意索引翻位负对照失败。mock runner最多96 VM、禁QMTH，非完整游戏/描述符金标。tmp/recipe_index_host_check.log。
+- 带RR_FRAME_TRACE候选及同解析数据旧查找各3轮，202共同单步事件：logic5.913→5.890ms约23us，但build24.15–24.19→23.09–23.12ms，整帧30.16–30.20→29.08–29.11ms。额外约1ms不归因子节点查询；可能是代码布局/cache/调度，未闭合。logs/recipe_index_comparison.json。
+- 无探针候选3轮与完全off反向3轮，logs/recipe_index_candidate_release.json、recipe_off_release.json：首高弹候选27.838–28.266ms，off27.343–27.837；后候选30.003–30.132，off29.693–29.885。块边界不同，不能断言候选系统性回归，但明显没有兑现采样版约1ms收益。因此拒默认、不烧Flash，候选默认宏未定义，保留实验便于后续结构降级，不冒称配方化完成或加速有效。
+- 最终SoA --init恢复默认off，无探针镜像已GC hold后JTAG全量DDR回读一致，三轮真实关卡无FAIL/underflow/AXI并回大厅。全app/boot零浮点门禁tmp/recipe_off_audit.json；Flash仍89c56a0，DDR含c54f434尺寸键修复。未改RTL/综合/Flash，无push。首次归因构建rr_printf返回类型声明错误已修，失败构建未上板。
+- 结论：固定child扫描不是当前根本大头，不继续堆同类索引。已识别首要程序31 backshot，下一切片应针对其等待/运动段的通用VM与hot↔pool同步，保留原事件时刻；本轮尚未实施该专用执行器，也没有进行几何/引擎改造。
+
 ## 根本性优化路线批准与基线补测（2026-10-23）
 
 - 用户认可逻辑配方化→几何复用→实际像素/访存减负路线，完整边界及验收见ROOT-OPTIMIZATION.md。本轮只完成路线落盘和PERF基线，不宣称配方执行器/几何复用/引擎改造已经实现。

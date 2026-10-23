@@ -76,6 +76,11 @@ typedef struct BmlParser {
    bounce through a function pointer every impl every frame. */
 extern int g_bml_turn;
 
+/* Experimental fixed-child operands: opt in with RR_BML_OPERAND_INDEX.
+ * RR_BML_INDEX_BASELINE builds the same parse-time index but executes the old
+ * name scans. No extra parser/impl storage; parse rebuilds nodes' reserved _r0.
+ * Only child-list positions are cached, never parent/next or evaluated values. */
+
 /* 载入并校验二进制；返回 0 成功，负数为错误码 */
 int bml_parse(BmlParser* p, const uint8_t* blob, int length);
 

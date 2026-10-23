@@ -215,6 +215,67 @@ static void bml_fold_pool(BmlFNode* pool, uint32_t count)
     }
 }
 
+/* Fixed child operands, opt-in only. Reuse the blob's reserved node word:
+ * bit15 valid, four 3-bit child-list positions (7 = absent). This costs no
+ * pool, parser pointer or per-instance bytes and reparse always rebuilds it.
+ * A node with >7 children falls back wholesale. The blob is already writable
+ * (constant folding and shared parent mutation require that independently).
+ * Slot meanings depend ONLY on node name; first matching child wins exactly
+ * as in bml_get_child. Do not cache traversal/parent or evaluated formulas. */
+#ifdef RR_BML_OPERAND_INDEX
+static int bml_operand_slot(int kind, int name)
+{
+    switch (kind) {
+    case BML_N_fire:
+        if (name == BML_N_speed) return 0;
+        if (name == BML_N_direction) return 1;
+        if (name == BML_N_bullet) return 2;
+        if (name == BML_N_bulletRef) return 3;
+        break;
+    case BML_N_bullet:
+        if (name == BML_N_speed) return 0;
+        if (name == BML_N_direction) return 1;
+        if (name == BML_N_action) return 2;
+        if (name == BML_N_actionRef) return 3;
+        break;
+    case BML_N_repeat:
+        if (name == BML_N_times) return 0;
+        if (name == BML_N_action) return 1;
+        if (name == BML_N_actionRef) return 2;
+        break;
+    case BML_N_changeSpeed:
+        if (name == BML_N_term) return 0;
+        if (name == BML_N_speed) return 1;
+        break;
+    }
+    return -1;
+}
+
+static void bml_index_operands(BmlParser* p)
+{
+    uint32_t i, k;
+    for (i = 0; i < p->hdr->nodeCount; i++) {
+        BmlNode* n = (BmlNode*)(uintptr_t)&p->nodes[i];
+        uint16_t word = 0x8fffu;
+        n->_r0 = 0;                    /* no stale word survives reparse */
+        if (n->childCount > 7 ||
+            (n->name != BML_N_fire && n->name != BML_N_bullet &&
+             n->name != BML_N_repeat && n->name != BML_N_changeSpeed)) continue;
+        if (n->firstChild > p->hdr->childrenTotal ||
+            n->childCount > p->hdr->childrenTotal - n->firstChild) continue;
+        for (k = 0; k < n->childCount; k++) {
+            uint32_t c = p->children[n->firstChild + k];
+            int slot;
+            if (c >= p->hdr->nodeCount) break;
+            slot = bml_operand_slot(n->name, p->nodes[c].name);
+            if (slot >= 0 && ((word >> (slot * 3)) & 7u) == 7u)
+                word = (uint16_t)((word & ~(7u << (slot * 3))) | (k << (slot * 3)));
+        }
+        if (k == n->childCount) n->_r0 = word;
+    }
+}
+#endif
+
 /* ---------------------------------------------------------------- 载入 */
 int bml_parse(BmlParser* p, const uint8_t* blob, int length)
 {
@@ -259,6 +320,9 @@ int bml_parse(BmlParser* p, const uint8_t* blob, int length)
         }
         p->next_sib=ns;
     }
+#ifdef RR_BML_OPERAND_INDEX
+    bml_index_operands(p);
+#endif
     /* const 只是"只读"的口头承诺：调用方给的都是可写副本（g_blob / DDR barrage），
      * 折叠是就地改写那些副本，不是改 flash。 */
     /* RR_NO_FOLD 用来做折叠前/折叠后的 A/B：
@@ -278,6 +342,15 @@ uint32_t bml_get_child(const BmlParser* p, uint32_t node, int name)
 {
     const BmlNode* n = &p->nodes[node];
     uint32_t k;
+#if defined(RR_BML_OPERAND_INDEX) && !defined(RR_BML_INDEX_BASELINE)
+    if (n->_r0 & 0x8000u) {
+        int slot = bml_operand_slot(n->name, name);
+        if (slot >= 0) {
+            k = (n->_r0 >> (slot * 3)) & 7u;
+            return k == 7u ? BML_NULL : p->children[n->firstChild + k];
+        }
+    }
+#endif
     for (k = 0; k < n->childCount; k++) {
         uint32_t c = p->children[n->firstChild + k];
         if (p->nodes[c].name == (uint16_t)name) return c;

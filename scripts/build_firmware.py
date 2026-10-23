@@ -45,6 +45,12 @@ def build(init=False, rr_prof=False):
     base = ['-march='+isa,'-mabi='+abi,'-Oz','-ffreestanding',
             '-fno-builtin','-fno-pic','-msmall-data-limit=0','-ffunction-sections',
             '-fdata-sections','-finput-charset=UTF-8','-fexec-charset=UTF-8','-Wall','-Wextra','-Werror']
+    if os.environ.get('RR_BML_OPERAND_INDEX'):
+        base += ['-DRR_BML_OPERAND_INDEX']
+    if os.environ.get('RR_BML_INDEX_BASELINE'):
+        base += ['-DRR_BML_INDEX_BASELINE']
+    if os.environ.get('RR_RECIPE_PROFILE'):
+        base += ['-DRR_RECIPE_PROFILE']
     if os.environ.get('RR_SPAWN_BASELINE'):
         base += ['-DRR_SPAWN_BASELINE']
     if os.environ.get('RR_FRAME_TRACE'):

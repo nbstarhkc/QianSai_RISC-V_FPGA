@@ -230,6 +230,23 @@ rep('            for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);',
 
 # Optional attribution build; no per-bullet extra clocks in the normal image.
 import os as _os
+if _os.environ.get('RR_RECIPE_PROFILE'):
+    rep('uint32_t g_mv_math, g_mv_hit, g_mv_rest;',
+        '''uint32_t g_mv_math, g_mv_hit, g_mv_rest;
+uint32_t rr_recipe_ticks[128],rr_recipe_calls[128],rr_recipe_active;
+void rr_recipe_report(void){
+    extern int rr_printf(const char*,...);
+    for(unsigned p=0;p<128;p++)if(rr_recipe_calls[p])
+        rr_printf("RRPROGRAM id=%u calls=%u ticks=%u\\n",p,rr_recipe_calls[p],rr_recipe_ticks[p]);
+}''', 'recipe_counters')
+    rep('            g_foe_t_bml += FOE_PROF_TICK() - t_b0;\n#ifdef RR_WIDE_PROF',
+        '''            { uint32_t elapsed=FOE_PROF_TICK()-t_b0;
+              g_foe_t_bml+=elapsed;
+              if(rr_recipe_active && (unsigned)fe->barrage<128u){
+                  rr_recipe_ticks[fe->barrage]+=elapsed;rr_recipe_calls[fe->barrage]++;
+              }
+            }
+#ifdef RR_WIDE_PROF''', 'recipe_timing')
 if _os.environ.get('RR_DRAW_STATIC_BASELINE'):
     # Generation-only independent A/B: restore the original full publication.
     rep('            int refresh_draw_static = !h[i].pad_ || g_foe_pipe;\n',
