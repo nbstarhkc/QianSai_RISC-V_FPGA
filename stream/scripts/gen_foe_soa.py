@@ -95,6 +95,9 @@ rep('''    fe->spc = v;
         int _was = foe_live_flag[_mi];
         int _now = (v != NOT_EXIST);
         foe_live_flag[_mi] = (uint8_t)_now;
+#ifndef RR_SPAWN_BASELINE
+        foe_free_set(_mi, !_now);
+#endif
         if (_now && !_was) {
             foe_live_push(_mi); foe_to_hot(_mi);
             /* Force the first motion step to derive the sprite angle; 511 is
@@ -121,7 +124,8 @@ rep('''        fe->cnt++; fe->cntTotal++;
 
 rep('''            int mx0 = (sctbl_get(fe->d) * fe->spd) >> 8;
             int my0 = -((sctbl_get(fe->d + 256) * fe->spd) >> 8);''',
-    '''            if (!h[i].pad_ || g_foe_pipe) {
+    '''            int refresh_draw_static = !h[i].pad_ || g_foe_pipe;
+            if (!h[i].pad_ || g_foe_pipe) {
             int mx0 = (sctbl_get(h[i].d) * h[i].spd) >> 8;
             int my0 = -((sctbl_get(h[i].d + 256) * h[i].spd) >> 8);''', 'sctbl')
 
@@ -160,8 +164,12 @@ rep('''            fe->mx = mx * fe->xReverse;
                 h[i].ang = (int16_t)(1023 - get_deg(h[i].x - h[i].px, h[i].y - h[i].py));
             }
             ds[i].x=h[i].x; ds[i].y=h[i].y; ds[i].ang=h[i].ang;
-            ds[i].cnt=(uint16_t)h[i].cnt; ds[i].sizeq=h[i].sizeq;
-            ds[i].shape=h[i].bshape; ds[i].col=h[i].col; ds[i].kind=h[i].kind;''', 'mx')
+            ds[i].cnt=(uint16_t)h[i].cnt;
+            /* Keep the original publication point, including first-step sync. */
+            if (refresh_draw_static) {
+                ds[i].sizeq=h[i].sizeq;
+                ds[i].shape=h[i].bshape; ds[i].col=h[i].col; ds[i].kind=h[i].kind;
+            }''', 'mx')
 
 rep('''        if (fe->spc != BATTERY) {
             int amx = fe->mx < 0 ? -fe->mx : fe->mx;
@@ -222,6 +230,19 @@ rep('            for (k = 0; k < c->count; k++) bml_impl_run(&c->impls[k]);',
 
 # Optional attribution build; no per-bullet extra clocks in the normal image.
 import os as _os
+if _os.environ.get('RR_DRAW_STATIC_BASELINE'):
+    # Generation-only independent A/B: restore the original full publication.
+    rep('            int refresh_draw_static = !h[i].pad_ || g_foe_pipe;\n',
+        '', 'draw_static_baseline_condition')
+    rep('''            ds[i].cnt=(uint16_t)h[i].cnt;
+            /* Keep the original publication point, including first-step sync. */
+            if (refresh_draw_static) {
+                ds[i].sizeq=h[i].sizeq;
+                ds[i].shape=h[i].bshape; ds[i].col=h[i].col; ds[i].kind=h[i].kind;
+            }''',
+        '''            ds[i].cnt=(uint16_t)h[i].cnt; ds[i].sizeq=h[i].sizeq;
+            ds[i].shape=h[i].bshape; ds[i].col=h[i].col; ds[i].kind=h[i].kind;''',
+        'draw_static_baseline_publication')
 if _os.environ.get('RR_CPU_DETAIL'):
     text = text.replace('uint32_t g_mv_math, g_mv_hit, g_mv_rest;',
                         'uint32_t g_mv_math, g_mv_hit, g_mv_rest; uint32_t g_motion_hit, g_motion_miss;')

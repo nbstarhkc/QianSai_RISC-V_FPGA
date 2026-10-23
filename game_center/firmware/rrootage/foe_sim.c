@@ -394,10 +394,40 @@ static inline void foe_live_drop(int i)
     foe_n_live = (int16_t)(n - 1);
 }
 #endif
+#ifndef RR_SPAWN_BASELINE
+/* Allocation observes marks immediately; returning a slot does not reserve it. */
+static uint32_t foe_free_bits[FOE_MAX / 32];
+static uint32_t foe_free_words;
+static void foe_free_set(int i, int available)
+{
+    unsigned word = (unsigned)i >> 5;
+    uint32_t bit = 1u << ((unsigned)i & 31u);
+    if (available) {
+        foe_free_bits[word] |= bit;
+        foe_free_words |= 1u << word;
+    } else {
+        foe_free_bits[word] &= ~bit;
+        if (!foe_free_bits[word]) foe_free_words &= ~(1u << word);
+    }
+}
+static unsigned foe_high_bit(uint32_t bits)
+{
+    unsigned n = 0;
+    if (bits >> 16) { bits >>= 16; n += 16; }
+    if (bits >> 8) { bits >>= 8; n += 8; }
+    if (bits >> 4) { bits >>= 4; n += 4; }
+    if (bits >> 2) { bits >>= 2; n += 2; }
+    if (bits >> 1) n++;
+    return n;
+}
+#endif
 static inline void foe_mark(Foe* fe, int v)
 {
     fe->spc = v;
     foe_live_flag[foe_index_of(fe)] = (uint8_t)(v != NOT_EXIST);
+#ifndef RR_SPAWN_BASELINE
+    foe_free_set(foe_index_of(fe), v == NOT_EXIST);
+#endif
 }
 
 void foe_init(void)
@@ -407,16 +437,39 @@ void foe_init(void)
         foes[i].spc = NOT_EXIST; foe_live_flag[i] = 0; g_cmd_used[i] = 0;
     }
     foeIdx = FOE_MAX;
+#ifndef RR_SPAWN_BASELINE
+    for (i = 0; i < FOE_MAX / 32; i++) foe_free_bits[i] = UINT32_MAX;
+    foe_free_words = UINT32_MAX;
+#endif
 }
 
 Foe* foe_get_next(void)
 {
+#ifdef RR_SPAWN_BASELINE
     int i;
     for (i = 0; i < FOE_MAX; i++) {
         foeIdx--; if (foeIdx < 0) foeIdx = FOE_MAX - 1;
         if (!foe_live_flag[foeIdx]) break;
     }
     if (i >= FOE_MAX) return NULL;
+#else
+    unsigned start, word;
+    uint32_t bits, words;
+    if (!foe_free_words) {
+        if (foeIdx == FOE_MAX) foeIdx = 0;
+        return NULL;
+    }
+    start = (unsigned)(foeIdx - 1) & (FOE_MAX - 1u);
+    word = start >> 5;
+    bits = foe_free_bits[word] & (UINT32_MAX >> (31u - (start & 31u)));
+    if (!bits) {
+        words = foe_free_words & ((1u << word) - 1u);
+        if (!words) words = foe_free_words;
+        word = foe_high_bit(words);
+        bits = foe_free_bits[word];
+    }
+    foeIdx = (int)(word * 32u + foe_high_bit(bits));
+#endif
     return &foes[foeIdx];
 }
 
@@ -545,6 +598,7 @@ static void runner_setup(int idx)
         r->get_bullet_speed_y = cb_speed_y;
     }
     r->user = &foes[idx];
+#ifdef RR_SPAWN_BASELINE
     r->get_bullet_direction = cb_bullet_direction;
     r->get_aim_direction = cb_aim_direction;
     r->get_bullet_speed = cb_bullet_speed;
@@ -561,6 +615,7 @@ static void runner_setup(int idx)
     r->do_accel_y = cb_accel_y;
     r->get_bullet_speed_x = cb_speed_x;
     r->get_bullet_speed_y = cb_speed_y;
+#endif
 }
 
 /* Active appearance must track shapeType (draw reads bshape/bsize, not the

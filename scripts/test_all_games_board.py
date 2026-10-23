@@ -168,7 +168,11 @@ def main():
                 assert right['x']>left['x'] and right['laser']>0 and left['laser']>0,(right,left)
                 board.pad(0);stopped1=rr_sample();stopped2=rr_sample()
                 assert stopped1['x']==stopped2['x'],(stopped1,stopped2)
-                board.tap('t')
+                title_response=board.tap('t')
+                dual=re.search(r'\[rr\] dual_sample=(\d+)',title_response)
+                if dual and dual[1]=='0':
+                    restored=board.tap('t')
+                    assert '[rr] dual_sample=1' in restored,restored
                 modes=[]
                 for expected in (1,2,3,4,0):
                     board.tap('k');sample=rr_sample()

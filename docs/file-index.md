@@ -544,3 +544,7 @@ rr_loop.inc（2026-10-23补充）: F:板端实际逻辑与绘制调度、关卡�
 
 scripts/perf/compare_event_slice.py: F:按关卡起止步号、活槽数及单步工作量配对延迟输出的RRE逐帧记录 | R:game_center/firmware/rrootage/rr_loop.inc,scripts/perf/normal_window.py | A:--baseline/--candidate日志前缀、--runs、--out JSON；时间ticks按100MHz转换 | S:必须完整RREVENT done且少于384条；只比较共同单步，不替代状态/RNG与像素金标
 rr_loop.inc: F:rRootage实际更新与渲染主循环及可选有界事件采样 | R:game_center/firmware/rrootage/frame_sim.c,firmware/hw.c | A:RR_FRAME_TRACE启用step250–500高DDR记录并在窗口后集中输出 | S:发行不启用；不改变逻辑步进或插入fence；RRE活槽含电池，不代表发射尝试数
+
+scripts/perf/check_spawn_bitmap.py: F:真实旧新分配器及mark/init对拍 | R:game_center/firmware/rrootage/foe_sim.c | A:Python38+Zig | S:保游标与逆向首空槽、返回不预占；负对照摘要位错误须失败
+scripts/perf/check_drawspr_refresh.py: F:固定39ea537真实函数对拍静态字段条件发布 | R:stream/scripts/gen_foe_soa.py | A:临时树生成、120140比较及五负对照 | S:不改实际生成物；使用运动/簿记桩，不替代VM与像素金标
+scripts/perf/op9_gap_probe.py: F:真实op9链随机背压测批次空档 | R:stream/tb/tb_op9full.sv,stream/rtl/blit_queue_w2.v,stream/rtl/sprite_batch.v | A:--seed --size，Icarus临时目录 | S:预置命令排除CPU供给；无真实DDR桥/扫描；前端暴露与核心空闲重叠不可相加
