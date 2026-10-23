@@ -558,6 +558,9 @@ void rr_frame_end(void){
     blit_batch_end();g_sec[7]+=tick()-t;
     t=tick();
     rr_fb=present(rr_fb);g_sec[13]+=tick()-t;
+#ifdef RR_FRAME_TRACE
+    { extern uint32_t rr_trace_present; rr_trace_present=tick(); }
+#endif
     g_sec[14]+=eng_cycles-rr_engine_start;g_sec[15]+=stage_eng[0]-rr_ring_start;
     {   /* Snapshot the WORST frame as a whole — independent per-bucket maxes
             come from different frames and hide what the hitch actually was. */

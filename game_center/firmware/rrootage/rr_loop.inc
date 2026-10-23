@@ -25,6 +25,11 @@ static int mot_step(int32_t *acc,int16_t v)
     if(n>1)n=1; else if(n<-1)n=-1;
     return n;
 }
+static unsigned rr_stage_step;
+static int rr_stage_running;
+#ifdef RR_FRAME_TRACE
+extern uint32_t rr_trace_first,rr_trace_last,rr_trace_done,rr_trace_present;
+#endif
 int rr_game_main(void)
 {
     blit2_init();
@@ -43,6 +48,10 @@ int rr_game_main(void)
     rr_printf("[rr] ready: 40 stages, 4 modes, 68 barrages\n");
     for(;;){
         uint32_t l0=blit2_hal_tick();
+#ifdef RR_FRAME_TRACE
+        uint32_t scan_ticks=0;
+        rr_trace_first=rr_trace_last=rr_trace_done=rr_trace_present=0;
+#endif
         RrInput in=rr_poll();
         uint32_t l1=blit2_hal_tick();
         if(in.back) { rr_bench_stop(); return 0; }
@@ -167,6 +176,10 @@ int rr_game_main(void)
             break;
         }
 
+            if(g_status==ST_INGAME){
+                if(!rr_stage_running){rr_stage_step=0;rr_stage_running=1;}
+                rr_stage_step++;
+            }else rr_stage_running=0;
             g_in_btn=g_in_btn2=0;
             bossLastDamage=0;   /* 本步是否打到 BOSS，步进结束再读 */
             SECU(0);
@@ -201,6 +214,13 @@ int rr_game_main(void)
                 uint32_t ft1=0;
 #endif
                 int nimpl=0;
+#ifdef RR_FRAME_TRACE
+                uint32_t scan_start=blit2_hal_tick();
+#endif
+#ifndef RR_SCAN_BASELINE
+                if(rr_bench_active())
+#endif
+                {
                 for(int bi=0;bi<FOE_MAX;bi++){
                     /* 只数“还在跑命令”的 impl：ACTIVE_BULLET 在 BML end 后不会改 spc，
                      * 数 spc 会把僵尸 VM 算进去（实测 334/步 vs 真活跃 ~5）。 */
@@ -210,6 +230,10 @@ int rr_game_main(void)
                      * foe_cmd_live()（见 foe_sim），见下。 */
                     nimpl+=foe_cmd_live(bi);
                 }
+                }
+#ifdef RR_FRAME_TRACE
+                scan_ticks+=blit2_hal_tick()-scan_start;
+#endif
                 if(rr_bench_active())rr_bench_step(ft1-ft0,nf,nimpl);
             }
             SECU(3);
@@ -229,12 +253,22 @@ int rr_game_main(void)
         g_back_fb=0; /* blit2_fb() names the safe back buffer selected by main. */
         render_frame();demo_overlay();rr_frame_end();
         uint32_t l3=blit2_hal_tick();
+#ifdef RR_FRAME_TRACE
+        if(g_status==ST_INGAME && rr_stage_step>=100 && rr_stage_step<=650 && (rr_stage_step%24)<steps){
+            uint32_t ca=blit2_hal_tick(),cb=blit2_hal_tick();
+            rr_printf("RRT step=%u nf=%u logic=%u build=%u first=%u last=%u done=%u present=%u end=%u scan=%u pair=%u\n",
+                rr_stage_step,(unsigned)foe_live_count(),(l2-l0)/100u,(rr_trace_last-l2)/100u,
+                rr_trace_first?(rr_trace_first-l0)/100u:0,rr_trace_last?(rr_trace_last-l0)/100u:0,
+                (rr_trace_done-l0)/100u,(rr_trace_present-l0)/100u,(l3-l0)/100u,scan_ticks/100u,cb-ca);
+        }
+#endif
         g_loop[0]+=l1-l0;              /* rr_poll (UART + gamepad) */
         g_loop[1]+=l2-l1;              /* input handling + logic steps */
         g_loop[2]+=l3-l2;              /* render + handoff + pacing loop */
         if((frame++%60)==0){
             int bullets=0;
             for(int i=0;i<FOE_MAX;i++)if(foe_live_flag[i]&&foes[i].spc!=BATTERY)bullets++;
+            rr_printf("RRALIGN step=%u seed=%d\n",rr_stage_step,stageSeed);
             rr_telemetry(frame,logic,g_status,g_actual_stage,g_actual_mode,ship.x,ship.y,boss.shield,laserWidth,bullets);
         }
     }

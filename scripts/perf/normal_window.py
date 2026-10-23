@@ -19,6 +19,7 @@ for run in range(runs):
         elapsed=time.monotonic()-start
         b.exit('rrootage')
     finally: b.close()
+    text=text.replace('\\n','\n')
     rows=[]
     for block in re.split(r'(?=RR frame=)',text):
         if not block.startswith('RR frame='): continue
@@ -28,6 +29,14 @@ for run in range(runs):
             lines=[l for l in block.splitlines() if l.startswith(prefix)]
             if lines: row[label]=kv(lines[0])
         if row.get('status')==1 and row.get('stage')==18: rows.append(row)
+    align={}
+    for line in text.splitlines():
+        if line.startswith('RRALIGN '): align={k:int(v) for k,v in re.findall(r'(\w+)=(-?\d+)',line)}
+        elif line.startswith('RR frame='):
+            f=re.search(r'frame=(\d+)',line)
+            if f and align:
+                for row in rows:
+                    if row['frame']==int(f[1]): row['align']=align.copy()
     result.append(dict(run=run,wall_s=elapsed,rows=rows))
     hot=[r for r in rows if r.get('bullets',0)>=850]
     print(name,run,'hot',[(r['logic'],r['bullets'],r.get('loop',{}).get('total'),r.get('worst',{}).get('total')) for r in hot], 'max',max((r.get('worst',{}).get('total',0) for r in rows),default=0),flush=True)

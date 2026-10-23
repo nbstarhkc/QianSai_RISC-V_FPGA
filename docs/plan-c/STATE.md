@@ -1,5 +1,18 @@
 # 方案 C 状态板
 
+## 正常玩法移除无用bench扫描（2026-10-23）
+
+- 起点fonly-base/b7700dc（运行684f6ff）；独占frame-critical锁。没有重试op10，不改RTL/cache/fence/发布/画序/原interval降速。实际rr_loop.inc每逻辑步无条件扫1024槽，读spc并foe_cmd_live统计nimpl，但唯一消费者rr_bench_step只在bench激活时调用；foe_cmd_live与bml_impl_is_end均只读。切片仅将原扫描限制到rr_bench_active，正常玩法不再执行。
+- 关卡内rr_stage_step按实际ST_INGAME步骤累计，RRALIGN每60渲染帧输出step/seed，两侧一致保留低频遥测。NORMAL stage18 seed191875，无移动开火，覆盖涨弹/850–1009持续/清弹。不是全局logic跨run直比，仍存在块边界8–18步差异，不报严格同帧收益百分比。
+- 整帧因果：rr_poll→输入/多个逻辑步→batch_begin→render（其中环槽等待、每64条sync_cache后发布）→batch_end真实fence→present（内部再次fence，等待上一交换后提交本次交换）→pacing。total是相邻报告墙钟/渲染帧，包含多步/等待/报告；g_loop render含排空/呈现/pacing，engine忙/事件重叠不能相加。原降速仍16–32ms，fps不是逻辑Hz。
+- RR_FRAME_TRACE仅归因构建，CLINT空对27tick=0.27us（不混前轮21）；仅有限边界和约每24stage步一行。baseline无用扫描step288/987活体1.363ms、312/924为1.344、336/915为1.355；双步约2.7ms。首次trace被present第二个空fence覆盖，旧“末fence仅1us”作废。修正只取首次fence，logs/normal_frame_trace_fixed_0.uart.log：step288 logic6.689ms，first6.923、fence入口31.403、done31.407、present返回31.421、end31.435ms；312入口32.544→done32.560，336入口30.750→done30.804。说明这些样本大部分等待在render内，未证明可删fence；present返回也非当前交换已显示完成。没有改栅栏。
+- scripts/perf/check_bench_scan.py提取实际扫描块和真实foe_cmd_live，1000种池状态bench统计完全一致、normal零impl读取；反转bench条件负对照FAIL，显式-UNDEBUG。只读统计删除不改变游戏状态/RNG/描述符；未跑全游戏像素金标，不冒称全画面验证。
+- 无trace发行三轮logs/normal_scan_base.json与normal_scan_candidate.json：首高弹基线stage297–299、930–947弹，total32.031/31.806/31.479ms；候选stage289–291、955–966弹29.784/29.575/29.608。后高弹基线stage423–425、983–992弹34.497/34.581/34.829；候选stage406–409、978–988弹32.193/32.327/32.023ms。foe首段7.292–7.453→5.701–5.730，后段8.919–9.078→6.778–6.803；engine约13.9–14.0ms、ringwait约4ms未吸收收益。整帧稳定降约2ms，但块均值不是逐帧p99。
+- stage250–500遥测最差基线53.559/48.519/49.404、候选48.376/46.412/46.891ms，仅最差观察值，不称尾分位。仍约30–34绘制fps，原逻辑降速未解决，未达普通千弹50–60fps目标。
+- 工具错误如实记录：首次baseline装载时并行构建覆盖blit.bin导致读回比较失败CPU halt；改不可变tmp/scan_baseline.bin重载，完整回读及独立大厅确认后才采三轮。之后装载/读回不并行构建或UART。归因首次函数section属性落在变量上编译失败已修，没有上板运行失败。
+- 最终默认RR_FRAME_TRACE/RR_SCAN_BASELINE均未启用；重建bin与三轮候选逐字节一致，app/boot零浮点通过。payload4,950,372B SHAacd7290a5122549dd09b5954bb1bc4702d0a8e6c93d32f1382f104d491015c06；app.flash.bin4,950,404B SHA629b8ba8e405ddd6844ae91574f09d94918c8ef995a1ac5746a50ef2a6e4866c。实际app-only写0x200000，4,950,404B独立逐字节回读一致，另解码readback核对一致，logs/flash_20261023_121408。Flash后真实关卡冒烟955/861/978弹total29.774/30.899/32.211ms，无FAIL/underflow/AXI，回大厅且COM11独立open/close释放。配置Flash未动，物理冷启动及其他四游戏新回归未测，无push。
+
+
 ## op10有序记录list实验：当前证据未达默认门禁（2026-10-23）
 
 - 实际完成RTL实现、真实链仿真、完整PnR和同位流板测。实验保存在本地experiment/ordered-list-20261023 / 9d4fe7d；默认fonly-base不含候选，恢复684f6ff。Flash两区未写，无push。

@@ -286,6 +286,9 @@ static uint32_t* ring_slot(void){
 /* Finish one descriptor. Once a full round of 16 is built, write D-cache back to
    DDR (the sparse slots alias only 5 lines) and publish the absolute tail; the
    continuous fetcher drains those 16 while the CPU builds the next round. */
+#ifdef RR_FRAME_TRACE
+uint32_t rr_trace_first,rr_trace_last,rr_trace_done,rr_trace_present;
+#endif
 __attribute__((section(".text.ddr")))
 static void ring_commit(void){
  r_submitted++;
@@ -295,6 +298,9 @@ static void ring_commit(void){
   uint32_t t=tick();
   sync_cache(); barrier();
   B(0xb4)=r_submitted; barrier();
+#ifdef RR_FRAME_TRACE
+  if(!rr_trace_first)rr_trace_first=tick();
+#endif
   r_cleaned=r_submitted;
   ring_flushes++;
   ring_flush_ticks+=tick()-t;
@@ -312,6 +318,9 @@ static void ring_flush_all(void){
   sync_cache(); barrier(); B(0xb4)=r_submitted; barrier(); r_cleaned=r_submitted;
   ring_flushes++; ring_flush_ticks+=tick()-t;
  }
+#ifdef RR_FRAME_TRACE
+ if(!rr_trace_last)rr_trace_last=tick();
+#endif
  uint32_t target=r_base+r_submitted,t=tick();
  /* Queue-idle is NOT completion: the DDR fetcher can still have the tail in
     flight. Wait for the completion counter too, otherwise present() may flip a
@@ -326,6 +335,9 @@ static void ring_flush_all(void){
    fail(9);
   }
  }
+#ifdef RR_FRAME_TRACE
+ if(!rr_trace_done)rr_trace_done=tick();
+#endif
  r_reclaimed=r_submitted; r_cleaned=r_submitted;
  uint32_t c=B(0x60); eng_cycles+=c-queue_cycles; queue_cycles=c;
 }

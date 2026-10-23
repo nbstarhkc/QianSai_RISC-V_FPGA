@@ -1,5 +1,7 @@
 > **2026-10-09 补记（纯文档，不改变下列各段结论）**：新建 `docs/file-index.md`——全仓库逐文件 FRAS 索引（437 个手写文件每文件一行 + 6 个树级条目），14 个分片并行精读产出，完整性核对 `logs/_fi_check.py` 全过（MISSING 0/EXTRA 0）。顺带核实：rr_div3 实际在 `rr_port.c`（非 rr_fastmath.h）、stream/firmware 四个 *_soa.c 均为 gen_*_soa.py 生成物。未动源码/RTL/固件，未综合、未上板、未写 Flash。
 
+2026-10-23正常玩法移除每步无用1024槽bench统计扫描；真实stage相对步数对齐三轮整帧约省2ms，仍未达千弹50–60fps。修正双fence时间戳后保留原栅栏；证据与固化状态见STATE顶部。
+
 2026-10-23 op10有序记录实验已完成真实仿真/PnR/板测；当前整帧证据未达收益门禁，拒默认。实验归档9d4fe7d，默认及板上恢复684f6ff，Flash未写；详见STATE顶部。
 
 2026-10-23 NORMAL stage18稳定运动复用：已有pad有效位在spawn/BML同步时失效，真实高弹约91%运动数学复用；三轮发行首高弹块33.849–34.463→31.609–32.236ms，仍未达50–60fps。app-only Flash独立回读一致、真实关卡冒烟通过，COM11释放；详见docs/plan-c/STATE.md顶部。

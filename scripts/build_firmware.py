@@ -45,6 +45,10 @@ def build(init=False, rr_prof=False):
     base = ['-march='+isa,'-mabi='+abi,'-Oz','-ffreestanding',
             '-fno-builtin','-fno-pic','-msmall-data-limit=0','-ffunction-sections',
             '-fdata-sections','-finput-charset=UTF-8','-fexec-charset=UTF-8','-Wall','-Wextra','-Werror']
+    if os.environ.get('RR_FRAME_TRACE'):
+        base += ['-DRR_FRAME_TRACE']
+    if os.environ.get('RR_SCAN_BASELINE'):
+        base += ['-DRR_SCAN_BASELINE']
     opts = [*base,'-I','firmware','-I','game_center/firmware',
             '-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include']
     # The quantum-burst HAL is compiled like firmware code (firmware/game.h first)
