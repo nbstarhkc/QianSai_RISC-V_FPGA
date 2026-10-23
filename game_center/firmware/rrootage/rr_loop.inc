@@ -68,11 +68,11 @@ int rr_game_main(void)
         if(in.ch=='y'){ rr_bench_start(); g_status=ST_INGAME; }
 #ifdef RR_SOA
         if (g_perf_mode) {   /* PERF element scene: B/X = size, Y = pattern (keys: [ ] v) */
-            if (in.rise & 32u) elem_add_size(-0.05f);    /* pad B = GC_B: smaller */
-            if (in.rise & 128u) elem_add_size(0.05f);    /* pad X = GC_X: larger */
+            if (in.rise & 32u) elem_add_size(-50);    /* pad B = GC_B: smaller */
+            if (in.rise & 128u) elem_add_size(50);    /* pad X = GC_X: larger */
             if (in.rise & 64u) elem_next_pattern();      /* pad Y = GC_Y */
-            if (in.ch == '[') elem_add_size(-0.05f);
-            else if (in.ch == ']') elem_add_size(0.05f);
+            if (in.ch == '[') elem_add_size(-50);
+            else if (in.ch == ']') elem_add_size(50);
             else if (in.ch == 'v') elem_next_pattern();
             else if (in.ch == 'b') elem_bench_restart();   /* 600->2000 in +50 steps */
         }

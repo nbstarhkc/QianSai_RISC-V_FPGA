@@ -1,5 +1,13 @@
 # 方案 C 状态板
 
+## 根本性优化路线批准与基线补测（2026-10-23）
+
+- 用户认可逻辑配方化→几何复用→实际像素/访存减负路线，完整边界及验收见ROOT-OPTIMIZATION.md。本轮只完成路线落盘和PERF基线，不宣称配方执行器/几何复用/引擎改造已经实现。
+- 89c56a0干净起点，无并发硬件进程，recipe-route独占锁。补测真实PERF螺旋pat1：16px1000弹55fps。首次原定14px扫实际仍打印size16，发现rr_loop.inc四处elem_add_size仍传±0.05f，而接口已整数千分单位，隐式转int为0。改为±50，只恢复尺寸键功能，不改NORMAL玩法。
+- SoA --init构建、全app/boot零浮点门禁通过（tmp/recipe_baseline_build.log、recipe_baseline_audit.json）；GC hold后串口关闭再JTAG，完整DDR回读一致。修复后第二次扫实为16px1000弹55fps、14px1000弹56fps，logs/perf_route_fixed_20261023.uart.log。为单轮逐档扫描、每档约60逻辑步，不是p99或严格稳态重复验收；v键同时触发旧pushbench，切图案过渡43fps样本不算稳态千弹成绩。
+- 当前板上DDR为尺寸输入修复版，已回大厅且串口释放。未写Flash（Flash仍89c56a0），未改RTL、未综合、未push；物理冷启动未测。
+- 第19关具体运行程序身份及贡献占比尚未补采，首个逻辑配方化对象尚未确定；不能凭normal目录挑程序。下轮沿既有事件采样补身份，之后只实现单程序小切片，不全量重写。
+
 ## 发射分配与普通弹减写已固化（2026-10-23）
 
 - 起点39ea537，用户授权按发射初始化→普通弹→有证据才改引擎推进。工作锁spawn-simple-consumption独占，无RTL修改、无综合、无push。
