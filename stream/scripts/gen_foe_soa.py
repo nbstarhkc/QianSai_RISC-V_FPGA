@@ -36,13 +36,6 @@ rep("""            fe->mx = mx * fe->xReverse;
         { uint32_t t_ms = FOE_PROF_TICK(); g_mv_math += t_ms - t_m0; t_m0 = t_ms; }""", 'mvmath')
 
 rep('uint8_t foe_live_flag[FOE_MAX];', r'''uint8_t foe_live_flag[FOE_MAX];
-static int16_t foe_live_idx[FOE_MAX];
-static int16_t foe_n_live;
-static inline void foe_live_push(int i){if(i>=0&&i<FOE_MAX&&foe_n_live<FOE_MAX){foe_live_idx[foe_n_live++]=(int16_t)i;}}
-static inline void foe_live_drop(int i){
- int16_t k,n;if(i<0||i>=FOE_MAX)return;
- n=foe_n_live;for(k=0;k<n;k++)if(foe_live_idx[k]==(int16_t)i){foe_live_idx[k]=foe_live_idx[n-1];foe_n_live=(int16_t)(n-1);break;}
-}
 /* 热结构：mv 算术字段前置连续 → 常见 rank==FIX_ONE 路径命中同一条 cache line。
  * 旧布局 x/y 在行首、d/spd/rank 跨到第 2-3 行，算术段每弹 2-3 次冷 miss
  * （板测 ~190 拍/弹是 D$ 缺失，算术本身只 20-40 拍）；amx/amy 并入本结构，

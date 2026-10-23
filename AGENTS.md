@@ -1,5 +1,8 @@
 # riscv_hdmi：操作约定与当前状态
 
+2026-10-23 NORMAL真实黄格stage18最小回收优化已固化：保持活表swap-last次序，用2KiB逆索引消除删除线性扫描；三轮logic400–700最差中位85.130→59.592ms，仍约31逻辑Hz，千弹持续未达50–60fps。app-only独立回读一致，详见docs/plan-c/STATE.md顶部。
+
+
 2026-10-23 无FPU阶段完成：官方 RV32IM SoC 已接入，map/interface/pnr/pgm 全 PASS，XLR 52,095/60,800、RAM 239/256、DSP 56，core setup +0.716ns。配置与应用已烧写且独立逐字节回读一致（logs/flash_20261023_024330）；COM11 五游戏移动/操作/退出重入全部 PASS（logs/rv32im_games_retry_20261023.json），测试已覆盖 rRootage 五模式。应用+boot 零浮点门禁通过，应用4,950,180 B。物理冷启动、完整视觉观感及固定场景性能A/B尚未验收；证据与哈希见 docs/plan-c/STATE.md 顶部。
 
 

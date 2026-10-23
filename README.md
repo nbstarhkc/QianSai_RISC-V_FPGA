@@ -1,5 +1,8 @@
 # RISC-V / FPGA 幸存者游戏
 
+2026-10-23 NORMAL真实黄格stage18最小回收优化已固化：保持活表swap-last次序，用2KiB逆索引消除删除线性扫描；三轮logic400–700最差中位85.130→59.592ms，仍约31逻辑Hz，千弹持续未达50–60fps。app-only独立回读一致，详见docs/plan-c/STATE.md顶部。
+
+
 2026-10-23：全五游戏应用与 boot 已通过零浮点门禁；官方无 FPU 的 RV32IM SoC 已完成综合、布局布线与烧写。XLR 52,095/60,800，RAM 239/256，DSP 56，core setup +0.716ns。Flash 配置和应用均独立逐字节回读一致，五游戏操作及退出重入回归全部 PASS。物理冷启动、完整视觉观感与固定场景性能 A/B 仍待验收；完整证据见 docs/plan-c/STATE.md 顶部。
 
 

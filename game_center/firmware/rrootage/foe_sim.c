@@ -361,6 +361,39 @@ int foe_index_of(const Foe* fe) { return (int)(fe - foes); }
    lines), so only the slots that really hold something touch the records.
    Every write to spc goes through foe_mark() to keep the two in step. */
 uint8_t foe_live_flag[FOE_MAX];
+#ifdef RR_SOA
+/* Dense list order is observable by draw/diagnostics. Keep swap-last removal,
+ * but find its position in O(1); reset count makes stale positions harmless. */
+static int16_t foe_live_idx[FOE_MAX];
+static uint16_t foe_live_pos[FOE_MAX];
+static int16_t foe_n_live;
+#ifndef RR_LIVE_LINEAR
+#define RR_LIVE_LINEAR 0
+#endif
+static inline void foe_live_push(int i)
+{
+    if (i >= 0 && i < FOE_MAX && foe_n_live < FOE_MAX) {
+        foe_live_pos[i] = (uint16_t)foe_n_live;
+        foe_live_idx[foe_n_live++] = (int16_t)i;
+    }
+}
+static inline void foe_live_drop(int i)
+{
+    int k, n, tail;
+    if (i < 0 || i >= FOE_MAX) return;
+    n = foe_n_live;
+    if (RR_LIVE_LINEAR) {
+        for (k = 0; k < n; k++) if (foe_live_idx[k] == i) break;
+    } else {
+        k = foe_live_pos[i];
+    }
+    if (k >= n || foe_live_idx[k] != i) return;
+    tail = foe_live_idx[n - 1];
+    foe_live_idx[k] = (int16_t)tail;
+    foe_live_pos[tail] = (uint16_t)k;
+    foe_n_live = (int16_t)(n - 1);
+}
+#endif
 static inline void foe_mark(Foe* fe, int v)
 {
     fe->spc = v;

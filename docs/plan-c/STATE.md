@@ -1,5 +1,18 @@
 # 方案 C 状态板
 
+## NORMAL 黄格真实关卡回收优化（2026-10-23，已固化）
+
+- 起点已核实：fonly-base/1e0e954，工作树干净，无checkpoint恢复；工作锁 docs/plan-c/.lock 独占。本轮只改软件，RTL/配置Flash未改。
+- 黄格来自 frame_sim.c:g_hot_stages：NORMAL 内部18/16/15（显示19/17/16）。复用Board在COM11进入stage18、固定关卡seed191875、无移动/无开火输入，真实BML及全部碰撞/消散/绘制保留；板上实际达到1009弹。脚本 scripts/perf/normal_window.py；基线logs/normal_live_baseline.json，最终候选logs/normal_live_candidate_full.json及各自UART。最后回大厅，COM11释放。
+- 测量支持的最小刀：foe_live_drop旧版每次回收扫描密集表，清池反复O(N²)。源foe_sim.c的RR_SOA段增加2KiB逆索引，保留原swap-last列表排列；生成器删除旧函数注入，实际foe_sim_soa.c同步。foe_init清计数，push覆盖复用位置，删除更新末项逆位置；不改变发射时刻/数量/轨迹/生命周期/碰撞/RNG顺序。新增RAM位于高DDR .rrbss，非OCR；map的foe_live_pos=0x0201e210，仅作为本镜像证据，禁止硬编码复用。
+- 三轮同真实逻辑窗口400–700最差帧（RRPX，不是p99）：基线84.670/85.677/85.130ms，候选56.040/59.743/59.592ms，中位-30.0%。同次清弹所在60渲染帧遥测块最差：84.670/85.677/85.130→29.650/33.461/39.171ms；候选后两轮该块最差已不是清弹帧，不能称其为清弹单帧耗时。基线清弹最差foe64.708–64.738ms，候选首轮清弹foe10.499ms；其余发射/BML尖峰仍约30–34ms。
+- 高弹遥测块（850–1009弹）平均total：基线36.648–38.327ms，候选33.481–36.905ms；engine13.367–14.036ms基本未变，ringwait基线4.737–5.117→3.908–4.398ms，未全转等待。按逻辑步增量/墙钟折算仍约31Hz，游戏自带降速未解决。遥测块边界受运行速度影响，不能把不同弹数块当严格千弹同帧A/B；没有每帧p50/p99或60fps结论。
+- 正确性：scripts/perf/check_live_index.py提取真实新函数和1e0e954真实旧函数，392190个变更事件逐次表序一致（满池/重进重置/槽复用/重复删除/随机），删swap-last逆更新的负对照失败；显式-UNDEBUG。该刀只改变内部索引查找且逐事件列表保持一致；未运行完整游戏逐步状态/描述符及逐像素对拍，不能冒称全游戏金标准通过。未扩造框架。
+- 构建：SoA生成物重跑逐字节一致，4,950,196B（+16B）；实际blit/boot ELF零软浮点入口/F指令。blit.bin SHA256 fcdd9bd12c2d639feff436c1a2d10c3dc574d4b0c5c6eb3cbfcd7efcf17446d5；app.flash.bin 4,950,228B SHA256 46b5c4389cfbf35c1771816c2329c36fb16df1f7499b3ed1999c685dc157c447。
+- 上板：JTAG完整DDR回读4,950,196B一致（logs/dev_load.log，tmp/normal_live_load.log）；随后flash_image.py不带configuration，只写app@0x200000，独立逐字节回读一致（logs/flash_20261023_090355，tmp/normal_live_flash.log），另重新解码回读并SHA验证。恢复FPGA后真实关卡三轮复测无FAIL/underflow/AXI；物理冷启动未测，本轮未重跑其他四游戏。已有用户视觉确认属于1e0e954基线。
+- 局限：foe发射/BML、运动、命中回收现有细分未在本轮逐项完整重新标定；只用真实foe总段与删除复杂度定位此刀，段嵌套不相加，未用rdcycle。千弹持续目标50–60fps/不降速仍未达成，后续优先测发射/BML实际工作，不恢复人工风暴替代验收。仅本地提交，不push。
+
+
 ## RV32IM 无 FPU 上板收官（2026-10-23）
 
 - 当前基线软件提交 `7e51bd1`。活动 `ip/soc` 与 `logs/rr_soc_rv32im/ip/soc` 的官方候选配置及主要网表逐字节一致，FPU=0、FPEXT=0；`soc.v` 无 system_fpu/FpuPlugin。保留已有 CFU/缓存/外设，不手编网表。
