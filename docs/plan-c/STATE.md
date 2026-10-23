@@ -1,5 +1,17 @@
 # 方案 C 状态板
 
+## boss真实几何归因与XY切片实验（2026-10-23，拒默认）
+
+- 起点12eb33e，默认代码2a01ab4，独占boss-geometry锁。实际完成两版归因应用构建（每次--init）、JTAG全量回读、真实NORMAL stage18 seed191875测量，随后无探针候选三轮及反向基线三轮。没有改RTL/游戏规则/fence，没有综合或Flash写入。实验归档experiment/boss-xy-20261023 / 7f223cb，默认已恢复。
+- 实测logs/boss_geometry_detail_0.uart.log：boss稳定帧sqrt42次约0.412–0.420ms，d2_div_d304次约1.039–1.067ms；rr_submit_affine182次约3.23–4.54ms，xy43次约0.69–1.83ms（抽样帧存在等待波动）。boss段约12.3ms（有探针扰动），RRS环等待约1.9–2.2ms；提交计时包含等待，不能再相加。sqrt/div合计约1.47ms，不是约9ms非环等待的大头；提交+映射为已测最大调用块，余下几何/投影未完全拆开，不能声称全闭合。探针增加频繁CLINT读，报告每60帧一个单帧样本；未把归因版当性能A/B。
+- 几何缓存可行性实测logs/boss_geometry_reuse_0.uart.log：256直接映射完整键(axf,ayf,bxf,byf,w,h,ax,ay)，高弹附近83/8160、0/8160、83/8160，未证明足够复用覆盖，不实现该缓存。只否定该具体键/表组织，不推断所有缓存无用。
+- 实际切片RR_GEOM_XY：生成器把emit_seg_i/emit_tri_i已有裁剪后x0/y0直接传既有rr_submit_affine_xy，删去构造dst后rr_submit_affine再除FB_STRIDE求坐标的往返；其余几何/画序/提交顺序保持。既有emit_cell_ang_fx本来已走xy，不算新成果。候选4,950,324B，隔离tmp/boss_xy_candidate.bin；基线tmp/boss_baseline.bin4,950,372B。没有复活op10。
+- tmp/check_boss_xy.py提取真实生成物rr_submit_affine与rr_submit_affine_xy，300000例覆盖三帧缓冲/合法裁剪矩形/矩阵/退化映射/nopush及stage1/3，最终描述符与返回值全同；故意vx+1负对照第1例FAIL，-UNDEBUG。check_wing_pipeline.py复跑真实源/生成物100002三角提交全同、80000端点镜像通过、旧32位det负对照失败。未覆盖完整事件/RNG或全画面像素对拍，不冒称完整金标。
+- 无探针三轮logs/boss_xy_release.json：step283、998弹total28.169/28.369/28.340ms；后step398、952弹30.781/30.717/30.794。反向基线logs/boss_base_return.json：step290–292、948–963弹29.842/29.729/29.668；后409–411、978–995弹32.387/32.407/32.317。boss约11.54–11.69→10.76–10.98ms，ringwait约3.93–4.35→3.97–4.56ms。观察到整帧约1.3–1.7ms改善，块边界差7–13步，不能作严格同事件百分比，也未达20ms大提升。
+- 尾部拒默认：stage250–500报告块最差观察值基线46.607/46.429/46.704ms，候选47.744/46.789/47.184ms，未稳定改善。仅高弹块内最差候选有所降低，但边界移动使清弹/发射尖峰落入不同块，不能选择性报告。按原要求保留实验、不固化；现有证据不足默认该小刀。下一步若继续应先精确对齐发射/清弹事件的逐帧窗口，以及boss剩余几何/投影，不恢复无界测量或声称sqrt加速能解决9ms。
+- 所有装载/回读均串行且无构建覆盖；归因及候选日志各自保留tmp/boss*_load.log。反向基线已全量回读且三轮退出回大厅，无FAIL/underflow/AXI。默认SoA --init重建后blit.bin与tmp/boss_baseline.bin逐字节一致（SHAacd7290a5122549dd09b5954bb1bc4702d0a8e6c93d32f1382f104d491015c06），Flash保持此前固化版本，未新读Flash；COM11独立open/close通过。无push，物理冷启动未测。
+
+
 ## 整帧有界预算复核（2026-10-23，未采用新优化）
 
 - 起点fonly-base/2a01ab4932f617902df2dd10f6e388160b65a5ba，工作树干净，独占docs/plan-c/.lock。只做三轮既有发行软件真实NORMAL stage18 seed191875、无移动开火测量；未构建、未JTAG、未综合、未写Flash、无push。未找到机制和数据同时支持的显著收益切片，按本轮止损条件结束，不制造优化成果。
