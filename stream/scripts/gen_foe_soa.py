@@ -290,6 +290,85 @@ int foe_move_all(int tick)''', 'wait_predicate')
         {
         uint32_t t_m0 = FOE_PROF_TICK();''', 'wait_close')
 
+if _os.environ.get('RR_EVENT_SLEEP') == '1':
+    # Independent of RR_WAIT_FAST: classify only at a real VM return boundary.
+    rep('static FoeHot h[FOE_MAX];', '''static FoeHot h[FOE_MAX];
+#ifndef RR_EVENT_SLEEP_BASELINE
+static int event_until[FOE_MAX], event_last[FOE_MAX];
+static unsigned char event_armed[FOE_MAX];
+static void foe_event_wake(int i) {
+    if (!event_armed[i]) return;
+    /* endTurn has no external reader. end/act remain unchanged before the
+       minimum actTurn. Materialize only the last skipped call before waking. */
+    Cmd* c = &g_cmd[i];
+    for (int k=0; k<c->count; k++) {
+        BmlImpl* im=&c->impls[k];
+        if (im->parser && !im->end) im->endTurn=event_last[i];
+    }
+    event_armed[i]=0;
+}
+#else
+#define foe_event_wake(i) ((void)0)
+#endif''', 'event_storage')
+    rep('    Foe* fe=&foes[i]; FoeHot* p=&h[i];',
+        '    foe_event_wake(i);\n    Foe* fe=&foes[i]; FoeHot* p=&h[i];', 'event_reverse_invalidate')
+    rep('        int _mi = foe_index_of(fe);',
+        '        int _mi = foe_index_of(fe);\n        foe_event_wake(_mi);', 'event_mark_invalidate')
+    rep('int foe_move_all(int tick)', r'''#ifndef RR_EVENT_SLEEP_BASELINE
+static void foe_event_register(int i, int tick) {
+    const Cmd* c=&g_cmd[i];
+    const Foe* fe=&foes[i];
+    int any=0, next=0;
+    event_armed[i]=0;
+    /* Limiter can toggle outside the VM; do not sleep through its vulnerable
+       first eight steps. BATTERY restarts and pipe mode are deliberately out. */
+    if (g_foe_pipe || !g_cmd_used[i] || fe->spc!=ACTIVE_BULLET ||
+        h[i].cntT<8 || c->count<1 || c->count>CMD_MAX_IMPL) return;
+    for (int k=0; k<c->count; k++) {
+        const BmlImpl* im=&c->impls[k];
+        if (im->end) continue;
+        if (!im->parser ||
+            (im->has_changeDir | im->has_changeSpeed | im->has_accelx | im->has_accely) ||
+            im->actTurn<=tick) return;
+        if (im->act!=BML_NULL &&
+            (im->act>=im->parser->hdr->nodeCount || im->node_count<1 ||
+             im->node_count>BML_MAX_ACTIONS || im->actIte<0 ||
+             im->actIte>=im->node_count || im->node[im->actIte]!=im->act)) return;
+        if (!any || im->actTurn<next) next=im->actTurn;
+        any=1;
+    }
+    if (any) { event_until[i]=next; event_last[i]=tick; event_armed[i]=1; }
+}
+#endif
+
+int foe_move_all(int tick)''', 'event_register')
+    rep('''        if (g_cmd_used[i]) {
+            hot_to_foe(i);''', '''        if (g_cmd_used[i]) {
+#ifndef RR_EVENT_SLEEP_BASELINE
+            if (event_armed[i] && !g_foe_pipe && tick>event_last[i] && tick<event_until[i]) {
+                hot_to_foe(i); /* retain the original raw pool publication */
+                event_last[i]=tick;
+            } else
+#endif
+            {
+            foe_event_wake(i);
+            hot_to_foe(i);''', 'event_branch')
+    rep('''        }
+
+        {
+        uint32_t t_m0 = FOE_PROF_TICK();''', '''#ifndef RR_EVENT_SLEEP_BASELINE
+            foe_event_register(i, tick);
+#endif
+            }
+        }
+
+        {
+        uint32_t t_m0 = FOE_PROF_TICK();''', 'event_close')
+    rep('''        foes[i].spc = NOT_EXIST; foe_live_flag[i] = 0; g_cmd_used[i] = 0;''', '''        foe_event_wake(i);
+        foes[i].spc = NOT_EXIST; foe_live_flag[i] = 0; g_cmd_used[i] = 0;''', 'event_init')
+    rep('''    fe->bsize = fe->morphBulletSize[t];''', '''    foe_event_wake(foe_index_of(fe));
+    fe->bsize = fe->morphBulletSize[t];''', 'event_appearance_invalidate')
+
 if _os.environ.get('RR_RECIPE_PROFILE'):
     rep('uint32_t g_mv_math, g_mv_hit, g_mv_rest;',
         '''uint32_t g_mv_math, g_mv_hit, g_mv_rest;

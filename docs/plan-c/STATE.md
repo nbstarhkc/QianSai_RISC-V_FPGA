@@ -1,5 +1,15 @@
 # 方案 C 状态板
 
+## 路线二事件调度与Boss投影：均未采用（2026-10-24）
+
+- 起点a6e17bf，两独立候选均完成实现、离线对拍及独立板测；默认均关闭，最终恢复正常发行。未改RTL/综合/Flash/push。
+- RR_EVENT_SLEEP=1在真实VM返回后登记slot下一事件，仅无ramp且cntT>=8的ACTIVE_BULLET。睡眠不遍历impl、不执行VM、不反向sync，仍原边界发布pool；醒时补endTurn。mark/同步/appearance/pipe/回退tick失效。新增每slot两个int+byte。check_bml_event_sleep.py真实旧生成物+VM，68程序220tick+275边界，三路有效状态hash相同，3934睡眠slot-step，VM调用27606→23097（16.3%）；due/ramp/pool/limiter/vanish/reuse六负对照拒绝。不是完整游戏像素金标。
+- 同事件198共同帧：event_sleep logic6.249ms vs base5.954–5.955ms，total29.869–29.917 vs29.837–29.934ms，逻辑反增且整帧无稳定收益。拒默认，未追加无探针候选验收，不宣称事件化路线无效；本次边界登记和保存仍有成本，覆盖范围有限。logs/event_sleep_comparison.json。
+- RR_BOSS_PROJECT_FAST=1在ATTACKING/LAST_ATTACK/DESTROIED完整边共享线/翼的两个精确投影，CREATING/CHANGE不改。只改源draw2.c/h、frame.c；生成器原锚点兼容。check_boss_project.py源/生成内存版6000完整Boss序列223462提交尝试全同，错端点及1px负对照能失败；ratio调用1461384→1078016。不改矩阵位宽、画序、像素量。
+- 投影采样202共同帧total28.467–28.525 vs base29.727–29.828ms似有收益，但无探针候选3轮实际首高弹28.694–29.574ms/后31.260–31.645，原路径反向3轮27.487–27.806/29.717–29.928ms。明确不兑现，拒默认和烧录。采样代码布局/调度可能影响，未证根因，不把采样版1.3ms宣称收益。logs/boss_project_comparison.json、boss_project_release.json、route2_base_release.json。
+- 最终默认无探针构建bin与上轮recipe_off_release.bin逐字一致（SHA5e8c7db1a152be1a19089dbafa9044003a879a70fcdacaf8761ae6a0a574b6a0），JTAG完整读回后原路径三轮真实关卡通过，无FAIL/underflow/AXI，回大厅并释放COM11。零浮点门禁tmp/route2_restore_audit.json。Flash仍89c56a0，DDR含尺寸键修复。未新测冷启动或五游戏。
+- 本轮两条是有真实工作削减但未兑现的实验，尚未有路线二新提帧成果。不能继续靠小切片试运气：下一大步需先建立去掉当前逻辑/几何工作的反事实上界（诊断用、不交付删特效），核对真实消费量，预算不足就不扩大实现。不能承诺事件调度或投影复用能治根。
+
 ## 路线二确定；等待免反向同步候选拒默认（2026-10-24）
 
 - 用户明确选择路线二，保留现有内容改执行组织，不改成路线三定制内容。更新ROOT-OPTIMIZATION.md。起点2926f0b，route2-wait锁独占，无RTL/综合/Flash/push。

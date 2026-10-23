@@ -552,3 +552,6 @@ scripts/perf/op9_gap_probe.py: F:真实op9链随机背压测批次空档 | R:str
 scripts/perf/check_bml_operand_index.py: F:真实68程序固定child操作数索引三路VM事件状态摘要对拍 | R:game_center/firmware/rrootage/bml_vm.c,game_center/firmware/rrootage/bml_vm.h | A:Python38+Zig；77460查询及错误索引负对照 | S:mock runner96VM/600tick非完整游戏；默认关闭，未兑现板测收益
 
 scripts/perf/check_bml_wait_path.py: F:真实生成mover与VM等待免反向同步三路对拍 | R:stream/scripts/gen_foe_soa.py,game_center/firmware/rrootage/bml_vm.c | A:Python38+Zig，68程序及三故障负对照 | S:池发布不可删；候选板测回归默认关闭，非全游戏像素金标
+
+scripts/perf/check_bml_event_sleep.py: F:事件睡眠真实mover/VM三路对拍及六负对照 | R:stream/scripts/gen_foe_soa.py | A:Python38+Zig、临时生成 | S:保留pool发布、醒时materialize；默认off，板测无整帧收益
+scripts/perf/check_boss_project.py: F:Boss同边投影复用完整有序提交对拍 | R:game_center/firmware/rrootage/draw2_sim.c,game_center/firmware/rrootage/frame_sim.c | A:源与内存生成物6000序列、错端点与1px负对照 | S:非像素金标；无探针板测回归，默认off

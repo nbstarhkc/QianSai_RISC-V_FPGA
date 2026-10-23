@@ -129,6 +129,29 @@ static void draw_ewing_engine(BossTree* bt, int j,
     }
 }
 
+#if defined(RR_BOSS_PROJECT_FAST) && RR_BOSS_PROJECT_FAST
+/* Only complete-state edges use this path. Arrays keep the cross-TU calls narrow. */
+static void draw_boss_edge_engine(const BossWing* wing, const int32_t xyz[6], int alpha)
+{
+    D2BossEdge edge;
+    int32_t szq = (int32_t)(wing->size >> 32);
+    int i;
+    d2_boss_edge_q(&edge, xyz, alpha);
+    if (szq <= 65) return;
+    for (i = 0; i < wing->wingNum; i++) {
+        int32_t corners[6] = {
+            xyz[0] + qmul16(wing->qx[i][0], szq),
+            xyz[1] + qmul16(wing->qy[i][0], szq),
+            xyz[2] + qmul16(wing->qz[i][0], szq),
+            xyz[3] + qmul16(wing->qx[i][1], szq),
+            xyz[4] + qmul16(wing->qy[i][1], szq),
+            xyz[5] + qmul16(wing->qz[i][1], szq)
+        };
+        d2_boss_square_q(&edge, corners);
+    }
+}
+#endif
+
 static int g_back_fb = 0;   /* 本帧要画的 buffer */
 static int g_last_fb = 0;   /* 刚画完的 buffer（导出用） */
 
@@ -214,6 +237,10 @@ static void draw_boss_engine(void)
                 if (crBpn == bpn) draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q,
                                                    (int32_t)(((int64_t)crBpl << 16) / 128));
             } else if (state == ATTACKING || state == LAST_ATTACK || state == DESTROIED) {
+#if defined(RR_BOSS_PROJECT_FAST) && RR_BOSS_PROJECT_FAST
+                const int32_t xyz[6] = { X1q, Y1q, Z1q, X2q, Y2q, Z2q };
+                draw_boss_edge_engine(&bt->wing[j], xyz, 240);
+#else
                 d2_line_q(X1q, Y1q, Z1q, X2q, Y2q, Z2q, 240);
 #ifdef RR_BOSS_PROF
                 { uint32_t bp_t0 = bp_tick();
@@ -222,6 +249,7 @@ static void draw_boss_engine(void)
 #else
                 draw_wing_engine(bt, j, X1q, Y1q, Z1q, X2q, Y2q, Z2q, (int32_t)(bt->wing[j].size >> 32));
 #endif
+#endif /* RR_BOSS_PROJECT_FAST */
             }
             if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
                 int dfi = (int)bt->diffuse;
@@ -249,9 +277,14 @@ static void draw_boss_engine(void)
                     if (crBpn == bpn) draw_ewing_engine(bt, j, lxq, lyq, lzq, exq, eyq, ezq,
                                                         (int32_t)(((int64_t)crBpl << 16) / 128));
                 } else if (state == ATTACKING || state == LAST_ATTACK || state == DESTROIED) {
+#if defined(RR_BOSS_PROJECT_FAST) && RR_BOSS_PROJECT_FAST
+                    const int32_t xyz[6] = { lxq, lyq, lzq, exq, eyq, ezq };
+                    draw_boss_edge_engine(&bt->eWing[j], xyz, 220);
+#else
                     d2_line_q(lxq, lyq, lzq, exq, eyq, ezq, 220);
                     draw_ewing_engine(bt, j, lxq, lyq, lzq, exq, eyq, ezq,
                                       (int32_t)(bt->eWing[j].size >> 32));
+#endif
                 }
                 if (bt->diffuse > 0 && state != CHANGE && state < DESTROIED) {
                     int dfi = (int)bt->diffuse;

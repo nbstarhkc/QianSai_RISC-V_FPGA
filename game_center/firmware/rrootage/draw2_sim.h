@@ -65,6 +65,15 @@ uint32_t d2_fb_base(void);
 
 /* ---- 与 screen.c 对应的绘制原语 ---- */
 
+/* Opt-in per-edge projections, valid only during the current edge draw. */
+#if defined(RR_BOSS_PROJECT_FAST) && RR_BOSS_PROJECT_FAST
+typedef struct { int32_t sx1, sy1, sx2, sy2; } D2BossEdge;
+/* xyz: two world endpoints; emits the line before any wing triangles. */
+void d2_boss_edge_q(D2BossEdge* edge, const int32_t xyz[6], int alpha);
+/* corners: two offset world vertices; base vertices are endpoint 2, then 1. */
+void d2_boss_square_q(const D2BossEdge* edge, const int32_t corners[6]);
+#endif
+
 /* s16.16 世界坐标版（无浮点）：boss 线框/方块走这条 */
 void d2_line_q(int32_t x1q, int32_t y1q, int32_t z1q, int32_t x2q, int32_t y2q, int32_t z2q, int a);
 void d2_line_part_q(int32_t x1q, int32_t y1q, int32_t z1q, int32_t x2q, int32_t y2q, int32_t z2q, int a, int len);

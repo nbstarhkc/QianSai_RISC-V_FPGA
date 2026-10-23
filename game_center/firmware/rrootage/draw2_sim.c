@@ -1109,6 +1109,37 @@ void d2_square_q(int32_t x1q,int32_t y1q,int32_t z1q,int32_t x2q,int32_t y2q,int
  mul16(vy[i+1]-vy[0],g_inv_dpx),mul16(vx[i+2]-vx[0],g_inv_dpx),mul16(vy[i+2]-vy[0],g_inv_dpx),64);
 }
 
+#if defined(RR_BOSS_PROJECT_FAST) && RR_BOSS_PROJECT_FAST
+void d2_boss_edge_q(D2BossEdge* edge, const int32_t xyz[6], int alpha)
+{
+    /* Keep the original two-stage mul16 and projection sentinel semantics. */
+    edge->sx1 = w2sx_q16(xyz[0], xyz[2]);
+    edge->sy1 = w2sy_q16(xyz[1], xyz[2]);
+    edge->sx2 = w2sx_q16(xyz[3], xyz[5]);
+    edge->sy2 = w2sy_q16(xyz[4], xyz[5]);
+    emit_line_fx(g_line_c, edge->sx1, edge->sy1, edge->sx2, edge->sy2, alpha);
+}
+
+void d2_boss_square_q(const D2BossEdge* edge, const int32_t corners[6])
+{
+    const D2Cell* tri = g_tri_c;
+    int32_t vx[4], vy[4];
+    int i;
+    g_n_sq++; if (!tri) return;
+    /* draw_wing passes endpoint 2 first, endpoint 1 second. */
+    vx[0] = edge->sx2; vy[0] = edge->sy2;
+    vx[1] = edge->sx1; vy[1] = edge->sy1;
+    vx[2] = w2sx_q16(corners[0], corners[2]);
+    vy[2] = w2sy_q16(corners[1], corners[2]);
+    vx[3] = w2sx_q16(corners[3], corners[5]);
+    vy[3] = w2sy_q16(corners[4], corners[5]);
+    for (i = 0; i < 2; i++)
+        emit_tri_i(tri, vx[0], vy[0],
+                   mul16(vx[i+1]-vx[0], g_inv_dpx), mul16(vy[i+1]-vy[0], g_inv_dpx),
+                   mul16(vx[i+2]-vx[0], g_inv_dpx), mul16(vy[i+2]-vy[0], g_inv_dpx), 64);
+}
+#endif
+
 void d2_star_q(int f, int32_t wxq, int32_t wyq, int32_t wzq, int alpha, int32_t sizeq)
 {
     const D2Cell* c = g_star_c[f ? 1 : 0];
