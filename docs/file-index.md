@@ -567,3 +567,7 @@ PERF专用绘制补充20261024: F:auto_bench可选--plus1100固定双容量双�
 stream/rtl/perf_tile_scheduler.v: F:隔离PERF完整仿射批次有序tile裁剪重放 | R:stream/rtl/perf_tile_target_w2.v | A:MAX64、TILE_W16/32、固定stride2560、ready/valid批次与core完成 | S:预检查先于目的写，未性能达标、不接正式SoC
 stream/rtl/perf_tile_target_w2.v: F:w2片上目的tile、行burst管理和双bank流水 | R:rtl/efx_bram_sdp.v,stream/tb/tb_perf_tile_target_w2.sv | A:管理preload/flush、local pair协议、128bit DDR、真实B完成 | S:local地址需外置映射；同pixel同周期读写需上层RAW屏障；隔离原型
 scripts/perf/perf_tile_chain_probe.py: F:真实scheduler/core/target/bridge同共享DDR公平全链对比 | R:stream/tb/tb_perf_tile_chain.sv,scripts/perf/perf_batch_probe.py | A:--tile-width16/32、MAX64、全帧guard像素及负对照 | S:仿真不等于板FPS，正式路径未启用
+
+stream/rtl/perf_destination_cache_w2.v: F:隔离原序精灵流目的驻留cache | R:stream/tb/tb_perf_destination_cache.sv | A:SLOTS4/8、SECTOR_LOAD/COALESCE回退、实际FB地址、w2 pair/128bit DDR | S:完整千弹性能门禁失败未接SoC；dirtyFF/组合priority未综合
+scripts/perf/perf_destination_workset.py: F:真实PERF函数/atlas/RTL几何访问工作集分析 | R:stream/scripts/gen_foe_soa.py,stream/rtl/sprite_batch.v | A:尺寸/活弹容量及FIFO/LRU模型JSON | S:固定Boss端点、非游戏背景、流量模型不等于周期性能
+scripts/perf/perf_destination_chain_probe.py: F:原序core/bridge/cache共享DDR公平周期与全帧对拍 | R:stream/tb/tb_perf_destination_chain.sv | A:subset1000、sector-load、coalesce、max-only | S:含flush/B排空，不含CPU游戏/视频争用，不外推板FPS
