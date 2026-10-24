@@ -1,5 +1,7 @@
 2026-10-24 PERF追加根因修复：elem_step压缩在-Oz每颗调用memcpy(32)，改八字完整内联复制，固定1000/pat1反向验收16px55–58fps、14px57–59fps，非严格60。1100弹14px约57fps。有序ID结构独立试验更慢已撤。最终DDR SHA bedfe6de，未Flash/提交/push，详见STATE顶部。
 
+2026-10-25 激进PERF tile RTL已隔离实现并完成真实共享DDR仿真；像素一致、DDR流量降70%，但最快全链仍慢41%，未过性能门禁，不接正式设计、不PnR/烧写。原可玩镜像未变，详见docs/plan-c/PERF-TILE-RTL-RESULTS.md。
+
 2026-10-24 PERF元素负载专项：空foe池保状态早退+补弹四色尺寸复用保留，固定1000/pat1反向A/B整帧约省0.55–0.62ms；16px50–52fps、14px54–55fps，未达严格60。记录流水回归已撤，Boss/HUD/背景/特效未删。DDR候选SHA68e4e04b，Flash未写、无提交/push，详见STATE顶部。
 
 # riscv_hdmi：操作约定与当前状态

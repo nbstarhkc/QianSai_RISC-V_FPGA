@@ -1,5 +1,9 @@
 # 方案 C 状态板
 
+## 激进PERF tile新RTL：像素正确但未过性能门禁（2026-10-25）
+
+新增隔离perf_tile_scheduler和perf_tile_target_w2及真实core/bridge共享DDR全链。旧probe像素hash未覆盖绘图区域的结论已撤回并修正。官方同步RAM、全批原子检查、有序裁剪、真实B排空、行burst及双像素读写/管理流水均完成。最终32×16 n64 size16 seed1 MAX公平全帧232448字零差异、UV负对照有效；DDR239616→71296B（-70.25%），但全链62051→87576cycles（慢41.1%）。16×16最好103727cycle。不能把访存减少写成帧率提升；不接正式queue、不PnR、不下载烧写。结果、资源实例预算与局限见PERF-TILE-RTL-RESULTS.md。当前payload bedfe/bit170de未变，板上只复核原PERF千弹基线，回大厅COM11释放；本轮未推送。
+
 ## PERF有效版已固化（2026-10-24）
 
 主进程已仅写应用Flash，logs/flash_20261024_150510独立完整回读4951156B一致；另重新解码app_readback.hex逐字节等于最终app.flash.bin。payload4951124B SHA bedfe6ded8e6de8ad746e315edb5e5a6a4f3ee2fec4ee0d1978e0d59d34b2f4a，与实测字复制最快版完全一致。固化后logs/perf_compact_flash.uart.log固定千弹pat1复测16px主要55–58fps、14px58–59fps，未达到严格60。真实1100/1200容量另见perf_compact_summary，不能说千余弹稳定60。配置区未写；物理冷启动、最终版新五游戏回归与显示器视觉验收未做，记录/状态对拍不冒称完整像素金标。当前DDR和Flash均为本有效版，已回大厅且COM11独立open/close释放，无并发硬件进程。

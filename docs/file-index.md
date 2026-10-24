@@ -563,3 +563,7 @@ PERF补充20261024: F:elem补弹四col尺寸复用和空foe池保状态早退 | 
 PERF压缩补充20261024: F:gen_foe_soa.py强制32B压缩八字内联，消每幸存弹memcpy往返 | R:stream/firmware/foe_sim_soa.c,scripts/perf/check_elem_records.py | A:RR_PERF_COMPACT_BASELINE回退 | S:may_alias+volatile完整pad位拷贝，sizeof(Elem)==32，保持画序；有序ID结构更慢已撤
 
 PERF专用绘制补充20261024: F:auto_bench可选--plus1100固定双容量双尺寸，check_elem_records显式启用绘制候选宏验证 | R:scripts/perf/auto_bench.py,scripts/perf/check_elem_records.py | A:--fixed NAME [--plus1100] | S:shape0专用绘制整帧无稳定收益已撤，默认bedfe；保留实验于tmp，不承诺FPS提升
+
+stream/rtl/perf_tile_scheduler.v: F:隔离PERF完整仿射批次有序tile裁剪重放 | R:stream/rtl/perf_tile_target_w2.v | A:MAX64、TILE_W16/32、固定stride2560、ready/valid批次与core完成 | S:预检查先于目的写，未性能达标、不接正式SoC
+stream/rtl/perf_tile_target_w2.v: F:w2片上目的tile、行burst管理和双bank流水 | R:rtl/efx_bram_sdp.v,stream/tb/tb_perf_tile_target_w2.sv | A:管理preload/flush、local pair协议、128bit DDR、真实B完成 | S:local地址需外置映射；同pixel同周期读写需上层RAW屏障；隔离原型
+scripts/perf/perf_tile_chain_probe.py: F:真实scheduler/core/target/bridge同共享DDR公平全链对比 | R:stream/tb/tb_perf_tile_chain.sv,scripts/perf/perf_batch_probe.py | A:--tile-width16/32、MAX64、全帧guard像素及负对照 | S:仿真不等于板FPS，正式路径未启用
