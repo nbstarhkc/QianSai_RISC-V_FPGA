@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <math.h>
 #include "../firmware/affine.h"
+#include "../firmware/display.h"
 static void geometry(void){
  Affine a;assert(affine_make(&a,24,16,112*256,208*256,24*256,16*256,0,0,0));
  assert(a.x==100&&a.y==200&&a.w==24&&a.h==16&&a.u==32768&&a.v==32768&&a.du==65536&&a.rv==65536);
@@ -14,7 +15,7 @@ static void geometry(void){
  assert(!affine_make(&a,32,32,-100*256,0,32*256,32*256,0,0,0));
  for(int angle=0;angle<256;angle++)for(int scale=64;scale<=1024;scale+=64){
   assert(affine_make(&a,32,24,320*256,180*256,32*scale,24*scale,(unsigned)angle,angle&1,17));
-  assert(a.x+a.w<=640&&a.y+a.h<=360);
+  assert(a.x+a.w<=DISPLAY_W&&a.y+a.h<=DISPLAY_H);
   int samples=0;for(unsigned y=0;y<a.h;y++)for(unsigned x=0;x<a.w;x++){
    int32_t u=a.u+(int32_t)x*a.du+(int32_t)y*a.ru,v=a.v+(int32_t)x*a.dv+(int32_t)y*a.rv;
    if(u>=0&&v>=0&&u<32*65536&&v<24*65536)samples++;
@@ -42,7 +43,7 @@ static void slices(void){
  for(unsigned scale=64;scale<=768;scale+=37)for(int cy=-180;cy<480;cy+=47){
   Affine a,b;int valid=affine_make(&a,64,64,31*256+113,cy*256+51,164*scale,392*scale,0,0,0);
   if(!valid)continue;
-  unsigned covered[360]={0};
+  unsigned covered[DISPLAY_H]={0};
   for(unsigned band=0;band<16;band++)if(affine_slice(&b,&a,0,band*4,64,band*4+4)){
    for(unsigned y=0;y<b.h;y++){
     covered[b.y+y]++;

@@ -2,7 +2,8 @@
 #ifndef KIT_RUNTIME_H
 #define KIT_RUNTIME_H
 #include "data.h"
-#define KE_MAX 384
+#include "../display.h"
+#define KE_MAX 512
 /* Player weapons and enemy spells share the rendering/data structures, but use
    separate slot ranges.  A heavy enemy barrage must not starve active weapons. */
 #define KP_PLAYER_MAX 192
@@ -13,8 +14,8 @@
 #define KPROP_MAX 20
 #define K_MONEY 23
 #define KQ 256
-#define KVIEW_W 640
-#define KVIEW_H 360
+#define KVIEW_W DISPLAY_W
+#define KVIEW_H DISPLAY_H
 #define KPLAY_TOP 40
 #define KPLAY_BOTTOM (KVIEW_H-36)
 #define K_GROWTH_FRAMES (30u*60u)
@@ -36,7 +37,7 @@ typedef struct {
     state needs it between grid_build() and the collision phase. */
  int16_t next;uint8_t alive,type;
 } KEnemy;
-_Static_assert(sizeof(KEnemy)==32,"Enemy state must remain 12 KiB in OCR");
+_Static_assert(sizeof(KEnemy)==32,"Enemy record layout must remain 32 bytes");
 typedef struct {
  int32_t x,y;uint32_t damage;int16_t vx,vy,target;uint16_t life,age,radius,angle,speed,sprite;
  uint8_t alive,skill,hops,buff,evolved,inside_any;uint16_t visual_scale;uint32_t inside[(KE_MAX+31)/32];

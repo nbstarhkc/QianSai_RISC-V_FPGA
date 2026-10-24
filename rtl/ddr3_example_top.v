@@ -12,7 +12,6 @@
 //***************************************************************/
 `include "ddr3_controller/ddr3_parameter.vh"
 `include "rtl/perf_monitor.v"
-`include "rtl/qmath.v"
 
 `define Efinity_Debug
 `timescale 1ps/1ps
@@ -394,9 +393,9 @@ wire [31:0] dma_awaddr;
 wire [7:0] dma_awlen;
 wire dma_awvalid;
 wire dma_awready;
-wire [31:0] dma_wdata,dma_fill_color;
+wire [63:0] dma_wdata; wire [31:0] dma_fill_color;
 wire dma_fill;
-wire [3:0] dma_wstrb;
+wire [7:0] dma_wstrb;
 wire dma_wlast;
 wire dma_wvalid;
 wire dma_wready;
@@ -407,7 +406,7 @@ wire [31:0] dma_araddr;
 wire [7:0] dma_arlen;
 wire dma_arvalid;
 wire dma_arready;
-wire [31:0] dma_rdata;
+wire [63:0] dma_rdata;
 wire [1:0] dma_rresp;
 wire dma_rlast;
 wire dma_rvalid;
@@ -457,8 +456,6 @@ wire blit_error, video_error, perf_error;
 wire video_select=apb_paddr[15:8]==8'h01;
 wire perf_select=apb_paddr[15:8]==8'h02;
 wire math_select=apb_paddr[15:8]==8'h03;
-wire foe_select=apb_paddr[15:8]==8'h05;
-wire [31:0] foe_prdata; wire foe_ready, foe_error;
 // The standalone USB experiment used page 8'h02; here 8'h02 is PER1 and 8'h03
 // is the math accelerator, so the autonomous gamepad host lives on 8'h04.
 wire usb_select=apb_paddr[15:8]==8'h04;
@@ -466,10 +463,17 @@ wire [31:0] usb_prdata;
 wire usb_ready, usb_error, usb_oe;
 wire [31:0] math_prdata;
 wire math_ready, math_error;
-assign apb_prdata=foe_select ? foe_prdata : usb_select ? usb_prdata : math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
-assign apb_pslverror=foe_select ? foe_error : usb_select ? usb_error : math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
+/* Page 0x09: sprite_batch.  It turns 4 compact sprites per op9 descriptor
+   into ordinary affine commands through the same queue staging path. */
+wire sb_select=apb_paddr[15:8]==8'h09;
+wire [31:0] sb_prdata; wire sb_ready, sb_error, sb_busy;
+wire sb_stb_we; wire [5:0] sb_stb_idx; wire [31:0] sb_stb_data; wire sb_go;
+wire fe_we; wire [1:0] fe_slot; wire [31:0] fe_data; wire fe_kick;
+wire [13:0] dma_perf_events;
+assign apb_prdata=sb_select ? sb_prdata : usb_select ? usb_prdata : math_select ? math_prdata : perf_select ? perf_prdata : video_select ? video_prdata : blit_prdata;
+assign apb_pslverror=sb_select ? sb_error : usb_select ? usb_error : math_select ? math_error : perf_select ? perf_error : video_select ? video_error : blit_error;
 wire blit_ready;
-assign apb_pready=foe_select ? foe_ready : usb_select ? usb_ready : math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
+assign apb_pready=sb_select ? sb_ready : usb_select ? usb_ready : math_select ? math_ready : video_select ? 1'b1 : perf_select ? perf_ready : blit_ready;
 assign usb_dp_oe=usb_oe;
 assign usb_dm_oe=usb_oe;
 usb_gamepad_host usb_host (
@@ -522,12 +526,6 @@ math_accel u_math_accel(
  .clk(user_clk),.reset(soc_reset),
  .paddr(apb_paddr[7:0]),.psel(apb_psel&&math_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(math_prdata),.pready(math_ready),.pslverr(math_error));
-/* Page 0x05: QMTH Q16.48 mul/div leaf for BulletML (was foe_pipe). */
-qmath u_qmath(
- .clk(user_clk),.reset(soc_reset),
- .paddr(apb_paddr[7:0]),.psel(apb_psel&&foe_select),.penable(apb_penable),.pwrite(apb_pwrite),
- .pwdata(apb_pwdata),.prdata(foe_prdata),.pready(foe_ready),.pslverr(foe_error));
-
 soc u_sapphire_soc(
     .userInterruptA(dma_irq),
     .axiA_awready(1'b0), .axiA_wready(1'b0), .axiA_bvalid(1'b0), .axiA_bid(8'b0), .axiA_bresp(2'b0),
@@ -664,11 +662,11 @@ soc u_sapphire_soc(
 );
 
 
-blit_queue #(.FAST_FILL(1),.TILE_BUFFER(0)) u_blit_dma( // tile path disabled at run time (tile=0); its range checks + private render target were still synthesised
+blit_queue_w2 #(.FAST_FILL(1),.TILE_BUFFER(0),.RING_SLOTS(256),.SLOT_SHIFT(11)) u_blit_dma( // 64-bit pair writes; 256 x 2 KiB ring
     .m_fill(dma_fill),.m_fill_color(dma_fill_color),
-    .perf_events(perf_events[15:0]),
+    .perf_events(dma_perf_events),
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
-    .paddr(apb_paddr), .psel(apb_psel && !video_select && !perf_select && !math_select && !usb_select && !foe_select), .penable(apb_penable), .pwrite(apb_pwrite),
+    .paddr(apb_paddr), .psel(apb_psel && !video_select && !perf_select && !math_select && !usb_select && !sb_select), .penable(apb_penable), .pwrite(apb_pwrite),
     .pwdata(apb_pwdata), .prdata(blit_prdata), .pready(blit_ready), .pslverror(blit_error),
     .m_awaddr(dma_awaddr),
     .m_awlen(dma_awlen),
@@ -694,15 +692,33 @@ blit_queue #(.FAST_FILL(1),.TILE_BUFFER(0)) u_blit_dma( // tile path disabled at
     .f_araddr(fq_araddr),.f_arlen(fq_arlen),.f_arsize(fq_arsize),
     .f_arvalid(fq_arvalid),.f_arready(fq_arready),
     .f_rdata(fq_rdata),.f_rresp(fq_rresp),.f_rlast(fq_rlast),
-    .f_rvalid(fq_rvalid),.f_rready(fq_rready)
+    .f_rvalid(fq_rvalid),.f_rready(fq_rready),
+    .sb_stb_we(sb_stb_we),.sb_stb_idx(sb_stb_idx[4:0]),.sb_stb_data(sb_stb_data),
+    .sb_go(sb_go),
+    .fe_we(fe_we),.fe_slot(fe_slot),.fe_data(fe_data),.fe_kick(fe_kick),
+    .sp_idle(~sb_busy)
 );
+sprite_batch #(.NSPR(16),.NCELL(32),.RAW_CLIP_H(480)) u_sprite_batch(
+ .clk(user_clk),.reset(soc_reset),
+ .paddr(apb_paddr[7:0]),.psel(apb_psel && sb_select),
+ .penable(apb_penable),.pwrite(apb_pwrite),.pwdata(apb_pwdata),
+ .prdata(sb_prdata),.pready(sb_ready),.pslverr(sb_error),
+ .sb_stb_we(sb_stb_we),.sb_stb_idx(sb_stb_idx),.sb_stb_data(sb_stb_data),
+ .sb_go(sb_go),
+ .fe_we(fe_we),.fe_slot(fe_slot),.fe_data(fe_data),.fe_kick(fe_kick),
+ .busy(sb_busy),
+ .sp_push(1'b0),.sp_sx(32'sd0),.sp_sy(32'sd0),.sp_sc(32'sd0),.sp_inv(32'sd0),
+ .sp_ang(10'd0),.sp_cell(6'd0),.sp_alpha(8'd0),.sp_ready()
+);
+assign perf_events[13:0]=dma_perf_events;
+assign perf_events[15:14]=2'b0;
 
 //***************************************************************************
 
 
 //***************************************************************************
 
-axi_render_target #(.FAST_FILL(1),.TILE_BUFFER(0)) u_axi_bridge(
+axi_bridge_w2 #(.FAST_FILL(1)) u_axi_bridge(
  .e_fill(dma_fill),.e_fill_color(dma_fill_color),
  .clk(user_clk), .reset(soc_reset),
  .e_awaddr(dma_awaddr), .e_awlen(dma_awlen), .e_awvalid(dma_awvalid), .e_awready(dma_awready),
@@ -733,7 +749,17 @@ wire [23:0] video_rgb;
 wire video_hs,video_vs,video_de;
 // Seven source rows of lookahead absorb the measured ~160 us DDR stalls
 // during rRootage stage setup while the CPU and renderer share DDR.
-video_scanout #(.LINE_BANKS(8)) u_video(
+// Native 640x480@60: 1x scanout, VGA polarity. 25.2 MHz pixel clock
+// (PLL 25 MHz x126/125) gives exactly 60.000 Hz at 800x525. Change these
+// with firmware/display.h and the HDMI PLL together.
+video_scanout #(
+ .LINE_BANKS(8),
+ .SRC_W(640), .SRC_H(480), .SCALE(1),
+ .H_FP(16), .H_SYNC(96), .H_TOTAL(800),
+ .V_FP(10), .V_SYNC(2), .V_TOTAL(525), .NEG_SYNC(1),
+ .FB0_BASE(32'h00100000), .FB1_BASE(32'h00400000), .FB2_BASE(32'h00540000),
+ .NUM_BUFFERS(2), .BEATS_PER_BURST(160), .BURSTS_PER_ROW(1)
+) u_video(
  .clk(user_clk),.reset(soc_reset),.ddr_ready(cal_done),
  .pixel_clk(hdmi_tx_slow_clk),.video_locked(hdmi_tx_locked),
  .paddr(apb_paddr[7:0]),.psel(apb_psel && video_select),.penable(apb_penable),.pwrite(apb_pwrite),

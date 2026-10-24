@@ -19,6 +19,9 @@ APP_MAX = 0x00500000
 FLASH_OFFSET = 0x00200000
 APP_ABI = 2
 OCR_BYTES = 32768
+# This branch is the competition demo: hall + Kit + bench. Set DEMO_ONLY=0 to
+# rebuild the old five-game image. The lean build also lets the no-FPU core fit.
+DEMO_ONLY = os.environ.get('DEMO_ONLY','1') != '0'
 
 def run(args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
@@ -41,6 +44,7 @@ def build(init=False, rr_prof=False):
     base = ['-march='+isa,'-mabi='+abi,'-Os','-ffreestanding',
             '-fno-builtin','-fno-pic','-msmall-data-limit=0','-ffunction-sections',
             '-fdata-sections','-finput-charset=UTF-8','-fexec-charset=UTF-8','-Wall','-Wextra','-Werror']
+    if DEMO_ONLY: base.append('-DDEMO_ONLY')
     opts = [*base,'-I','firmware','-I','game_center/firmware',
             '-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include']
     # The quantum-burst HAL is compiled like firmware code (firmware/game.h first)
@@ -56,13 +60,14 @@ def build(init=False, rr_prof=False):
                     '-Wno-unused-parameter','-Wno-unused-function',
                     '-Wno-unused-variable','-Wno-sign-compare',
                     '-Wno-unused-but-set-variable']
-    sources = ['start.S','hw.c','render.c','game.c','main.c','bench.c','realtime.c','tile.c','memory.c','affine.c','kit/visual.c','kit/demo.c','kit/benchmark.c','kit/runtime.c','kit/math.c','kit/save.c','kit/data.c','kit/atlas.S','kit/ground.S','kit/player_frames.S','kit/effects.c','kit/effects_pixels.S','locale/font_zh.c','locale/font_big.c','locale/gc_previews.c']
+    sources = ['start.S','hw.c','render.c','game.c','main.c','bench.c','realtime.c','tile.c','memory.c','affine.c','sp_batch.c','kit/visual.c','kit/demo.c','kit/benchmark.c','kit/runtime.c','kit/math.c','kit/save.c','kit/data.c','kit/atlas.S','kit/ground.S','kit/player_frames.S','kit/effects.c','kit/effects_pixels.S','locale/font_zh.c','locale/font_big.c','locale/gc_previews.c']
     # Boot game center: launcher + the games ported from the other branches. They
     # are ordinary application objects (DDR text), linked into the same image.
     game_center_sources = [('game_center/firmware/gc_common.c',opts,'gc_common.o'),
-                           ('game_center/firmware/hub.c',opts,'hub.o'),
-                           ('game_center/firmware/game_shmup_branch.c',opts,'game_shmup_branch.o'),
-                           ('game_center/firmware/game_ecs_branch.c',opts,'game_ecs_branch.o')]
+                           ('game_center/firmware/hub.c',opts,'hub.o')]
+    if not DEMO_ONLY:
+        game_center_sources += [('game_center/firmware/game_shmup_branch.c',opts,'game_shmup_branch.o'),
+                                ('game_center/firmware/game_ecs_branch.c',opts,'game_ecs_branch.o')]
     # quantum-burst: the branch's own qb/src (MIT) + the game-center HAL.
     qb_sources = ['game_center/firmware/qb/src/actor.c',
                   'game_center/firmware/qb/src/assert.c',
@@ -82,9 +87,10 @@ def build(init=False, rr_prof=False):
                   'game_center/firmware/qb/src/main.c']
     # Object names are prefixed so the game's own main.c cannot collide with
     # firmware/main.c (both would otherwise be main.o).
-    game_center_sources += [(s,qb_game_opts,'qb_'+Path(s).stem+'.o') for s in qb_sources]
-    game_center_sources += [('game_center/firmware/qb/qb_hal.c',qb_hal_opts,'qb_hal.o'),
-                            ('game_center/firmware/qb/qb_entry.c',qb_hal_opts,'qb_entry.o')]
+    if not DEMO_ONLY:
+        game_center_sources += [(s,qb_game_opts,'qb_'+Path(s).stem+'.o') for s in qb_sources]
+        game_center_sources += [('game_center/firmware/qb/qb_hal.c',qb_hal_opts,'qb_hal.o'),
+                                ('game_center/firmware/qb/qb_entry.c',qb_hal_opts,'qb_entry.o')]
     rr = 'game_center/firmware/rrootage'
     rr_opts = [('-O2' if o=='-Os' else o) for o in base] + ['-DRR_BOARD', '-DRR_GAME_CENTER', '-Dscore=rr_score',
                '-ffp-contract=off', '-I', rr, '-include', rr+'/rr_board.h',
@@ -128,9 +134,10 @@ def build(init=False, rr_prof=False):
     if os.environ.get('RR_PERF'):
         rr_prof_opts += ['-DRR_PERF_REPLAY']
     rr_opts += rr_prof_opts
-    for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format','rr_bench']:
-        game_center_sources.append((rr+'/'+n+'.c',rr_opts,'rr_'+n+'.o'))
-    game_center_sources.append((rr+'/rr_port.c', [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))
+    if not DEMO_ONLY:
+        for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format','rr_bench']:
+            game_center_sources.append((rr+'/'+n+'.c',rr_opts,'rr_'+n+'.o'))
+        game_center_sources.append((rr+'/rr_port.c', [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))
     objs=[]
     for source in ['firmware/'+s for s in sources]:
         obj=BUILD/(Path(source).stem+'.o')
@@ -149,20 +156,21 @@ def build(init=False, rr_prof=False):
              src.name,str(out)],cwd=src.parent,check=True)
         objs.append(out)
 
-    add_blob(ROOT/'game_center'/'assets'/'build'/'gc_sh_atlas_z.bin', 'gc_sh_atlas_z.o', '.rodata.gcshz')
-    add_blob(ROOT/'game_center'/'assets'/'build'/'gc_ecs_atlas_z.bin', 'gc_ecs_atlas_z.o', '.rodata.gcecsaz')
-    add_blob(ROOT/'game_center'/'assets'/'build'/'gc_ecs_tiles_z.bin', 'gc_ecs_tiles_z.o', '.rodata.gcecstz')
-    add_blob(ROOT/'game_center'/'assets'/'build'/'gc_ascii8_z.bin', 'gc_ascii8_z.o', '.rodata.gcfontz')
-    # quantum-burst art: sprite/font atlases + the compressed stage index plane.
-    # All of it is Z_FIXED deflate and expanded into the DMA window at start.
-    add_blob(BUILD/'qb_ship_z.bin', 'qb_ship_z.o', '.rodata.qbshipz')
-    add_blob(BUILD/'qb_mine_z.bin', 'qb_mine_z.o', '.rodata.qbminez')
-    add_blob(BUILD/'qb_title_z.bin', 'qb_title_z.o', '.rodata.qbtitlez')
-    add_blob(BUILD/'qb_font_z.bin', 'qb_font_z.o', '.rodata.qbfontz')
-    add_blob(BUILD/'qb_stage_z.bin', 'qb_stage_z.o', '.rodata.qbstagez')
-    add_blob(BUILD/'qb_stage_pal.bin', 'qb_stage_pal.o', '.rodata.qbstagepal')
-    for n in ('atlas','barrage'):
-        add_blob(ROOT/f'game_center/assets/build/rr_{n}_z.bin',f'rr_{n}_z.o','.rodata.rrassets')
+    if not DEMO_ONLY:
+        add_blob(ROOT/'game_center'/'assets'/'build'/'gc_sh_atlas_z.bin', 'gc_sh_atlas_z.o', '.rodata.gcshz')
+        add_blob(ROOT/'game_center'/'assets'/'build'/'gc_ecs_atlas_z.bin', 'gc_ecs_atlas_z.o', '.rodata.gcecsaz')
+        add_blob(ROOT/'game_center'/'assets'/'build'/'gc_ecs_tiles_z.bin', 'gc_ecs_tiles_z.o', '.rodata.gcecstz')
+        add_blob(ROOT/'game_center'/'assets'/'build'/'gc_ascii8_z.bin', 'gc_ascii8_z.o', '.rodata.gcfontz')
+        # quantum-burst art: sprite/font atlases + the compressed stage index plane.
+        # All of it is Z_FIXED deflate and expanded into the DMA window at start.
+        add_blob(BUILD/'qb_ship_z.bin', 'qb_ship_z.o', '.rodata.qbshipz')
+        add_blob(BUILD/'qb_mine_z.bin', 'qb_mine_z.o', '.rodata.qbminez')
+        add_blob(BUILD/'qb_title_z.bin', 'qb_title_z.o', '.rodata.qbtitlez')
+        add_blob(BUILD/'qb_font_z.bin', 'qb_font_z.o', '.rodata.qbfontz')
+        add_blob(BUILD/'qb_stage_z.bin', 'qb_stage_z.o', '.rodata.qbstagez')
+        add_blob(BUILD/'qb_stage_pal.bin', 'qb_stage_pal.o', '.rodata.qbstagepal')
+        for n in ('atlas','barrage'):
+            add_blob(ROOT/f'game_center/assets/build/rr_{n}_z.bin',f'rr_{n}_z.o','.rodata.rrassets')
     run([gcc,*opts,'-nostdlib','-nostartfiles','-Wl,--no-relax,--gc-sections',
          '-Wl,-T,firmware/link.ld','-Wl,-Map,firmware/build/blit.map',*objs,
          '-lm','-lc','-lgcc','-o',BUILD/'blit.elf'])

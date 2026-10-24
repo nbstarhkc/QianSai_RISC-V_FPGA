@@ -407,10 +407,14 @@ static void rr_pushbench(void){
         t1=tick();
         rr_printf("[rr] bench fdiv.d %u ticks/op\n",(t1-t0)/2000u);
         xd=1.5;
+#ifdef __riscv_flen
         t0=tick();
         for(int i=0;i<2000;i++){ vd=d2_sqrt_d(xd+(double)(i&7)); }
         t1=tick();
         rr_printf("[rr] bench fsqrt.d %u ticks/op\n",(t1-t0)/2000u);
+#else
+        rr_printf("[rr] bench fsqrt.d: no FPU\n");
+#endif
         t0=tick();
         for(int i=0;i<2000;i++){ vd=xd*yd; xd=vd+(double)(i&7); }
         t1=tick();

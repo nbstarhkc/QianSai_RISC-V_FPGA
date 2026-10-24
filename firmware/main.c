@@ -33,18 +33,6 @@ __attribute__((weak)) void sp_flush(void) {}
    caller may draw into. Shared by every screen of the game center. */
 static uint32_t boot_init(void) {
  U(8)=54; U(0x0c)=7;   /* 100 MHz / 8 / 54 = 231481 baud (~230400, +0.5%) */
-#ifdef __riscv_flen
- /* Volatile inputs force real F/D instructions, including OCR stack loads and
-  * stores through the wider generated memory bus. Exact values avoid tolerance. */
- volatile float fa=1.5f,fb=2.25f;
- uint32_t fpbad=(fa+fb!=3.75f)+(fa*fb!=3.375f)+(fb/fa!=1.5f);
-#if __riscv_flen >= 64
- volatile double da=16777217.0,db=0.5;
- fpbad+=(da+db!=16777217.5)+(da*db!=8388608.5)+(da/db!=33554434.0);
-#endif
- report("ST fpu bad=",fpbad);
- if(fpbad)fail(0x71);
-#endif
  /* The high-DDR game-center scratch is NOLOAD and the bootloader only zeroes
     .bss/.ddr_bss, so it starts as whatever DDR held. This covers both halves:
     .gcram_bss (the ported games' zero-initialised statics, e.g. the quantum-burst
@@ -235,6 +223,8 @@ void gc_run_kit(uint32_t *fbin) {
  realtime_reset(&realtime,FRAME_CYCLES,MAX_LOGIC_STEPS);
  sw_mode=0u;
  uint32_t drops=0, scan_prev=V(0x14), scan_phase=scan_prev;
+ uint32_t frame_work=0, frame_missed=0, frame_eng=0, frame_cmds=0;
+ uint32_t storm_t0=tick(), storm_n=0, storm_prev_mode=0, storm_prev_sw=0;
  work_peak=0;
  const unsigned perf_available=REG(IO_APB_SLAVE_0_INPUT+0x200u)==0x50455231u;
  if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=1;
@@ -242,6 +232,7 @@ void gc_run_kit(uint32_t *fbin) {
  uint32_t logic_ticks=0,logic_clamps=0;
  kit_return_hub=0;
  kit_demo_mode=0;
+ {extern uint32_t g_sp_kit;g_sp_kit=0;sp_flush();}
  god_mode=auto_dodge_on=0;
  reset_game_input();
  kit_upload(); /* rRootage and the launcher reuse the Kit atlas DDR window. */
@@ -249,6 +240,7 @@ void gc_run_kit(uint32_t *fbin) {
  gc_uart_report("play","kit");
  for(;;) {
   uint32_t work_start=tick();
+  uint32_t cmd0=blit_cmds;
   uint8_t scene_before_input=kg.scene;
   uint32_t frame_before_input=kg.frame;
   handle_input();
@@ -280,6 +272,7 @@ void gc_run_kit(uint32_t *fbin) {
   end=tick();hud_ticks+=end-stage;stage=end;
   { /* Engine-busy cycles for THIS frame, for the cost report. */
    uint32_t used=eng_cycles-eng_mark; eng_mark=eng_cycles;
+   frame_eng=used;
    load_avg=(load_avg*3u+used)/4u;
   }
   sync_cache();
@@ -288,12 +281,32 @@ void gc_run_kit(uint32_t *fbin) {
   /* Measure all frame work through the cache flush, before any VBlank wait.
      This telemetry does not reduce waves or the active enemy population. */
   { uint32_t work=tick()-work_start;
+   frame_work=work;
    if(work>work_peak) work_peak=work; else work_peak=(work_peak*7u+work)/8u;
   }
   stage=tick();back=present(back);wait_ticks+=tick()-stage;
   /* Count all missed VBlanks, including telemetry overhead. No excluded frame. */
+  frame_missed=0;
   { uint32_t sc=V(0x14), d=sc-scan_prev; scan_prev=sc;
-    if(d>1u && d<1000u) drops+=d-1u; }
+    if(d>1u && d<1000u){frame_missed=d-1u;drops+=frame_missed;} }
+  frame_cmds=blit_cmds-cmd0;
+  if(kit_demo_mode==7)kit_storm_tick(frame_work,frame_missed,frame_eng,frame_cmds,sw_mode);
+  kit_trial_tick(frame_work,frame_missed,frame_eng,sw_mode);
+  /* A 60-frame telemetry window is too long for the software storm (it can be
+     below 2 FPS).  Give the HUD a shorter, still-smoothed estimate while the
+     stress scene is live; the normal 60-frame report remains unchanged. */
+  if(kit_demo_mode==7){
+   if(storm_prev_mode!=7||sw_mode!=storm_prev_sw){storm_t0=tick();storm_n=0;}
+   if(++storm_n>=10u){
+    uint32_t now=tick(),cpf=(now-storm_t0)/storm_n;
+    uint32_t f=cpf?100000000u/cpf:999u;
+    if(f>999u)f=999u;
+    if(f){if(sw_mode)sw_fps=f;else hw_fps=f;}
+    storm_t0=now;storm_n=0;
+   }
+  }else{storm_n=0;storm_t0=tick();}
+  storm_prev_mode=kit_demo_mode;
+  storm_prev_sw=sw_mode;
   frames++; phase++;
   if(grab_req) {
    grab_req=0;
@@ -306,19 +319,17 @@ void gc_run_kit(uint32_t *fbin) {
    logic_last=tick();realtime.remainder=0;
   }
 
-  if(phase>=PHASE_FRAMES && telemetry_begin()) {
+  if(phase>=PHASE_FRAMES && !kit_trial_active && telemetry_begin()) {
    if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=0;
    uint32_t now=tick();
    uint32_t cpf=(now-last)/PHASE_FRAMES;
    uint32_t fps=cpf?100000000u/cpf:999u;
    if(fps>999u) fps=999u;
-   if(sw_mode) {
-    sw_fps=fps; puts_("SW fps="); hex(fps); puts_("\r\n");
-
-   } else {
-    hw_fps=fps; puts_("HW fps="); hex(fps); puts_("\r\n");
-    report(" eng=",eng_cycles/PHASE_FRAMES);
-   }
+   if(sw_mode) sw_fps=fps; else hw_fps=fps;
+   if(!(kit_demo_mode==7)){
+    if(sw_mode) { puts_("SW fps="); hex(fps); puts_("\r\n"); }
+    else { puts_("HW fps="); hex(fps); puts_("\r\n");
+           report(" eng=",eng_cycles/PHASE_FRAMES); }
    report(" cpf=",cpf);
    report(" sim_ticks=",sim_ticks/phase);report(" world_ticks=",world_ticks/phase);
    report(" logic_ticks=",logic_ticks);report(" logic_clamps=",logic_clamps);
@@ -415,6 +426,7 @@ void gc_run_kit(uint32_t *fbin) {
    /* Legacy residual includes presentation wait; use the stage timings above
       to diagnose CPU costs. It is not a CPU utilization measurement. */
    report(" cpu=",(cpf>load_avg)?(cpf-load_avg):0u);
+   }
    last=now; phase=0; eng_cycles=0; eng_mark=0;   /* both, or the delta wraps */
    drops=0; telemetry_end();
    sim_ticks=world_ticks=hud_ticks=flush_ticks=wait_ticks=trail_ticks=0;
@@ -442,10 +454,14 @@ void main(void) {
  uint32_t back=boot_init();
  for(;;) {
   int sel=gc_run_hub(&back);
+  (void)sel;
+#ifndef DEMO_ONLY
   if(sel==1)      gc_run_shmup(&back);
   else if(sel==2) gc_run_qb(&back);
   else if(sel==3) gc_run_ecs(&back);
   else if(sel==4) gc_run_rrootage(&back);
-  else            gc_run_kit(&back);
+  else
+#endif
+  gc_run_kit(&back);
  }
 }

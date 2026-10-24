@@ -34,7 +34,9 @@ extern uint32_t *blit_ring_slot_raw(void);
 #define BM_TEX      0x007c2000u   /* 9 x 16 KiB affine textures; right after the
                                      ECS map window, before the 0x800000 app image */
 #define BM_SRC      FB1           /* page-layout source for COPY/BLEND */
-#define BM_DST      FB2           /* page-layout destination; FB0 stays on screen */
+/* 640x480 scratch: FB2 is only reserved (not presented), and the font lives at
+   0x5A0000, so use the free 0x680000..0x7AC000 gap before BM_TEX. */
+#define BM_DST      0x00680000u
 /* CPU-only state (block tables, live counters) is never sampled by the engine,
    so it goes to high DDR and keeps the 12 KiB OCR hot region free. */
 #define BM_DDR __attribute__((section(".gcram")))
@@ -1033,7 +1035,7 @@ static void bm_live_panel_stats(uint32_t fb, int right, uint32_t us,
   if (stopped) {
     /* A stopped half has no valid timing; show dashes instead of stale values. */
     draw_text_raw(fb, x0, sy + 2, right ? "HW TIME --" : "CPU TIME --", 0xff64748bu);
-    draw_text_raw(fb, x0, sy + 16, "FPS --", 0xff64748bu);
+    draw_text_raw(fb, x0, sy + 16, "EST FPS --", 0xff64748bu);
     draw_text_raw(fb, x0, sy + 30, "RATE --", 0xff64748bu);
     if (right) draw_text_raw(fb, x0, sy + 44, "EFF --", 0xff64748bu);
     draw_text_raw(fb, x0 + 150, sy + 2, "ENG --", 0xff64748bu);
@@ -1049,7 +1051,7 @@ static void bm_live_panel_stats(uint32_t fb, int right, uint32_t us,
   *p = 0;
   draw_text_raw(fb, x0, sy + 2, line, 0xffe2e8f0u);
 
-  p = bm_put(line, "FPS   ");
+  p = bm_put(line, "EST FPS ");
   p = bm_fix(p, BM_FPS_X10(us), 1);
   *p = 0;
   draw_text_raw(fb, x0, sy + 16, line, 0xffe2e8f0u);

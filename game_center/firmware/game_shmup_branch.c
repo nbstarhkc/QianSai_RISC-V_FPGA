@@ -20,6 +20,9 @@
      branch op=1 fill       -> main op=1 FILL
    The static starfield lives in FB2; the game uses FB0/FB1 as a true
    double buffer (FB2 is not queued to the scanout here). */
+/* Private static-starfield buffer. The 640x480 demo branch reuses 0x00400000
+   as FB1; the five ported games are not part of that demo. */
+#undef FB2
 #define FB2 0x00400000u
 #define BG_BASE FB2
 #define ATLAS_DST 0x003e0000u

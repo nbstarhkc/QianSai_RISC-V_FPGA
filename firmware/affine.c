@@ -1,4 +1,5 @@
 #include "affine.h"
+#include "display.h"
 #include "trig.h"
 /* Runtime A/B toggle for the identity u/v shift fast path ('!' key). */
 uint32_t identity_fast __attribute__((section(".ddr_bss")))=1;
@@ -52,8 +53,8 @@ __attribute__((section(".text.hot"))) int affine_make_cropped(Affine *o,unsigned
  int32_t x0=(bx-ex)>>8,y0=(by-ey)>>8,x1=(bx+ex+255)>>8,y1=(by+ey+255)>>8;
  if(x0<0)x0=0;
  if(y0<0)y0=0;
- if(x1>640)x1=640;
- if(y1>360)y1=360;
+ if(x1>DISPLAY_W)x1=DISPLAY_W;
+ if(y1>DISPLAY_H)y1=DISPLAY_H;
  if(x1<=x0||y1<=y0)return 0;
  /* Identity and shear dominate enemy drawing; avoid four software 64-bit divides. */
  int identity_uv=0;

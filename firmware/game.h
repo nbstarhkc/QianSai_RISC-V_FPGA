@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "soc.h"
 #include "memory.h"
+#include "display.h"    /* effective framebuffer / output resolution */
 #include "trig.h"       /* generated sin/cos table (no libm, RV32IM has no FPU) */
 #include "kit/runtime.h"
 #include "affine.h"
@@ -18,16 +19,15 @@
 #define U(o) REG(SYSTEM_UART_0_IO_CTRL+(o))
 #define M(o) REG(MAILBOX_BASE+(o))                     /* debug mailbox */
 
-#define FB0 0x00100000u
-#define FB1 0x00200000u
-#define FB2 0x00400000u
-/* 640x360 ARGB8888. The scanout doubles this to a true 1280x720@60 TMDS signal
-   (742.5 Mbps - the rate the official HDMI reference design runs at), so 32x32
-   sprites appear as 64x64. The frame is 921600 B (0xE1000), so the framebuffers
-   sit 1 MiB apart. */
-#define STRIDE 2560u
-#define W 640
-#define H 360
+#define FB0 DISPLAY_FB0
+#define FB1 DISPLAY_FB1
+#define FB2 DISPLAY_FB2
+/* Effective framebuffer: ARGB8888 at DISPLAY_W x DISPLAY_H, stride 2560 B.
+   640x480 is presented as a native 640x480@60 HDMI raster; the old 640x360
+   layout remains selectable through display.h + the matching RTL parameters. */
+#define STRIDE DISPLAY_STRIDE
+#define W DISPLAY_W
+#define H DISPLAY_H
 #define BGCOL 0xff0e1218u
 #define EDGECOL 0xff2a6ea8u
 #define HUDCOL 0xff8fe0c0u

@@ -5,7 +5,194 @@
 #include "visual.h"
 #include "../trig.h"
 extern void kit_enemy_release(unsigned i);
+#ifndef KIT_HOST
+#include "../game.h"
+extern void report(const char *s,uint32_t v);
+#endif
 unsigned kit_demo_mode,kit_demo_skill;
+
+/* ---- sprite storm / 60 FPS limit search ------------------------------- */
+unsigned kit_storm_n,kit_storm_max[2],kit_storm_fail,kit_storm_scan;
+unsigned kit_storm_key_on;
+int16_t kit_storm_key_x[KIT_STORM_KEY_COUNT];
+int16_t kit_storm_key_y[KIT_STORM_KEY_COUNT];
+int8_t kit_storm_key_vx[KIT_STORM_KEY_COUNT];
+int8_t kit_storm_key_vy[KIT_STORM_KEY_COUNT];
+extern const uint32_t kit_player_frames[] __attribute__((weak));
+#ifndef KIT_HOST
+extern void sync_cache(void);
+extern void barrier(void);
+extern void blit_textures_changed(void);
+#endif
+static unsigned storm_backend;
+static unsigned storm_frames,storm_work_sum,storm_missed,storm_eng_sum,storm_cmd_sum,storm_warm;
+/* Scan results are buffered and printed only after the scan stops.  UART
+   traffic during the 60-frame window is itself a millisecond-scale perturbance
+   (and was measured to cause the first drops near the limit). */
+#define STORM_LOG_MAX 128u
+typedef struct {uint16_t n,max,fail;uint16_t miss,ok,step;uint32_t work,eng,cmd;} StormLog;
+static StormLog storm_log[STORM_LOG_MAX] __attribute__((section(".ddr_bss")));
+static unsigned storm_log_n;
+static void storm_log_add(unsigned n,uint32_t work,uint32_t eng,uint32_t cmd,
+                          unsigned miss,unsigned ok,unsigned mx,unsigned fail,unsigned step){
+ if(storm_log_n>=STORM_LOG_MAX)return;
+ StormLog *e=&storm_log[storm_log_n++];
+ e->n=(uint16_t)n;e->work=work;e->eng=eng;e->cmd=cmd;e->miss=(uint16_t)miss;
+ e->ok=(uint16_t)ok;e->max=(uint16_t)mx;e->fail=(uint16_t)fail;e->step=(uint16_t)step;
+}
+static void storm_log_dump(void){
+#ifndef KIT_HOST
+ for(unsigned i=0;i<storm_log_n;i++){
+  StormLog *e=&storm_log[i];
+  report("\r\nSTORMS n=",e->n);
+  report(" work=",e->work);
+  report(" work_us=",e->work/100u);
+  report(" eng=",e->eng);
+  report(" cmd=",e->cmd);
+  report(" miss=",e->miss);
+  report(" ok=",e->ok);
+  report(" max=",e->max);
+  report(" fail=",e->fail);
+  report(" step=",e->step);
+ }
+#endif
+ storm_log_n=0;
+}
+static uint32_t storm_seed=0x51ed270bu;
+static uint32_t storm_rand(void){
+ storm_seed^=storm_seed<<13;storm_seed^=storm_seed>>17;storm_seed^=storm_seed<<5;
+ return storm_seed;
+}
+/* Preserve the measured mix: this stride visits only types 3, 10 and 17. */
+static unsigned storm_type(unsigned i){return (i*7u+3u)%21u;}
+void kit_storm_set(unsigned n){
+ if(n>KE_MAX)n=KE_MAX;
+ unsigned count=0;
+ for(unsigned i=0;i<KE_MAX;i++){
+  if(!kenemies[i].alive)continue;
+  if(count<n){count++;continue;}
+  kenemies[i].alive=0;kit_enemy_release(i);kg.alive_enemies--;
+ }
+ while(count<n){
+  unsigned type=storm_type(count);
+  int32_t x=(kg.cam_x+24+(int32_t)(storm_rand()%(KVIEW_W-48u)))*KQ;
+  int32_t y=(kg.cam_y+KPLAY_TOP+8+(int32_t)(storm_rand()%(KPLAY_BOTTOM-KPLAY_TOP-16u)))*KQ;
+  int e=kit_spawn(type,x,y);
+  if(e<0)break;
+  int16_t v=(int16_t)(64u+storm_rand()%160u);
+  kenemies[e].vx=(storm_rand()&1u)?(int16_t)-v:v;
+  kenemies[e].vy=(storm_rand()&1u)?(int16_t)-v:v;
+  kenemies[e].age=(uint16_t)(storm_rand()%480u);
+  kenemy_phase[e]=(uint16_t)storm_rand();
+  kenemy_facing[e]=(uint8_t)(storm_rand()&1u);
+  count++;
+ }
+ kit_storm_n=count;
+}
+static void storm_key_init(void){
+ kit_storm_key_on=1;
+ for(unsigned i=0;i<KIT_STORM_KEY_COUNT;i++){
+  kit_storm_key_x[i]=(int16_t)(16u+i*76u);
+  kit_storm_key_y[i]=(int16_t)(72u+(i%3u)*112u);
+  kit_storm_key_vx[i]=(int8_t)((i&1u)?1:-1);
+  kit_storm_key_vy[i]=(int8_t)((i&2u)?1:-1);
+ }
+#ifndef KIT_HOST
+ if(!kit_player_frames)return;
+ volatile uint32_t *dst=(volatile uint32_t *)(uintptr_t)KIT_STORM_KEY_TEX;
+ for(unsigned i=0;i<64u*64u;i++){
+  uint32_t p=kit_player_frames[i];
+  /* Preserve visible pixels and their alpha; replace only the transparent
+     background with the magenta key. */
+  unsigned a=p>>24;
+  dst[i]=a?(((a+1u)/2u)<<24)|(p&0x00ffffffu):0xffff00ffu;
+ }
+ sync_cache();barrier();blit_textures_changed();
+#endif
+}
+void kit_storm_reset(void){
+ kit_trial_active=kit_trial_frozen=kit_trial_game=0;
+ kit_trial_fps_x100[0]=kit_trial_fps_x100[1]=0;
+ kit_trial_hp=5;kit_trial_hits=kit_trial_score=kit_trial_moves=kit_trial_deaths=0;
+ kit_storm_n=KIT_STORM_HW_BASE;kit_storm_max[0]=kit_storm_max[1]=0;
+ kit_storm_fail=kit_storm_scan=0;storm_backend=0;
+ storm_frames=storm_work_sum=storm_missed=storm_eng_sum=storm_cmd_sum=0;storm_warm=0;storm_seed=0x51ed270bu;
+}
+void kit_storm_begin(unsigned sw){
+ kit_trial_active=kit_trial_frozen=kit_trial_game=0;
+ kit_trial_fps_x100[0]=kit_trial_fps_x100[1]=0;
+ kit_trial_hp=5;kit_trial_hits=kit_trial_score=kit_trial_moves=kit_trial_deaths=0;
+ kit_start(0,0);
+ kit_demo_mode=7;kit_demo_skill=0;
+ kg.invincible=1;kg.autopilot=0;kg.xp_need=0x7fffffffu;kg.level=99;
+ for(unsigned i=0;i<KPROP_MAX;i++){kprops[i].alive=0;kprops[i].fade=0;}
+ for(unsigned i=0;i<KP_MAX;i++)kprojectiles[i].alive=0;
+ for(unsigned i=0;i<KD_MAX;i++)kdrops[i].alive=0;
+ for(unsigned i=0;i<KFX_MAX;i++)keffects[i].life=0;
+ kg.alive_shots=kg.alive_drops=0;
+ kit_visual_reset();
+ storm_backend=sw;
+ kit_storm_max[0]=kit_storm_max[1]=0;kit_storm_fail=kit_storm_scan=0;
+ storm_frames=storm_work_sum=storm_missed=storm_eng_sum=storm_cmd_sum=0;storm_warm=0;storm_seed=0x51ed270bu;
+ kit_storm_n=sw?KIT_STORM_SW_BASE:KIT_STORM_HW_BASE;
+ kit_storm_set(kit_storm_n);
+ storm_key_init();
+}
+void kit_storm_scan_toggle(unsigned sw){
+ if(kit_demo_mode!=7)return;
+ if(kit_storm_scan){kit_storm_scan=0;storm_log_dump();return;}
+ storm_backend=sw?1u:0u;
+ storm_log_n=0;
+ kit_storm_scan=1;kit_storm_fail=0;kit_storm_max[sw?1:0]=0;
+ storm_frames=storm_work_sum=storm_missed=storm_eng_sum=storm_cmd_sum=0;
+ storm_warm=KIT_STORM_WARMUP;
+ kit_storm_n=sw?KIT_STORM_SW_BASE:KIT_STORM_HW_BASE;
+ kit_storm_set(kit_storm_n);
+}
+void kit_storm_backend_changed(unsigned sw){
+ if(sw>1)return;
+ storm_backend=sw;
+ /* Keep the same population when switching renderers: the whole point of the
+    one-key toggle is an apples-to-apples CPU/FPGA frame. */
+ if(kit_demo_mode!=7)return;
+ if(kit_storm_scan)storm_log_dump();
+ kit_storm_scan=0;storm_warm=0;
+ storm_frames=storm_work_sum=storm_missed=storm_eng_sum=storm_cmd_sum=0;
+}
+void kit_storm_tick(uint32_t work_cycles,uint32_t missed_frames,
+                    uint32_t eng_cycles,uint32_t commands,unsigned sw){
+ if(kit_demo_mode!=7||!kit_storm_scan)return;
+ if(sw!=storm_backend){kit_storm_backend_changed(sw);return;}
+ if(storm_warm){storm_warm--;return;}
+ storm_work_sum+=work_cycles;storm_missed+=missed_frames;
+ storm_eng_sum+=eng_cycles;storm_cmd_sum+=commands;
+ if(++storm_frames<KIT_STORM_PHASE)return;
+ unsigned idx=sw?1u:0u;
+ unsigned avg=storm_work_sum/KIT_STORM_PHASE;
+ unsigned stable=(avg<=KIT_STORM_FRAME_CYCLES)&&!storm_missed;
+ unsigned tested=kit_storm_n;(void)tested;
+ if(stable){
+  kit_storm_max[idx]=kit_storm_n;
+  if(kit_storm_n<KE_MAX){
+   unsigned step=sw?KIT_STORM_SW_STEP:KIT_STORM_HW_STEP;
+   kit_storm_set(kit_storm_n+step);
+   storm_warm=KIT_STORM_WARMUP;
+  }else kit_storm_scan=0;
+ }else{
+  kit_storm_fail=kit_storm_n;kit_storm_scan=0;
+  unsigned restore=kit_storm_max[idx];
+  if(!restore)restore=sw?KIT_STORM_SW_BASE:KIT_STORM_HW_BASE;
+  kit_storm_set(restore);
+ }
+ /* Buffer this plateau; no UART until the whole scan ends. */
+ storm_log_add(tested,avg,storm_eng_sum/KIT_STORM_PHASE,
+               storm_cmd_sum/KIT_STORM_PHASE,storm_missed,stable,
+               kit_storm_max[idx],kit_storm_fail,
+               sw?KIT_STORM_SW_STEP:KIT_STORM_HW_STEP);
+ if(!kit_storm_scan)storm_log_dump();
+ storm_frames=storm_work_sum=storm_missed=storm_eng_sum=storm_cmd_sum=0;
+}
+
 /* Siege load: a fixed population of mixed enemies is kept alive so the cost
    does not decay as the maxed build clears the field. Every slot freed by a
    kill is refilled on the next step, so measured time stays representative. */
@@ -52,6 +239,7 @@ static void siege_seed(void){
 }
 static unsigned next_skill;
 void kit_demo_begin(unsigned mode){
+ kit_storm_scan=0;
  kit_start(0,0);kit_demo_mode=mode;kit_demo_skill=next_skill;
  for(unsigned i=0;i<KPROP_MAX;i++)kprops[i].alive=0;
  if(mode==6){
@@ -127,6 +315,69 @@ void kit_demo_begin(unsigned mode){
  }
 }
 void kit_demo_step(void){
+ if(kit_demo_mode==7){
+  if(kit_trial_frozen)return;
+  /* Fixed crowd movement. Optional dodge/collect gameplay below adds contact
+     damage and pickup scoring, while the visual-only mode skips those rules. */
+  kit_visual_step();
+  /* The player is controllable (WASD/stick); the camera stays fixed so the
+     stress population cannot leave the screen while the operator moves. */
+  int32_t dx=((kg.keys&2u)!=0)-((kg.keys&1u)!=0);
+  int32_t dy=((kg.keys&8u)!=0)-((kg.keys&4u)!=0);
+  int32_t mvx,mvy;
+  if(kg.analog_x||kg.analog_y){mvx=kg.analog_x*2;mvy=kg.analog_y*2;}
+  else{mvx=dx*2*KQ;mvy=dy*2*KQ;}
+  int32_t pl=(kg.cam_x+24)*KQ,pr=(kg.cam_x+KVIEW_W-24)*KQ;
+  int32_t pt=(kg.cam_y+KPLAY_TOP+8)*KQ,pb=(kg.cam_y+KPLAY_BOTTOM-8)*KQ;
+  kg.x=kg.x+mvx;kg.y=kg.y+mvy;
+  if(kg.x<pl)kg.x=pl;
+  if(kg.x>pr)kg.x=pr;
+  if(kg.y<pt)kg.y=pt;
+  if(kg.y>pb)kg.y=pb;
+  if(mvx)kg.facing=mvx<0;
+  if(mvx||mvy)kit_trial_moves++;
+  unsigned touch=0;
+  int32_t left=(kg.cam_x+24)*KQ,right=(kg.cam_x+KVIEW_W-24)*KQ;
+  int32_t top=(kg.cam_y+KPLAY_TOP+8)*KQ,bottom=(kg.cam_y+KPLAY_BOTTOM-8)*KQ;
+  for(unsigned i=0;i<KE_MAX;i++)if(kenemies[i].alive){
+   KEnemy *e=&kenemies[i];
+   e->x+=e->vx;e->y+=e->vy;
+   if(e->x<left){e->x=left;e->vx=(int16_t)-e->vx;}
+   if(e->x>right){e->x=right;e->vx=(int16_t)-e->vx;}
+   if(e->y<top){e->y=top;e->vy=(int16_t)-e->vy;}
+   if(e->y>bottom){e->y=bottom;e->vy=(int16_t)-e->vy;}
+   e->age++;
+   if(kit_trial_game){
+    int32_t ex=(e->x-kg.x)/KQ,ey=(e->y-kg.y)/KQ;
+    if(ex*ex+ey*ey<16*16)touch=1;
+   }
+  }
+  if(kit_trial_game&&touch&&kg.frame%60u==0){
+   kit_trial_hits++;
+   if(kit_trial_hp)kit_trial_hp--;
+   if(!kit_trial_hp){kit_trial_deaths++;kit_trial_hp=5;kit_trial_score=0;}
+  }
+  for(unsigned i=0;i<KIT_STORM_KEY_COUNT;i++){
+   int16_t x=kit_storm_key_x[i]+kit_storm_key_vx[i];
+   int16_t y=kit_storm_key_y[i]+kit_storm_key_vy[i];
+   if(x<0){x=0;kit_storm_key_vx[i]=(int8_t)-kit_storm_key_vx[i];}
+   if(x>KVIEW_W-64){x=KVIEW_W-64;kit_storm_key_vx[i]=(int8_t)-kit_storm_key_vx[i];}
+   if(y<KPLAY_TOP){y=KPLAY_TOP;kit_storm_key_vy[i]=(int8_t)-kit_storm_key_vy[i];}
+   if(y>KVIEW_H-64){y=KVIEW_H-64;kit_storm_key_vy[i]=(int8_t)-kit_storm_key_vy[i];}
+   kit_storm_key_x[i]=x;kit_storm_key_y[i]=y;
+   if(kit_trial_game){
+    int32_t px=kg.x/KQ-kg.cam_x,py=kg.y/KQ-kg.cam_y;
+    int32_t dx=px-(x+32),dy=py-(y+32);
+    if(dx*dx+dy*dy<24*24){
+     kit_trial_score++;
+     kit_storm_key_x[i]=(int16_t)(storm_rand()%(KVIEW_W-64u));
+     kit_storm_key_y[i]=(int16_t)(KPLAY_TOP+storm_rand()%(KPLAY_BOTTOM-KPLAY_TOP-64u));
+    }
+   }
+  }
+  kg.frame++;
+  return;
+ }
  if(kit_demo_mode==6){
   kg.invincible=1;kg.autopilot=1;
   /* The shipped wave and endless producers are driven off kg.frame, which this
@@ -164,4 +415,57 @@ void kit_demo_step(void){
  kenemies[4].hit=(uint16_t)(12-kg.frame%13);kg.player_hit=(uint8_t)(12-kg.frame%13);
  if(kg.frame%36==1){kit_visual_death(5);kenemies[5].alive=0;kit_enemy_release(5);kg.alive_enemies--;}
  if(kg.frame%36==20){kenemies[5].alive=1;kg.alive_enemies++;}
+}
+
+unsigned kit_trial_active,kit_trial_frozen,kit_trial_game;
+unsigned kit_trial_hp,kit_trial_hits,kit_trial_score,kit_trial_moves,kit_trial_deaths;
+unsigned kit_trial_fps_x100[2];
+typedef struct {
+ uint64_t work,elapsed,eng;
+ unsigned frames,target,warm,last,miss,peak,backend,n,game,frozen,key;
+ unsigned moves,hits,score,deaths;
+} Trial;
+static Trial trial __attribute__((section(".gcram")));
+void kit_trial_start(unsigned frames,unsigned sw){
+ trial=(Trial){0};trial.target=frames;trial.warm=10;trial.backend=sw;
+ trial.n=kit_storm_n;trial.game=kit_trial_game;trial.frozen=kit_trial_frozen;
+ trial.key=kit_storm_key_on;
+ trial.moves=kit_trial_moves;trial.hits=kit_trial_hits;
+ trial.score=kit_trial_score;trial.deaths=kit_trial_deaths;
+ kit_storm_scan=0;kit_trial_active=1;
+}
+void kit_trial_tick(uint32_t work,uint32_t missed,uint32_t eng,unsigned sw){
+ if(!kit_trial_active)return;
+#ifndef KIT_HOST
+ unsigned now=tick();
+#else
+ unsigned now=trial.last+1666667u;
+#endif
+ if(sw!=trial.backend||kit_storm_n!=trial.n||kit_trial_game!=trial.game||
+    kit_trial_frozen!=trial.frozen||kit_storm_key_on!=trial.key||kit_demo_mode!=7){
+  kit_trial_active=0;
+#ifndef KIT_HOST
+  report("\r\nACCEPT aborted=",1);
+#endif
+  return;
+ }
+ if(trial.warm){trial.warm--;trial.last=now;return;}
+ trial.elapsed+=(uint32_t)(now-trial.last);trial.last=now;
+ trial.work+=work;trial.eng+=eng;trial.miss+=missed;
+ if(work>trial.peak)trial.peak=work;
+ if(++trial.frames<trial.target)return;
+ kit_trial_active=0;
+ kit_trial_fps_x100[sw]=(unsigned)((uint64_t)trial.frames*10000000000ull/trial.elapsed);
+#ifndef KIT_HOST
+ report("\r\nACCEPT n=",trial.n);report(" sw=",trial.backend);
+ report(" game=",trial.game);report(" frozen=",trial.frozen);report(" key=",trial.key);
+ report(" frames=",trial.frames);report(" elapsed_hi=",(unsigned)(trial.elapsed>>32));
+ report(" elapsed_lo=",(unsigned)trial.elapsed);report(" work=",(unsigned)(trial.work/trial.frames));
+ report(" peak=",trial.peak);report(" eng=",(unsigned)(trial.eng/trial.frames));
+ report(" miss=",trial.miss);report(" fps100=",kit_trial_fps_x100[sw]);
+ report(" moves=",kit_trial_moves-trial.moves);report(" hits=",kit_trial_hits-trial.hits);
+ report(" score=",kit_trial_score);report(" deaths=",kit_trial_deaths-trial.deaths);
+ report(" hp=",kit_trial_hp);report(" uf=",V(0x18));report(" axi=",V(0x1c));
+ report(" x=",(unsigned)kg.x);report(" y=",(unsigned)kg.y);
+#endif
 }

@@ -6,8 +6,13 @@
 #define GC_COMMON_H
 #include <stdint.h>
 
+#ifdef DEMO_ONLY
+#define GC_NGAMES 1
+enum { GC_KIT=0 };
+#else
 #define GC_NGAMES 5
 enum { GC_KIT=0, GC_SHMUP=1, GC_QB=2, GC_ECS=3, GC_RROOTAGE=4 };
+#endif
 
 /* New globals must never land in the 64 KiB OCR hot region (a plain .bss goes
    to `hot`, where under 1 KiB is free), and they must not crowd the 5 MiB window

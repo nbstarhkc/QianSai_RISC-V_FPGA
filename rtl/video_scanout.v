@@ -20,7 +20,29 @@
 //   H: 1280 active, 110 front, 40 sync, 220 back -> 1650
 //   V:  720 active,   5 front,  5 sync,  20 back ->  750
 //   pixel clock 74.25 MHz -> exactly 60.000 Hz, TMDS 742.5 Mbps
-module video_scanout #(parameter LINE_BANKS=4)(
+module video_scanout #(
+ parameter LINE_BANKS=4,
+ /* Default = the existing 1280x720 path (640x360 source, 2x).  The
+    640x480 mode passes SRC_H=480, SCALE=1 and the VGA timing below. */
+ parameter SRC_W=640,
+ parameter SRC_H=360,
+ parameter SCALE=2,
+ parameter H_FP=110,
+ parameter H_SYNC=40,
+ parameter H_TOTAL=1650,
+ parameter V_FP=5,
+ parameter V_SYNC=5,
+ parameter V_TOTAL=750,
+ parameter NEG_SYNC=0,
+ parameter FB0_BASE=32'h00100000,
+ parameter FB1_BASE=32'h00200000,
+ parameter FB2_BASE=32'h00400000,
+ parameter NUM_BUFFERS=3,
+ /* Per-row read granularity. 80x2 keeps every burst <=1280 B; 160x1 issues
+    one 2560 B AR per row (fewer requests, longer bursts). */
+ parameter BEATS_PER_BURST=80,
+ parameter BURSTS_PER_ROW=2
+)(
  input wire clk, reset, ddr_ready,
  input wire pixel_clk, video_locked,
  input wire [7:0] paddr,
@@ -40,15 +62,12 @@ module video_scanout #(parameter LINE_BANKS=4)(
  output wire [23:0] rgb,
  output reg hs, vs, de
 );
-localparam FB0=32'h00100000, FB1=32'h00200000, FB2=32'h00400000;
-// Output (TMDS) timing
-localparam H_ACTIVE=1280, H_FP=110, H_SYNC=40, H_TOTAL=1650;
-localparam V_ACTIVE=720, V_FP=5, V_SYNC=5, V_TOTAL=750;
-// Internal framebuffer: exactly half the output in each axis.
-localparam SRC_W=640, SRC_H=360;
+localparam FB0=FB0_BASE, FB1=FB1_BASE, FB2=FB2_BASE;
+// Output raster: active area is derived from the source and integer scale.
+localparam H_ACTIVE=SRC_W*SCALE;
+localparam V_ACTIVE=SRC_H*SCALE;
 localparam BANK_BITS=$clog2(LINE_BANKS), LOOKAHEAD=LINE_BANKS-1;
-localparam BEATS_PER_BURST=32;          // 32 * 16 B = 512 B
-localparam BURSTS_PER_ROW=5;            // 5 * 512 B = 2560 B = 640 px
+localparam BURST_BYTES=BEATS_PER_BURST*16;
 reg [31:0] next_base;
 reg present_toggle;
 reg ack_pixel;
@@ -62,7 +81,8 @@ always @(posedge pixel_clk or posedge reset or negedge video_locked)
 wire pending=present_toggle!=ack_sync;
 wire access=psel && penable;
 assign pslverror=access && (paddr[1:0]!=0 || (pwrite && pending) ||
- (pwrite && paddr==8'h08 && pwdata!=FB0 && pwdata!=FB1 && pwdata!=FB2));
+ (pwrite && paddr==8'h08 && pwdata!=FB0 && pwdata!=FB1 &&
+  !(NUM_BUFFERS==3 && pwdata==FB2)));
 reg [31:0] front_base;
 reg enabled;
 (* async_reg = "true" *) reg enabled_meta, enabled_sync;
@@ -90,7 +110,7 @@ always @* begin
   8'h18: prdata=ungray(uf_sync);
   8'h1c: prdata=errors;
   8'h20: prdata=lines;
-  8'h24: prdata=32'h42554633; // BUF3: accepts three DDR framebuffer bases
+  8'h24: prdata=NUM_BUFFERS==3 ? 32'h42554633 : 32'h00000000; // BUF3
   8'h28: prdata=max_fetch_cycles; // request arrival to completed line, core cycles
   8'h2c: prdata=LINE_BANKS;
   default: prdata=0;
@@ -135,9 +155,10 @@ reg [15:0] ready_epoch[0:LINE_BANKS-1];
 reg [LINE_BANKS-1:0] ready;
 reg line_good, pixel_good;
 integer bank;
-// Source row/column of the output pixel being emitted (the 2x upscale).
-wire [9:0] src_row=y[10:1];
-wire [9:0] src_col=x[10:1];
+// Source row/column of the output pixel being emitted.  SCALE=2 is the old
+// 720p path; SCALE=1 drives 640x480 directly.
+wire [9:0] src_row = (SCALE==1) ? y[9:0] : y[10:1];
+wire [9:0] src_col = (SCALE==1) ? x[9:0] : x[10:1];
 wire [7:0] src_beat=src_col[9:2];       // 0..159
 reg  [1:0] src_lane;                    // delayed to match line_word's latency
 wire [BANK_BITS-1:0] src_bank=src_row[BANK_BITS-1:0];
@@ -176,9 +197,12 @@ always @(posedge pixel_clk) begin
    complete_seen<=complete_sync;
    ready[complete_bank]<=complete_ok; ready_row[complete_bank]<=complete_row; ready_epoch[complete_bank]<=complete_epoch;
   end
-  // Positive-polarity CEA syncs: the pulse sits after the front porch.
-  hs<=(x>=H_ACTIVE+H_FP && x<H_ACTIVE+H_FP+H_SYNC);
-  vs<=(y>=V_ACTIVE+V_FP && y<V_ACTIVE+V_FP+V_SYNC);
+  // Sync pulse sits after the front porch.  720p uses positive polarity;
+  // 640x480 keeps the standard VGA negative polarity.
+  hs<=NEG_SYNC ? !(x>=H_ACTIVE+H_FP && x<H_ACTIVE+H_FP+H_SYNC)
+                :  (x>=H_ACTIVE+H_FP && x<H_ACTIVE+H_FP+H_SYNC);
+  vs<=NEG_SYNC ? !(y>=V_ACTIVE+V_FP && y<V_ACTIVE+V_FP+V_SYNC)
+                :  (y>=V_ACTIVE+V_FP && y<V_ACTIVE+V_FP+V_SYNC);
   de<=(x<H_ACTIVE && y<V_ACTIVE);
   pixel_good<=x==0 ? bank_good : line_good;
   if(x==0 && y<V_ACTIVE) begin
@@ -191,13 +215,13 @@ always @(posedge pixel_clk) begin
     front_base<=next_base; ack_pixel<=present_sync; enabled<=1;
    end
   end
-  // Prime LOOKAHEAD rows after the VBlank flip, then request one new row
-  // every two output lines. Its bank was released by the previous source row.
-  // Four banks give three source-row periods (~133 us) to absorb DDR jitter.
-  if(x==0 && enabled && y[0]==1'b0 &&
-     (y<V_ACTIVE-2*LOOKAHEAD || (y>=V_ACTIVE+2 && y<=V_ACTIVE+2*LOOKAHEAD))) begin
-   if(y<V_ACTIVE) request_row<=y[10:1]+LOOKAHEAD;
-   else request_row<=(y-V_ACTIVE-2)/2;
+  // Prime LOOKAHEAD rows after the VBlank flip, then request one new source
+  // row per output row (SCALE=1) or every two output rows (SCALE=2).
+  if(x==0 && enabled && ((SCALE==1) || (y[0]==1'b0)) &&
+     (y<V_ACTIVE-SCALE*LOOKAHEAD ||
+      (y>=V_ACTIVE+SCALE && y<=V_ACTIVE+SCALE*LOOKAHEAD))) begin
+   if(y<V_ACTIVE) request_row<=y/SCALE+LOOKAHEAD;
+   else request_row<=(y-V_ACTIVE-SCALE)/SCALE;
    request_epoch<=epoch; request_base<=front_base;
    request_toggle<=!request_toggle;
   end
@@ -207,12 +231,12 @@ always @(posedge pixel_clk) begin
 end
 
 reg [1:0] state;
-reg [4:0] beat_in_burst;
+reg [7:0] beat_in_burst;
 reg [7:0] beat_idx;                     // 0..159 within the row
 reg line_error;
 reg [9:0] fetching_row;
 reg [15:0] fetching_epoch;
-assign arlen=8'd31;                    // 32 beats
+assign arlen=BEATS_PER_BURST-1;
 assign arsize=3'd4;                    // 16 bytes = full port width
 assign arvalid=state==1;
 assign rready=state==2;
@@ -254,7 +278,7 @@ wire req_push=req_arrived && (req_count<4 || req_pop);
 wire req_overflow=req_arrived && !req_push;
 wire [9:0] next_row=req_row[req_head];
 wire [31:0] row_off={21'b0,next_row,11'b0}+{23'b0,next_row,9'b0};
-wire line_done=state==2 && rvalid && beat_idx==159 && beat_in_burst==31;
+wire line_done=state==2 && rvalid && beat_idx==(BEATS_PER_BURST*BURSTS_PER_ROW-1) && beat_in_burst==(BEATS_PER_BURST-1);
 wire finish_error=line_done && (line_error || rresp!=0 || !rlast);
 always @(posedge clk) begin
  if(reset) begin
@@ -287,17 +311,17 @@ always @(posedge clk) begin
    end
    1: if(arready) state<=2;
    2: if(rvalid) begin
-    if(rresp!=0 || rlast!=(beat_in_burst==5'd31)) line_error<=1;
-    if(beat_in_burst==5'd31) begin
-     beat_in_burst<=5'd0; beat_idx<=beat_idx+8'd1;
+    if(rresp!=0 || rlast!=(beat_in_burst==(BEATS_PER_BURST-1))) line_error<=1;
+    if(beat_in_burst==(BEATS_PER_BURST-1)) begin
+     beat_in_burst<=8'd0; beat_idx<=beat_idx+8'd1;
      if(beat_idx==(BEATS_PER_BURST*BURSTS_PER_ROW-1)) begin
       complete_bank<=fetching_row[BANK_BITS-1:0]; complete_row<=fetching_row; complete_epoch<=fetching_epoch;
       complete_ok<=!line_error && rresp==0 && rlast;
       complete_toggle<=!complete_toggle; state<=0; lines<=lines+1;
      end else begin
-      araddr<=araddr+32'd512; state<=1;
+      araddr<=araddr+BURST_BYTES; state<=1;
      end
-    end else begin beat_in_burst<=beat_in_burst+4'd1; beat_idx<=beat_idx+8'd1; end
+    end else begin beat_in_burst<=beat_in_burst+8'd1; beat_idx<=beat_idx+8'd1; end
    end
   endcase
  end

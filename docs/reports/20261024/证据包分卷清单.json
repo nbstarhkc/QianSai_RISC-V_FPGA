@@ -1,0 +1,23 @@
+{
+  "archive": "RISC_V_FPGA_赛题验收补全与原始证据_20261024.zip",
+  "bytes": 72765401,
+  "sha256": "1d342622e371b64f5d3a2272ef2a6756faf37aa940e3e2b66ad7dd5cf526ac8c",
+  "parts": [
+    {
+      "name": "RISC_V_FPGA_赛题验收补全与原始证据_20261024.zip.001",
+      "bytes": 31457280,
+      "sha256": "632a530b753a6cf56bd11d81584b5732ac1074066d07e30ec2e12eaaf42f85c0"
+    },
+    {
+      "name": "RISC_V_FPGA_赛题验收补全与原始证据_20261024.zip.002",
+      "bytes": 31457280,
+      "sha256": "db4eb13cd41ed8cd48c449e5cbdec36c5f71017ee8f202b57517da8b810d7f18"
+    },
+    {
+      "name": "RISC_V_FPGA_赛题验收补全与原始证据_20261024.zip.003",
+      "bytes": 9850841,
+      "sha256": "25f9d4365cf807c85be9f86764db73cc7c493f9b16032e14f9dc5d2141d68a18"
+    }
+  ],
+  "method": "Raw contiguous byte segments in listed order; concatenate without transformation."
+}

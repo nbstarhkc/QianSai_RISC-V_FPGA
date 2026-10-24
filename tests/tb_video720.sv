@@ -72,7 +72,7 @@ always @(posedge clk) begin
    if(arvalid && arready_r) begin
     if(arsize!=3'd4) begin $display("FAIL: scanout read not full width"); $fatal(1); end
     if(araddr[7:0]!=0) begin $display("FAIL: burst base not 256B aligned"); $fatal(1); end
-    if(arlen!=8'd31) begin $display("FAIL: burst length not 32"); $fatal(1); end
+    if(arlen!=8'd79) begin $display("FAIL: burst length not 80"); $fatal(1); end
     srv_addr<=araddr; srv_len<=arlen; srv_beat<=0; srv_active<=1; burst_seen<=burst_seen+1;
    end
   end else if(rready) begin

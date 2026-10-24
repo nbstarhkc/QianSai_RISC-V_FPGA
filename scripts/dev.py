@@ -123,6 +123,12 @@ def read_frame(port, deadline):
         if hdr and len(bands) == hdr[2]:
             w, h, n = hdr
             full = b''.join(bands[k] for k in range(n))
+            if len(full) != w * h:
+                print('  bad frame size: header %dx%d, bands %s, total %d' %
+                      (w, h, [(k, len(bands[k])) for k in range(n)], len(full)))
+                bands = {}
+                hdr = None
+                continue
             out = Path(args.out) if args.out else (root / 'logs' / 'frames' / 'dev.bmp')
             out.parent.mkdir(parents=True, exist_ok=True)
             _bmp(out, w, h, full)

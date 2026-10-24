@@ -72,7 +72,7 @@ void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t
  blit_affine(src,fb,&a,tint,add);
 }
 int main(void){
- void *mem=mmap((void *)(uintptr_t)FB0,0x505000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
+ void *mem=mmap((void *)(uintptr_t)FB0,0x570000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
  assert(mem!=MAP_FAILED);kit_init(12345);kit_upload();tile_present=1;
  const unsigned modes[]={2,4,5,3};
  for(unsigned m=0;m<4;m++){
@@ -84,8 +84,8 @@ int main(void){
   draw_world(FB1,0);
   assert(!memcmp((void *)(uintptr_t)(FB0+44*STRIDE),(void *)(uintptr_t)(FB1+44*STRIDE),(H-44)*STRIDE));
   printf("world mode=%u commands=%u read_rows=%u write_rows=%u read_pixels=%u write_pixels=%u PASS\n",modes[m],commands,read_rows,write_rows,read_pixels,write_pixels);
-  tile_enabled=1;draw_world(FB2,0);
-  assert(!memcmp((void *)(uintptr_t)(FB0+44*STRIDE),(void *)(uintptr_t)(FB2+44*STRIDE),(H-44)*STRIDE));
+  tile_enabled=1;draw_world(FB1,0);
+  assert(!memcmp((void *)(uintptr_t)(FB0+44*STRIDE),(void *)(uintptr_t)(FB1+44*STRIDE),(H-44)*STRIDE));
   assert(!tile_fallbacks);
   printf("tile world mode=%u recorded=%u references=%u exact pixels PASS\n",modes[m],tile_commands,tile_references);
  }
@@ -98,14 +98,14 @@ int main(void){
    if(kind)fill_rect(FB0,0,44,W,H-44,0xff000000u+i*1123u);
    else blit(OP_BLEND,TILES,FB0+(44+i%(H-44))*STRIDE+(i*17%W)*4,1,1,4,STRIDE,0,0,0);
   }
-  tile_enabled=1;tile_begin(FB2,0);fill_rect(FB2,0,44,W,H-44,0xff123456u);
+  tile_enabled=1;tile_begin(FB1,0);fill_rect(FB1,0,44,W,H-44,0xff123456u);
   for(unsigned i=0;i<(kind?650u:4200u);i++){
-   if(kind)fill_rect(FB2,0,44,W,H-44,0xff000000u+i*1123u);
-   else blit(OP_BLEND,TILES,FB2+(44+i%(H-44))*STRIDE+(i*17%W)*4,1,1,4,STRIDE,0,0,0);
+   if(kind)fill_rect(FB1,0,44,W,H-44,0xff000000u+i*1123u);
+   else blit(OP_BLEND,TILES,FB1+(44+i%(H-44))*STRIDE+(i*17%W)*4,1,1,4,STRIDE,0,0,0);
   }
   tile_end();assert(tile_fallbacks==kind+1);
-  assert(!memcmp((void *)(uintptr_t)(FB0+44*STRIDE),(void *)(uintptr_t)(FB2+44*STRIDE),(H-44)*STRIDE));
+  assert(!memcmp((void *)(uintptr_t)(FB0+44*STRIDE),(void *)(uintptr_t)(FB1+44*STRIDE),(H-44)*STRIDE));
   printf("Tile %s capacity fallback preserves every pixel PASS\n",kind?"reference":"command");
  }
- munmap(mem,0x505000);return 0;
+ munmap(mem,0x570000);return 0;
 }

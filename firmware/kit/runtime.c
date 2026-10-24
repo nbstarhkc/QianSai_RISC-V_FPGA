@@ -18,8 +18,7 @@
 KState kg;
 KSave ksave KDDR;
 /* Every enemy is visited by movement, targeting, collisions and Y ordering.
-   Keep this 12 KiB hot state in OCR; projectiles, drops and the grid stay in DDR.
-   link.ld checks the complete 44 KiB code/data budget. */
+   link.ld maps this CPU-only pool to high DDR; it does not consume OCR. */
 KEnemy kenemies[KE_MAX];
 KProjectile kprojectiles[KP_MAX] KDDR;
 KDrop kdrops[KD_MAX] KDDR;

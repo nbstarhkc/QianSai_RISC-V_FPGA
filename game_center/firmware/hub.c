@@ -49,6 +49,7 @@ const GcGame gc_games[GC_NGAMES]={
     "384 ENEMY HORDE SURVIVOR",
     "2.5D AFFINE SPRITES AND 9 WEAPONS",
     "WASD MOVE F/A FIRE X RENDER Q HUB",0xff4ade80u,0 },
+#ifndef DEMO_ONLY
   { "THUNDER SHMUP","THUNDER SHMUP","VERTICAL",
     "VERTICAL ARCADE SHOOTER",
     "ENEMY WAVES AND METEORS",
@@ -65,6 +66,7 @@ const GcGame gc_games[GC_NGAMES]={
     "40 STAGES AND FOUR GAME MODES",
     "GEOMETRIC BOSSES LASERS AND BULLETS",
     "WASD MOVE  F/A FIRE  K/B MODE  Q/START HUB",0xffffd45eu,4 },
+#endif
 };
 
 static int      hub_sel GC_DDR;
@@ -192,9 +194,11 @@ static void list_card_text(uint32_t fb,int i) {
   ui_num(fb,x+20,y+9,i+1,sel?0xffffffffu:0xff7c8ba4u);
   /* Eight Latin letters need 144 px at 2x; the Chinese heading-s 4x ASCII
    * fallback would use 288 px and spill into the preview panel. */
+#ifndef DEMO_ONLY
   if(i==GC_RROOTAGE)
     draw_text_scaled(fb,x+46,y+9,2,g->name,sel?0xffffffffu:0xff93a5bfu);
   else
+#endif
     draw_text_big(fb,x+46,y+1,1,g->name,sel?0xffffffffu:0xff93a5bfu);
 }
 
@@ -417,7 +421,11 @@ static void hub_body_text(uint32_t fb) {
   /* title: 32x32 font at 2x = 64 px cells, one descriptor per glyph */
   draw_text_big(fb,12,2,2,"GAME CENTER",0xff8be3ffu);
   ui_label(fb,HDR_X,4,"RISC-V + FPGA  TI60F225",0xff64748bu);
-  ui_label(fb,HDR_X,22,"HDMI 720P60   5 GAMES",0xff94a3b8u);
+  #ifdef DEMO_ONLY
+  ui_label(fb,HDR_X,22,"HDMI 640X480 60   DEMO",0xff94a3b8u);
+#else
+  ui_label(fb,HDR_X,22,"HDMI 640X480 60   5 GAMES",0xff94a3b8u);
+#endif
   /* Live gamepad readout: proves at a glance whether the FPGA sees the
      receiver and which direction/button it is reporting right now. */
   {

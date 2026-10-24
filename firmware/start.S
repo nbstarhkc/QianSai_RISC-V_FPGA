@@ -7,12 +7,6 @@ _start:
   csrw mstatus, zero
   la t0, trap
   csrw mtvec, t0
-#ifdef __riscv_flen
-  /* FS=Initial before the first hardware floating-point instruction. */
-  li t0, 0x2000
-  csrs mstatus, t0
-  csrw fcsr, zero
-#endif
   /* Mark unused stack space so board regression can check the actual margin. */
   la t0, __stack_bottom
   li t1, 0xa5a5a5a5

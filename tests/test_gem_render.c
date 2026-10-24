@@ -20,7 +20,7 @@ void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,uint32_t s
  (void)op;(void)src;(void)dst;(void)w;(void)h;(void)ss;(void)ds;(void)color;(void)key;(void)flags;assert(0);
 }
 int main(void){
- void *mem=mmap((void *)(uintptr_t)FB0,0x400000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);assert(mem!=(void *)-1);
+ void *mem=mmap((void *)(uintptr_t)FB0,0x570000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);assert(mem!=(void *)-1);
  memcpy((void *)(uintptr_t)TILES,kit_atlas,KIT_ATLAS_BYTES);
  const int xs[]={-25,-12,-1,0,1,3,12,317,632,639,640,651,664};
  const int ys[]={-25,-12,-1,0,1,12,175,349,359,360,371,384};
@@ -32,5 +32,5 @@ int main(void){
   assert(!memcmp((void *)(uintptr_t)FB0,(void *)(uintptr_t)FB1,W*H*4));cases++;
  }
  printf("PASS: %u actual-render XP cases, both colors, clipping, offscreen and subpixel positions; %u cached commands\n",cases,commands);
- munmap(mem,0x400000);
+ munmap(mem,0x570000);
 }

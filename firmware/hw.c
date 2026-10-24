@@ -57,7 +57,7 @@ __attribute__((section(".text.ddr"))) void fail(uint32_t code) { tx_async=0; uar
    Full 640x360 at 230400 baud is ~10 s; the host stitches the bands. This is a
    VERIFICATION tool ('P'), not a live view - normal play runs on the HDMI monitor
    and needs no image uplink at all. */
-#define GRAB_BAND 72u
+#define GRAB_BAND 80u            /* divides the 480-line 640x480 frame exactly */
 __attribute__((section(".text.ddr"))) void send_frame(void) {
  uint32_t front=V(0x10);
  /* CRITICAL: the CPU reads the framebuffer through its D-cache while the engine
@@ -78,15 +78,17 @@ __attribute__((section(".text.ddr"))) void send_frame(void) {
    report("  worst_col=",wc);
    report("  worst_col_orphans=",wn);
  }
- uint32_t nbands=H/GRAB_BAND;
+ uint32_t nbands=(H+GRAB_BAND-1u)/GRAB_BAND;
  for(uint32_t b=0;b<nbands;b++) {
   uint32_t sum=0;
+  uint32_t band_h=H-b*GRAB_BAND;
+  if(band_h>GRAB_BAND)band_h=GRAB_BAND;
   puts_("\r\nFRM2");
   putc_((char)(W&255u)); putc_((char)((W>>8)&255u));
   putc_((char)(H&255u)); putc_((char)((H>>8)&255u));
   putc_((char)b); putc_((char)nbands);
-  putc_((char)(GRAB_BAND&255u)); putc_((char)((GRAB_BAND>>8)&255u));
-  for(uint32_t by=0;by<GRAB_BAND;by++) {
+  putc_((char)(band_h&255u)); putc_((char)((band_h>>8)&255u));
+  for(uint32_t by=0;by<band_h;by++) {
    uint32_t y=b*GRAB_BAND+by;
    for(uint32_t x=0;x<W;x++) {
     uint32_t px=REG(front+y*STRIDE+x*4u);
@@ -121,11 +123,11 @@ __attribute__((section(".text.ddr"))) void blit_textures_changed(void){affine_di
    so all 16 slots alias the SAME sets of the 4 KiB 1-way D-cache; the streaming
    ring then costs just 5 cache lines instead of evicting the game working set.
    The hardware computes slot addresses as base + slot*4096. */
-/* Depth matches RING_SLOTS_HW in blit_queue.v. 64 sparse slots keep the CPU
+/* Depth matches RING_SLOTS_HW in blit_queue.v. 256 sparse slots keep the CPU
    from blocking on the engine during command-heavy scenes (rRootage); the
    array is NOLOAD and lives in the 5 MiB DDR window with the application. */
-#define RING_SLOTS 64u                 /* mask = SLOTS-1; matches RING_SLOTS_HW */
-/* Software back-pressure limit. The hardware ring is 64 slots; lowering this
+#define RING_SLOTS 256u                /* mask = SLOTS-1; matches RING_SLOTS_HW */
+/* Software back-pressure limit. The hardware ring is 256 slots; lowering this
    only makes the CPU stall sooner, which is a safe way to measure how much the
    remaining ring wait costs before paying for a deeper ring in RTL. */
 uint32_t ring_sw_slots=RING_SLOTS;
@@ -134,9 +136,9 @@ uint32_t ring_sw_slots=RING_SLOTS;
    until the CPU had produced a whole ring - about 2.5 ms of the frame - and it
    also deadlocked any software limit below the ring size. Publishing every 16
    commands costs one extra whole-cache flush per batch (~1.3 us measured). */
-uint32_t ring_publish=64u;  /* 1 flush/64 cmds; 16 was 4x more full-cache writebacks on explosion frames */
-static uint32_t ring_buf[RING_SLOTS][1024]
- __attribute__((section(".ddr_bss"),aligned(4096)));
+uint32_t ring_publish=64u;  /* 1 flush/64 cmds; 256-slot ring queues four 64-command batches */
+static uint32_t ring_buf[RING_SLOTS][512]
+ __attribute__((section(".ddr_bss"),aligned(2048)));
 /* Ring bookkeeping and the command counter are read-modify-written once per
    submitted command, so they live in on-chip .bss rather than .ddr_bss: the
    ring publishes a whole-D-cache flush every RING_SLOTS commands, and a dirty

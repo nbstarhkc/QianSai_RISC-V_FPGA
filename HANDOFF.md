@@ -1,4 +1,28 @@
+> **2026-10-22 竞赛 demo 最终交接**：修复 `render.c`/`affine.c` 的 640×360
+> 硬编码裁剪（底部约 1/3 精灵被地面露出），改用 `DISPLAY_W/H`；抓图
+> `logs/frames/clipfix_storm.png` 已铺满 480。引擎换 w2 64 位对写
+> （`blit_queue_w2`/`blit_dma_w2`/`axi_bridge_w2`/`pixel_pair`/
+> `sprite_cache_w2`），bridge 4 深 B 响应队列 + `w_pend=4`：`p00` 64.8→50.3%、
+> `p07` 34.6→19.9%、`p0a` 21.2→8.3%、引擎 11.0→8.4 ms。扫描读 160 beat×1/行
+> （AR 960→480/帧），`p15`（N=200 口径）11.1→10.2%，最终 **MAX60=384 / ON=393 / FAIL=0（KE_MAX 池上限；最终固件两次 miss0）**
+> 两次复跑一致（阴影 type-cache + 风暴模式停常规大报告），underflow/AXI/pixel audit 0。op9 sprite_batch 已实现
+> （`rtl/sprite_batch.v`、`firmware/sp_batch.c`，`2` 键 A/B），命令数 974→562
+> 但 MAX 352/356，默认关闭。移除本分支不用的 rRootage `qmath`（XLR
+> 52,017→50,052，setup +0.800 ns）。应用 4,662,556 B；bit SHA-256
+> `227b338aff2dff6fbdb5a08ef0f512233da7dd647c5ca65bee275ced8e7e5e1d`；
+> `test_kit.py`/`tb_video480`/`tb_video720`/`tb_blit_w2`/`tb_bridge_w2`/
+> `tb_kitsp` A+C PASS。未写 Flash、未提交/推送；物理 HDMI 与断电冷启动未测。
+
 > **2026-10-09 补记（纯文档，不改变下列各段结论）**：新建 `docs/file-index.md`——全仓库逐文件 FRAS 索引（437 个手写文件每文件一行 + 6 个树级条目），14 个分片并行精读产出，完整性核对 `logs/_fi_check.py` 全过（MISSING 0/EXTRA 0）。顺带核实：rr_div3 实际在 `rr_port.c`（非 rr_fastmath.h）、stream/firmware 四个 *_soa.c 均为 gen_*_soa.py 生成物。未动源码/RTL/固件，未综合、未上板、未写 Flash。
+
+> **2026-10-21 分支交接（`feature/competition-demo-640x480`）**：本分支把有效
+> framebuffer/输出改为 640×480@60 native HDMI（PLL 25.2 MHz，800×525，双缓冲
+> FB0=0x100000/FB1=0x400000），并新增 Kit 精灵风暴/60 FPS 上限扫描。板上实测
+> 官方 no-FPU SoC + lean demo 固件（大厅+Kit+bench）；ring 64→128→256×2KiB 后 alpha+key 扫描到 192/204；最后 scanout 5×512B→2×1280B/行，p15 13.9→10.9%，上限 192/196、200/204，当前 MAX=200/ON=209/FAIL=204，保守192/最好200；underflow/AXI 0；Kit 内 `0` 进入、`5` 扫描、`T`/X
+> 全屏切换 CPU/FPGA。bit SHA-256 `32b66496…`、应用 4,661,340 B；map/interface/
+> pnr/pgm PASS。**main 的 720p/五游戏基线未改；本分支不兼容五游戏 0x400000 资源
+> 布局。未写 Flash、未提交/推送；物理 HDMI 目视与断电冷启动未测。** 详见
+> `docs/competition-demo-640x480.md`。
 
 # 当前交接：mux 池深实验支路——读在途加深已到墙，NCTX=8 取消（2026-10-01）
 

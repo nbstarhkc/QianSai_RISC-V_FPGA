@@ -37,10 +37,14 @@ static void snapshot(void){
  game_over=kg.scene==K_DEAD||kg.scene==K_WIN;menu_open=kg.scene!=K_RUN;
  player_x=kg.x/KQ;player_y=kg.y/KQ;cam_x=kg.cam_x;cam_y=kg.cam_y;
 }
-void reset_game(void){kit_init(0x17853921);report("save_load=",(uint32_t)kit_save_load());report("save_gold=",ksave.gold);report("save_characters=",ksave.unlocked);snapshot();}
+void reset_game(void){kit_init(0x17853921);kit_storm_reset();report("save_load=",(uint32_t)kit_save_load());report("save_gold=",ksave.gold);report("save_characters=",ksave.unlocked);snapshot();}
 void step_game(void){kg.invincible=(uint8_t)god_mode;kg.autopilot=(uint8_t)auto_dodge_on;kit_set_keys(mask|pending_pulse);pending_pulse=0;if(kit_demo_mode)kit_demo_step();else kit_step();snapshot();}
 void auto_dodge(void){} /* Applied once by kit_step(). */
-uint32_t live_count(void){return kit_live_count();}
+uint32_t live_count(void){
+ uint32_t n=kit_live_count();
+ if(kit_demo_mode==7)n+=KIT_STORM_KEY_COUNT;
+ return n;
+}
 uint32_t count_enemies(void){return kg.alive_enemies;}
 uint32_t count_bullets(void){return kg.alive_shots;}
 uint32_t count_drops(void){return kg.alive_drops;}
@@ -62,6 +66,26 @@ void handle_input(void){
   /* In its own main menu the Kit has no use for Q/ESC, so that is the one place
      they hand the display back to the game center. */
   if((ch=='q'||ch==27)&&kg.scene==K_MAIN){kit_return_hub=1;continue;}
+  /* Full-screen sprite-storm demo.  '0' enters/leaves, '5' runs/stops the
+     automatic 60 FPS limit search, and the existing 't'/X toggle switches the
+     whole frame between CPU software and the FPGA engine. */
+  if(ch=='0'){
+   if(kit_demo_mode==7){kit_demo_mode=0;kit_storm_scan=0;kit_start(kg.character,kg.stage);}
+   else kit_storm_begin(sw_mode);
+   mask=pending_pulse=0;logic_rebase=1;continue;
+  }
+  if(ch=='5'){kit_storm_scan_toggle(sw_mode);continue;}
+  if(kit_demo_mode==7){
+   if(ch==':'){sw_mode=0;kit_storm_begin(0);mask=pending_pulse=0;logic_rebase=1;continue;}
+   if(ch=='$'||ch=='&'){sw_mode=ch=='&';kit_storm_backend_changed(sw_mode);continue;}
+   if(ch=='6'){kit_trial_game^=1;continue;}
+   if(ch=='|'){kit_trial_frozen^=1;continue;}
+   if(ch=='{'){kit_storm_set(kit_storm_n>4?kit_storm_n-4:4);continue;}
+   if(ch=='}'){kit_storm_set(kit_storm_n+4);continue;}
+   if(ch=='='){kit_trial_start(120,sw_mode);continue;}
+   if(ch=='+'){kit_trial_start(10800,sw_mode);continue;}
+  }
+  if(ch=='7'){if(kit_demo_mode==7)kit_storm_key_on^=1;continue;}
   if(ch=='v'||ch=='b'){kit_demo_begin(ch=='v'?1:2);continue;}
   if(ch=='l'){kit_demo_begin(4);continue;}
   if(ch=='i'){kit_demo_begin(5);continue;}
@@ -99,12 +123,12 @@ void handle_input(void){
   /* '%' is the game center's cooperative JTAG-capture hold; the Kit needs its
      own hook because it reads keys through kit_input() instead of gc_poll(). */
   if(ch=='%'){gc_hold_request=1;continue;}
-  if(ch=='t'){sw_mode=!sw_mode;continue;}
+  if(ch=='t'){sw_mode=!sw_mode;kit_storm_backend_changed(sw_mode);continue;}
   if(ch=='o'){auto_dodge_on=!auto_dodge_on;continue;}
   if(ch=='g'){god_mode=!god_mode;continue;}
   if(ch=='c'){burst_cap=burst_cap==32?128:(burst_cap==128?256:32);B(0x48)=burst_cap;report(" cap=",burst_cap);continue;}
   if(ch==';'){ring_toggle();continue;}
-  if(ch=='r'){kit_demo_mode=0;kit_start(kg.character,kg.stage);continue;}
+  if(ch=='r'){kit_demo_mode=0;kit_storm_scan=0;kit_start(kg.character,kg.stage);continue;}
   if(kg.scene==K_RUN){if(ch=='a')pulse|=1;if(ch=='d')pulse|=2;if(ch=='w')pulse|=4;if(ch=='s'||ch=='x')pulse|=8;}
   if(kg.scene==K_MAIN)kit_demo_mode=0;
   kit_input(ch);
@@ -113,6 +137,7 @@ void handle_input(void){
     the shared pad snapshot is folded into the same held-mask/edge form the PC
     controller packets already use: A confirms, Start/Back is the Q action, and
     held directions join the movement mask. */
+ pending_pulse=(uint8_t)(pending_pulse|pulse);
  GcPad gp=gc_gamepad();
  mask=(uint8_t)(pad_mask|(gp.pad&15u));
  kit_set_analog(gp.ax,gp.ay);       /* true 360-degree movement from the stick */
@@ -124,7 +149,7 @@ void handle_input(void){
  /* Gamepad X: the same action as the 't' key - switch between the CPU
     software renderer and the BitBlt engine mid-game.  The HUD already shows
     which backend is live and the last measured fps for each. */
- if(gp.rise&GC_X){ sw_mode=!sw_mode; report(" sw=",sw_mode); }
+ if(gp.rise&GC_X){ sw_mode=!sw_mode; kit_storm_backend_changed(sw_mode); report(" sw=",sw_mode); }
  /* The Kit only hands the display back to the launcher from its own main menu,
     and that path is the Q key handler, not kit_input(): kit_input('q') in
     K_MAIN is a no-op, which is why the gamepad could never leave the Kit. */

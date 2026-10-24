@@ -2,6 +2,14 @@
 
 逐文件职责地图见 [docs/file-index.md](docs/file-index.md)（每文件一行 FRAS 索引：F 职责 / R 连读 / A 契约 / S 约束）。
 
+> **分支提示（2026-10-22）**：`feature/competition-demo-640x480` 把有效分辨率改为
+> 640×480@60 native HDMI，并加入 Kit 精灵风暴 / 60 FPS 上限扫描（Kit 内 `0` 进入、
+> `5` 扫描、`7` Color Key、`2` op9 A/B、`T`/手柄 X 全屏切换 CPU/FPGA）。w2 64 位
+> 对写 + 160 beat/行扫描读后，板上 **MAX60=384 / ON=393 / FAIL=0（池上限）**（两次复跑），
+> underflow/AXI/pixel audit 0。它与 main 的 720p 三缓冲、五款移植游戏的 0x400000
+> 资源布局不兼容；细节和板上数据见
+> [竞赛 Demo 记录](docs/competition-demo-640x480.md)。main 基线保持 720p/五游戏不变。
+
 **最新（2026-10-12）：地面=v3c 小块宏观调制（wm4 整图分页已实现后回退）。**
 map_world 整图当地面的分页方案工程上跑通（无平铺、SW/HW 审计 0 差异），但
 CPU 合成开销在上移时卡顿，按用户要求换回 v3c。**Flash 应用分区=v3c 并已验证**

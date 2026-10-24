@@ -212,7 +212,7 @@ task load_ring;
   for(k=0;k<NCMD;k=k+1) begin
    build_cmd(k);
    for(i=0;i<20;i=i+1) begin
-    ba=RING+(k%64)*4096+i*4;       // sparse: 4 KiB per slot, descriptor in first 80 B
+    ba=RING+(k%64)*2048+i*4;       // sparse: 4 KiB per slot, descriptor in first 80 B
     slot=(ba-RING)>>4; lane=(ba>>2)%4;
     w=cmem[slot]; w[lane*32+:32]=D[i]; cmem[slot]=w;
    end

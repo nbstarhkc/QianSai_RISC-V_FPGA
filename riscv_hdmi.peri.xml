@@ -388,7 +388,7 @@
             <efxpt:comp_output_clock name="clk_100m" number="4" out_divider="32" is_dyn_phase="false" phase_setting="0" is_inverted="false" conn_type="rclk"/>
             <efxpt:comp_prop/>
         </efxpt:pll>
-        <efxpt:pll name="pll_hdmi" pll_def="PLL_BR0" ref_clock_name="clk_27m" ref_clock_freq="27.0000" multiplier="1" pre_divider="1" post_divider="1" reset_name="" locked_name="hdmi_tx_locked" is_ipfrz="false" is_bypass_lock="true">
+        <efxpt:pll name="pll_hdmi" pll_def="PLL_BR0" ref_clock_name="clk_25m" ref_clock_freq="25.0000" multiplier="1" pre_divider="1" post_divider="1" reset_name="" locked_name="hdmi_tx_locked" is_ipfrz="false" is_bypass_lock="true">
             <efxpt:adv_prop ref_clock_mode="core" ref_clock1_name="" ext_ref_clock_id="2" clksel_name="" feedback_clock_name="FB" feedback_mode="local"/>
             <efxpt:gen_pin>
                 <efxpt:pin name="" type_name="SHIFT" is_bus="true"/>
@@ -396,9 +396,11 @@
                 <efxpt:pin name="" type_name="SHIFT_ENA" is_bus="false"/>
                 <efxpt:pin name="" type_name="DESKEWED" is_bus="false"/>
             </efxpt:gen_pin>
-            <efxpt:comp_output_clock name="FB" number="0" out_divider="110" is_dyn_phase="false" phase_setting="0" is_inverted="false" conn_type="gclk"/>
-            <efxpt:comp_output_clock name="hdmi_tx_slow_clk" number="1" out_divider="40" is_dyn_phase="false" phase_setting="0" is_inverted="false" conn_type="gclk"/>
-            <efxpt:comp_output_clock name="hdmi_tx_fast_clk" number="2" out_divider="8" is_dyn_phase="false" phase_setting="2" is_inverted="false" conn_type="gclk"/>
+            <!-- 25 MHz x126 /125 = 25.2 MHz pixel clock; 800x525 -> 60.000 Hz.
+                 fast = 25.2 x5 = 126 MHz (DDR half-rate LVDS). -->
+            <efxpt:comp_output_clock name="FB" number="0" out_divider="126" is_dyn_phase="false" phase_setting="0" is_inverted="false" conn_type="gclk"/>
+            <efxpt:comp_output_clock name="hdmi_tx_slow_clk" number="1" out_divider="125" is_dyn_phase="false" phase_setting="0" is_inverted="false" conn_type="gclk"/>
+            <efxpt:comp_output_clock name="hdmi_tx_fast_clk" number="2" out_divider="25" is_dyn_phase="false" phase_setting="2" is_inverted="false" conn_type="gclk"/>
             <efxpt:comp_prop/>
         </efxpt:pll>
         <efxpt:pll name="pll_usb" pll_def="PLL_BL0" ref_clock_name="clk_25m" ref_clock_freq="25.0000" multiplier="1" pre_divider="1" post_divider="1" reset_name="" locked_name="usb_locked" is_ipfrz="false" is_bypass_lock="true">

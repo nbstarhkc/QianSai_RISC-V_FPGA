@@ -17,6 +17,13 @@ with tempfile.TemporaryDirectory(prefix='kit-tests-') as directory:
   '-fsanitize=address,undefined','-fno-sanitize-recover=all','tests/test_game_input.c',
   *common,'firmware/kit/demo.c','firmware/affine.c','-o',str(binary)],cwd=ROOT,check=True)
  subprocess.run([str(binary)],cwd=ROOT,check=True)
+ binary=Path(directory)/'storm'
+ subprocess.run([os.environ.get('CC','gcc'),'-DKIT_HOST','-std=c11','-O1','-g','-Wall','-Wextra','-Werror',
+  '-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
+  '-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include','-I','game_center/firmware',
+  '-fsanitize=address,undefined','-fno-sanitize-recover=all','tests/test_storm.c',
+  *common,'firmware/kit/demo.c','firmware/affine.c','-o',str(binary)],cwd=ROOT,check=True)
+ subprocess.run([str(binary)],cwd=ROOT,check=True)
  binary=Path(directory)/'realtime'
  subprocess.run([os.environ.get('CC','gcc'),'-DKIT_HOST','-std=c11','-O1','-g','-Wall','-Wextra','-Werror',
   '-fsanitize=address,undefined','-fno-sanitize-recover=all',

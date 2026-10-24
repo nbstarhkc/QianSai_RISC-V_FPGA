@@ -13,7 +13,7 @@
 #ifdef RR_HOST_TEST
 #include <math.h>
 static inline double d2_sqrt_d(double x) { return sqrt(x); }
-#else
+#elif defined(__riscv_flen)
 static inline double d2_sqrt_d(double x)
 {
     double r;
@@ -21,6 +21,8 @@ static inline double d2_sqrt_d(double x)
     return r;
 }
 #endif
+/* Without the hardware FPU d2_isqrt64 below uses the exact integer reference;
+   d2_sqrt_d is then intentionally absent so no F/D instruction can be emitted. */
 
 static inline uint64_t rr_isqrt64_ref(uint64_t x);   /* 定义在文件末尾 */
 
@@ -30,12 +32,16 @@ static inline uint64_t rr_isqrt64_ref(uint64_t x);   /* 定义在文件末尾 */
  * 那条路径本来就精确。 */
 static inline uint32_t d2_isqrt64(uint64_t x)
 {
+#if !defined(__riscv_flen) && !defined(RR_HOST_TEST)
+    return (uint32_t)rr_isqrt64_ref(x);
+#else
     uint32_t r;
     if (x >= ((uint64_t)1 << 54)) return (uint32_t)rr_isqrt64_ref(x);
     r = (uint32_t)d2_sqrt_d((double)x);
     while (r && (uint64_t)r * r > x) r--;
     while ((uint64_t)(r + 1) * (r + 1) <= x) r++;
     return r;
+#endif
 }
 
 /* n/d 向零取整后按 int32 回绕 —— 与原实现 (int32_t)((int64_t)n/d) 完全一致。

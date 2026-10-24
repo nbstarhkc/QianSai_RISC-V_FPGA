@@ -101,7 +101,11 @@ __attribute__((section(".text.ddr"))) void draw_text(uint32_t fb,uint32_t x,uint
   if(cp>=0xe0u&&cp<=0xefu&&s[0]&&s[1]&&(s[0]&0xc0)==0x80&&(s[1]&0xc0)==0x80){cp=((cp&15u)<<12)|((s[0]&63u)<<6)|(s[1]&63u);s+=2;}
   else if(cp>=0xc2u&&cp<=0xdfu&&s[0]&&(s[0]&0xc0)==0x80){cp=((cp&31u)<<6)|(s[0]&63u);s++;}
   if(cp<128){const uint8_t *g=glyph((char)cp);
-   if(!software&&affine_present&&gpu_text){draw_gpu_glyph(fb,x,y+4,ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],8,color);x+=width;continue;}
+   if(!software&&affine_present&&gpu_text){
+    unsigned any=g[0]|g[1]|g[2]|g[3]|g[4]|g[5]|g[6]|g[7];
+    if(any)draw_gpu_glyph(fb,x,y+4,ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],8,color);
+    x+=width;continue;
+   }
    for(unsigned r=0;r<8&&y+r+4<(unsigned)H;r++)for(unsigned c=0;c<8&&x+c<(unsigned)W;c++)if(g[r]&(0x80u>>c))REG(fb+(y+r+4)*STRIDE+(x+c)*4)=color;
   }else{width=16;
    if(!software&&affine_present&&gpu_text){draw_gpu_glyph(fb,x,y,zh_texture(cp),16,color);x+=width;continue;}
@@ -125,7 +129,8 @@ void draw_text_raw(uint32_t fb,uint32_t x,uint32_t y,const char *text,uint32_t c
   char c=*text++;
   const uint8_t *g=glyph(c);
   if(!software&&affine_present&&gpu_text){
-   draw_gpu_glyph(fb,x,y+4,ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],8,color);
+   unsigned any=g[0]|g[1]|g[2]|g[3]|g[4]|g[5]|g[6]|g[7];
+   if(any)draw_gpu_glyph(fb,x,y+4,ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],8,color);
    x+=9;continue;
   }
   for(unsigned r=0;r<8&&y+r+4<(unsigned)H;r++)for(unsigned c2=0;c2<8&&x+c2<(unsigned)W;c2++)
@@ -278,8 +283,8 @@ static void visual_identity(uint32_t fb,unsigned id,int32_t x,int32_t y,uint32_t
  int32_t x0=(bx-g->ex)>>8,y0=(by-g->ey)>>8,x1=(bx+g->ex+255)>>8,y1=(by+g->ey+255)>>8;
  if(x0<0)x0=0;
  if(y0<0)y0=0;
- if(x1>640)x1=640;
- if(y1>360)y1=360;
+ if(x1>W)x1=W;
+ if(y1>H)y1=H;
  if(x1<=x0||y1<=y0)return;
  int32_t dx=x0*256+128-cx2,dy=y0*256+128-cy2;
  Affine a;
@@ -307,7 +312,7 @@ static void shadow_sprite(uint32_t fb,unsigned type,int32_t x,int32_t y,unsigned
 #define SPB_BASE 0xF8100900u
 extern void sp_draw_cell(int cell,int x,int y,uint32_t tint,uint32_t add,int ang,int flip) __attribute__((weak));
 extern uint32_t sp_cell_owner __attribute__((weak));
-uint32_t g_sp_kit __attribute__((section(".ddr_bss")));  /* '2' A/B：1=op9，0=旧 blit_affine */
+uint32_t g_sp_kit __attribute__((section(".ddr_bss")));  /* '2' A/B：1=op9，0=旧 blit_affine；gc_run_kit 显式置 0（实测 op9 在该风暴负载更慢） */
 uint32_t g_sp_full __attribute__((section(".ddr_bss")));  /* '3' A/B：1=全纹理盒（crop 前行为，量流量刀用） */
 static void sp_kit_frame(uint32_t fb){
   extern uint32_t affine_uncached,row_pipeline,background_pipeline,read_pipe2,write_pipe2,dual_sample,burst_cap,bg_eager;
@@ -325,7 +330,7 @@ static void sp_kit_frame(uint32_t fb){
     static uint32_t sp_last_fb; static uint32_t sp_last_flags;
     if(fb!=sp_last_fb||flags!=sp_last_flags){
       REG(SPB_BASE+0x40)=fb; REG(SPB_BASE+0x44)=flags; REG(SPB_BASE+0x48)=burst_cap;
-      REG(SPB_BASE+0x4c)=((uint32_t)640u<<16);
+      REG(SPB_BASE+0x4c)=((uint32_t)W<<16);
       sp_last_fb=fb; sp_last_flags=flags;
     } }
 }
@@ -352,8 +357,8 @@ __attribute__((noinline,section(".text.ddr"))) static void enemy_identity(uint32
  int32_t x0=(bx-ex)>>8,y0=(by-ey)>>8,x1=(bx+ex+255)>>8,y1=(by+ey+255)>>8;
  if(x0<0)x0=0;
  if(y0<0)y0=0;
- if(x1>640)x1=640;
- if(y1>360)y1=360;
+ if(x1>W)x1=W;
+ if(y1>H)y1=H;
  if(x1<=x0||y1<=y0)return;
  int32_t dx=x0*256+128-x,dy=y0*256+128-y;
  out.u=(flip?-dx*256:dx*256)+(int32_t)h->w*32768;
@@ -566,7 +571,8 @@ void draw_world(uint32_t fb,int sw){
 cpu_terrain+=tick()-ct;ct=tick();
  /* Sort while the background DMA is running. Visible Q24.8 depths span less
     than 2^18 units; two stable 9-bit passes preserve exact subpixel ordering. */
- uint16_t order[KE_MAX+KDEATH_MAX],temp[KE_MAX+KDEATH_MAX],counts[512];unsigned n=0;
+ uint16_t order[KE_MAX+KDEATH_MAX],temp[KE_MAX+KDEATH_MAX],counts[512];
+ uint8_t tybuf[KE_MAX+KDEATH_MAX];unsigned n=0;
  /* Cache each visible entity's 18-bit radix key once during culling; the two
     passes otherwise re-read entity_y() (a big-stride DDR .y load) 4x/entity.
     Keys ride along with id through each pass via ping-pong DDR arrays. */
@@ -582,7 +588,7 @@ cpu_terrain+=tick()-ct;ct=tick();
   int x=ex/KQ-kg.cam_x,y=ey/KQ-kg.cam_y;if(x< -64||x>W+64||y< -64||y>H+64)continue;
   if(x>-48&&x<KVIEW_W+48&&y>-48&&y<KVIEW_H+48)kit_vis_enemies++;
   uint32_t k=(uint32_t)(ey-depth_origin);
-  order[n]=(uint16_t)i;keys[n]=k;counts[k&511]++;n++;
+  tybuf[n]=kenemies[i].type;order[n]=(uint16_t)i;keys[n]=k;counts[k&511]++;n++;
  }
  uint32_t tdd=tick();cull_e+=tdd-tc;
  for(unsigned i=0;i<KDEATH_MAX;i++){
@@ -590,7 +596,7 @@ cpu_terrain+=tick()-ct;ct=tick();
   int32_t ex=kdeaths[i].x,ey=kdeaths[i].y;
   int x=ex/KQ-kg.cam_x,y=ey/KQ-kg.cam_y;if(x< -64||x>W+64||y< -64||y>H+64)continue;
   uint32_t k=(uint32_t)(ey-depth_origin);
-  order[n]=(uint16_t)(KE_MAX+i);keys[n]=k;counts[k&511]++;n++;
+  tybuf[n]=kdeaths[i].type;order[n]=(uint16_t)(KE_MAX+i);keys[n]=k;counts[k&511]++;n++;
  }
  cull_d+=tick()-tdd;sort_cull+=tick()-tc;
  for(unsigned pass=0;pass<2;pass++){
@@ -617,10 +623,15 @@ cpu_terrain+=tick()-ct;ct=tick();
  unsigned t_marker=tick();
  /* v3e shadow type-grouped: 按敌人类型分组绘制阴影（纹理缓存小槽 28 类轮踢）。
     同型内保持深度序；阴影暗叠暗的混合次序变化肉眼不可辨，软硬参考同序。 */
- for(unsigned kt=0;kt<28;kt++)for(unsigned k=0;k<n;k++){
-  unsigned i=order[k];
-  unsigned ty=(i<KE_MAX)?kenemies[i].type:kdeaths[i-KE_MAX].type;
-  if(ty==kt)enemy_marker(fb,i);
+ /* Stable type bucket: same order as the old 28 passes (type ascending,
+    depth order inside each type), but O(N) instead of 28*N reads. */
+ {uint16_t type_pos[28];unsigned type_count[28];
+  for(unsigned t=0;t<28;t++)type_count[t]=0;
+  for(unsigned k=0;k<n;k++)type_count[tybuf[k]]++;
+  unsigned sum=0;
+  for(unsigned t=0;t<28;t++){type_pos[t]=(uint16_t)sum;sum+=type_count[t];}
+  for(unsigned k=0;k<n;k++){unsigned t=tybuf[k];temp[type_pos[t]++]=order[k];}
+  for(unsigned k=0;k<n;k++)enemy_marker(fb,temp[k]);
  }
  diag_enemy_marker_us+=tick()-t_marker;
  visual_identity(fb,kit_player_shadows[kg.character],kg.x-kg.cam_x*KQ,kg.y-kg.cam_y*KQ,0xc4000000u);
@@ -664,6 +675,25 @@ cpu_terrain+=tick()-ct;ct=tick();
   projectile_sprite(fb,&kprojectiles[i]);calls_copy++;
  }
  for(unsigned i=0;i<KFX_MAX;i++)if(keffects[i].life&&keffects[i].sprite!=0xffff)world_sprite(fb,keffects[i].sprite,keffects[i].x,keffects[i].y,0);
+ if(kit_demo_mode==7){
+  /* High-level demo layer: magenta background + alpha edges, drawn with the
+     hardware BLEND path.  KEY off leaves the magenta boxes visible. */
+  for(unsigned i=0;i<KIT_STORM_KEY_COUNT;i++){
+   int x=kit_storm_key_x[i],y=kit_storm_key_y[i];
+   if(x<0||y<KPLAY_TOP||x+64>W||y+64>H)continue;
+   if(software){
+    for(unsigned yy=0;yy<64;yy++)for(unsigned xx=0;xx<64;xx++){
+     uint32_t fg=REG(KIT_STORM_KEY_TEX+((yy*64u+xx)*4u));
+     if(kit_storm_key_on&&(fg&0xffffffu)==0x00ff00ffu)continue;
+     uint32_t dst=fb+((unsigned)(y+yy))*STRIDE+((unsigned)(x+xx))*4u;
+     REG(dst)=affine_blend(fg,REG(dst));
+    }
+   }else{
+    blit(OP_BLEND,KIT_STORM_KEY_TEX,fb+(unsigned)y*STRIDE+(unsigned)x*4u,64,64,256,STRIDE,
+         0u,0x00ff00ffu,kit_storm_key_on?1u:0u);
+   }
+  }
+ }
  cpu_projfx+=tick()-ct;
  unsigned f0=0;
  /* Leave the batch open across the HUD whenever the text is drawn by the engine:
@@ -679,6 +709,29 @@ static void panel(uint32_t fb,int x,int y,int w,int h){rect(fb,x,y,w,h,0xff151b2
 static void label(uint32_t fb,int x,int y,const char *s){draw_text(fb,(unsigned)x,(unsigned)y,s,0xfff2ead9u);}
 static void num(uint32_t fb,int x,int y,unsigned value){draw_num(fb,(unsigned)x,(unsigned)y,value,0xffffffffu);}
 __attribute__((section(".text.ddr"))) static void interface(uint32_t fb,unsigned hf,unsigned sf,unsigned mode,unsigned elems){
+ if(kit_demo_mode==7){
+  rect(fb,0,0,W,44,0xff0b1018u);
+  label(fb,8,5,"SPRITE STORM");
+  label(fb,120,5,"N");num(fb,136,5,kit_storm_n);
+  label(fb,176,5,"ON");num(fb,200,5,elems);
+  label(fb,240,5,"MAX60");num(fb,288,5,kit_storm_max[mode?1:0]);
+  label(fb,328,5,"FAIL");num(fb,364,5,kit_storm_fail);
+  label(fb,404,5,kit_storm_scan?"SCANNING":(kit_trial_active?"MEASURE":(kit_storm_fail?"DONE":"IDLE")));
+  label(fb,8,21,"HWx100");num(fb,72,21,kit_trial_fps_x100[0]);
+  label(fb,128,21,"SWx100");num(fb,192,21,kit_trial_fps_x100[1]);
+  label(fb,216,21,"BACKEND");label(fb,288,21,mode?"SOFT":"ENGINE");
+  label(fb,360,21,"KEY");label(fb,392,21,kit_storm_key_on?"ON":"OFF");
+  label(fb,432,21,kit_trial_frozen?"FROZEN":"LIVE");
+  rect(fb,0,40,W,3,0xff283643u);
+  rect(fb,0,H-16,W,16,0xff0b1018u);
+  if(kit_trial_game){
+   label(fb,8,H-14,"DODGE / COLLECT  HP");num(fb,176,H-14,kit_trial_hp);
+   label(fb,216,H-14,"SCORE");num(fb,270,H-14,kit_trial_score);
+   label(fb,328,H-14,"HITS");num(fb,374,H-14,kit_trial_hits);
+   label(fb,432,H-14,"6 MODE  T CPU/HW");
+  }else label(fb,8,H-14,"WASD MOVE  6 GAME  7 KEY  T CPU/HW  0 EXIT  5 SCAN");
+  return;
+ }
  rect(fb,0,0,W,44,0xff0b1018u);
  label(fb,8,5,"HP");num(fb,43,5,(unsigned)kg.hp);label(fb,94,5,"LV");num(fb,130,5,kg.level);
  label(fb,178,5,"KILLS");num(fb,214,5,kg.kills);label(fb,273,5,"COINS");num(fb,310,5,kg.gold);

@@ -581,17 +581,19 @@ int gc_inflate(const uint8_t *src,uint32_t nsrc,void *dst,uint32_t total,const u
 /* Stream the presented frame as RGB332 bands, byte-identical to hw.c's
    send_frame() format so scripts/dev.py --grab can decode it. The audit line
    is optional: the hub prints its own, the games dump without one. */
-#define GC_GRAB_BAND 72u
+#define GC_GRAB_BAND 80u          /* exact divisor of the 480-line frame */
 void gc_capture(uint32_t fb) {
-  uint32_t nbands=H/GC_GRAB_BAND;
+  uint32_t nbands=(H+GC_GRAB_BAND-1u)/GC_GRAB_BAND;
   for(uint32_t b=0;b<nbands;b++) {
     uint32_t sum=0;
+    uint32_t band_h=H-b*GC_GRAB_BAND;
+    if(band_h>GC_GRAB_BAND)band_h=GC_GRAB_BAND;
     puts_("\r\nFRM2");
     putc_((char)(W&255u)); putc_((char)((W>>8)&255u));
     putc_((char)(H&255u)); putc_((char)((H>>8)&255u));
     putc_((char)b); putc_((char)nbands);
-    putc_((char)(GC_GRAB_BAND&255u)); putc_((char)((GC_GRAB_BAND>>8)&255u));
-    for(uint32_t by=0;by<GC_GRAB_BAND;by++) {
+    putc_((char)(band_h&255u)); putc_((char)((band_h>>8)&255u));
+    for(uint32_t by=0;by<band_h;by++) {
       uint32_t y=b*GC_GRAB_BAND+by;
       for(uint32_t x=0;x<W;x++) {
         uint32_t px=REG(fb+y*STRIDE+x*4u);
