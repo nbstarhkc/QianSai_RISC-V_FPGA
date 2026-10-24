@@ -244,7 +244,7 @@ __attribute__((section(".text.ddr"))) void kit_open_chest(void){
 }
 void kit_collect(unsigned i){
  if(i>=KD_MAX||!kdrops[i].alive)return;
- KDrop d=kdrops[i];kdrops[i].alive=0;kg.alive_drops--;
+ KDrop d=kdrops[i];kdrops[i].alive=0;kg.alive_drops--;kg.collected++;
  if(d.type<2){kg.xp+=(d.value*(unsigned)kg.attribute[KA_GROWTH]+50u)/100u;}
  else if(d.type==2)kg.hp=(int16_t)min32(kg.maxhp,kg.hp+20);
  else if(d.type==3)kit_open_chest();
@@ -625,7 +625,7 @@ void kit_step(void){
  camera();
  if(kg.frame%60u==0)kg.hp=(int16_t)min32(kg.maxhp,kg.hp+kg.attribute[KA_RECOVERY]);
  cpu_stage(0,&stamp);
- growth_step();spawn_waves();spawn_endless();if(kg.frame%K_PROP_FRAMES==0)replenish_prop();
+ growth_step();if(!kg.fixed_encounter){spawn_waves();spawn_endless();}if(kg.frame%K_PROP_FRAMES==0)replenish_prop();
  cpu_stage(1,&stamp);
  enemies_step();cpu_stage(2,&stamp);if(kg.scene!=K_RUN)return;
  grid_build();cpu_stage(3,&stamp);

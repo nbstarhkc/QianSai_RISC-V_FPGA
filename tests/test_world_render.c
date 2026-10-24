@@ -74,6 +74,41 @@ void blit_affine_scalars(uint32_t src,uint32_t fb,uint32_t x,uint32_t y,uint32_t
 int main(void){
  void *mem=mmap((void *)(uintptr_t)FB0,0x570000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
  assert(mem!=MAP_FAILED);kit_init(12345);kit_upload();tile_present=1;
+ /* The showcase must draw every skill icon, including the last passive.
+    An empty affine crop used to silently leave this entire row blank. */
+ kit_demo_mode=8;tile_enabled=0;
+ draw_hud(FB0,0,0,1,0);
+ for(unsigned i=0;i<23;i++){
+  unsigned ink=0;
+  for(unsigned y=H-23;y<H-3;y++)for(unsigned x=8+i*27;x<28+i*27;x++)
+   if(REG(FB0+y*STRIDE+x*4)!=0xff0b1018u)ink++;
+  assert(ink>20);
+ }
+ draw_hud(FB1,0,0,0,0);
+ assert(!memcmp((void *)(uintptr_t)(FB0+(H-24)*STRIDE),
+                (void *)(uintptr_t)(FB1+(H-24)*STRIDE),24*STRIDE));
+ puts("Showcase HUD: all 23 skill icons visible in bounds, CPU/DMA pixels identical PASS");
+ /* A ground aura must remain translucent even with overlapping active casts.
+    Compare the actual renderer with its unobscured world and DMA reference. */
+ kit_start(0,0);kit_demo_mode=0;tile_enabled=0;
+ for(unsigned i=0;i<KPROP_MAX;i++)kprops[i].alive=0;
+ draw_world(FB0,1);
+ kprojectiles[0]=(KProjectile){.x=kg.x,.y=kg.y,.alive=1,.skill=KS_INSIDESCOPE,
+  .life=237,.visual_scale=256,.radius=48};
+ draw_world(FB1,1);
+ unsigned aura_changed=0;
+ for(unsigned y=44;y<H;y++)for(unsigned x=0;x<W;x++){
+  uint32_t a=REG(FB0+y*STRIDE+x*4),b=REG(FB1+y*STRIDE+x*4);
+  if(a!=b)aura_changed++;
+  for(unsigned c=0;c<3;c++){int delta=(int)((a>>(c*8))&255u)-(int)((b>>(c*8))&255u);assert(delta>=-73&&delta<=73);}
+ }
+ assert(aura_changed>100);
+ for(unsigned i=1;i<8;i++)kprojectiles[i]=kprojectiles[0];
+ draw_world(FB0,1);
+ assert(!memcmp((void *)(uintptr_t)(FB0+44*STRIDE),(void *)(uintptr_t)(FB1+44*STRIDE),(H-44)*STRIDE));
+ draw_world(FB1,0);
+ assert(!memcmp((void *)(uintptr_t)(FB0+44*STRIDE),(void *)(uintptr_t)(FB1+44*STRIDE),(H-44)*STRIDE));
+ puts("Blood aura: translucent red ground layer, 8 overlapping casts equal one layer, CPU/DMA pixels identical PASS");
  const unsigned modes[]={2,4,5,3};
  for(unsigned m=0;m<4;m++){
   kg.random=12345;kit_demo_begin(modes[m]);

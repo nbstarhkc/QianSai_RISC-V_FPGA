@@ -96,6 +96,7 @@ void handle_input(void){
      fully maxed player. Every freed slot is refilled, so the load never decays.
      Digits are otherwise unused, so this cannot collide with gameplay input. */
   if(ch=='9'){kit_demo_begin(6);mask=pending_pulse=0;logic_rebase=1;continue;}
+  if(ch=='@'){sw_mode=auto_dodge_on=0;god_mode=1;kit_showcase_begin();mask=pending_pulse=0;logic_rebase=1;continue;}
   /* '8' stops the siege refill without changing anything else, so the cost of the
      replacement spawns can be separated from the cost of the 300 live enemies. */
   if(ch=='8'){if(kit_demo_mode==6)kit_siege_refill_off^=1;continue;}

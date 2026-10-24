@@ -10,6 +10,8 @@ extern void kit_enemy_release(unsigned i);
 extern void report(const char *s,uint32_t v);
 #endif
 unsigned kit_demo_mode,kit_demo_skill;
+KitShowcase kit_showcase KDDR;
+static void showcase_step(void);
 
 /* ---- sprite storm / 60 FPS limit search ------------------------------- */
 unsigned kit_storm_n,kit_storm_max[2],kit_storm_fail,kit_storm_scan;
@@ -315,6 +317,7 @@ void kit_demo_begin(unsigned mode){
  }
 }
 void kit_demo_step(void){
+ if(kit_demo_mode==8){showcase_step();return;}
  if(kit_demo_mode==7){
   if(kit_trial_frozen)return;
   /* Fixed crowd movement. Optional dodge/collect gameplay below adds contact
@@ -415,6 +418,93 @@ void kit_demo_step(void){
  kenemies[4].hit=(uint16_t)(12-kg.frame%13);kg.player_hit=(uint8_t)(12-kg.frame%13);
  if(kg.frame%36==1){kit_visual_death(5);kenemies[5].alive=0;kit_enemy_release(5);kg.alive_enemies--;}
  if(kg.frame%36==20){kenemies[5].alive=1;kg.alive_enemies++;}
+}
+
+/* Separate staged encounter, with normal combat and original enemy health.
+   No storm movement, fabricated kills or XP injection. Invulnerability is an
+   explicit screenshot setting, displayed in the captured HUD. */
+#define SHOWCASE_ENEMIES 180u
+static uint32_t showcase_seed;
+static unsigned showcase_rand(void){
+ showcase_seed^=showcase_seed<<13;showcase_seed^=showcase_seed>>17;showcase_seed^=showcase_seed<<5;
+ return showcase_seed;
+}
+static void showcase_refill(void){
+ static const uint8_t melee[]={0,1,2,3,7,9,10,13,14,18,19,22,23,24,25,26,27};
+ while(kg.alive_enemies<SHOWCASE_ENEMIES){
+  unsigned a=showcase_rand()&255u;
+  unsigned rx=220u+showcase_rand()%80u,ry=130u+showcase_rand()%52u;
+  unsigned type=melee[showcase_rand()%sizeof(melee)];
+  int e=kit_spawn(type,kg.x+(int32_t)trig_cos[a>>1]*(int32_t)rx,
+                      kg.y+(int32_t)trig_sin[a>>1]*(int32_t)ry);
+  if(e<0)break;
+  kenemy_phase[e]=(uint16_t)showcase_rand();
+ }
+}
+void kit_showcase_begin(void){
+ kit_storm_reset();kit_start(2,0);kit_demo_mode=8;
+ kg.invincible=1;kg.autopilot=kg.keys=0;kg.analog_x=kg.analog_y=0;kg.fixed_encounter=1;
+ kg.level=1;kg.xp=0;kg.xp_need=100;kg.maxhp=100;
+ for(unsigned a=0;a<14;a++){
+  int v=(a==KA_RECOVERY||a==KA_AMOUNT)?0:100;
+  for(unsigned l=0;l<kit_powers[a].max_level;l++)v+=kit_powers[a].value[l];
+  for(unsigned l=0;l<kit_attributes[a].count;l++)v+=kit_attributes[a].upgrade[l];
+  kg.passive_level[a]=kit_attributes[a].count;
+  if(a==KA_HPMAX){kg.maxhp=(int16_t)v;kg.attribute[a]=100;}
+  else kg.attribute[a]=(int16_t)v;
+ }
+ kg.hp=kg.maxhp;
+ for(unsigned i=0;i<9;i++){kg.active_level[i]=11;kg.evolved[i]=1;kg.cooldown[i]=1;}
+ for(unsigned i=0;i<KPROP_MAX;i++)kprops[i].alive=0;
+ showcase_seed=0x631927abu;showcase_refill();
+ kit_showcase=(KitShowcase){0};
+#ifndef KIT_HOST
+ kit_showcase.last=tick();
+#endif
+}
+static void showcase_rewards(void){
+ if(kg.scene==K_DRAFT){kit_upgrade(kg.offers[0]);kg.scene=K_RUN;kg.selection=0;}
+ if(kg.scene==K_CHEST){for(unsigned i=0;i<kg.offer_count;i++)kit_upgrade(kg.offers[i]);kg.scene=K_RUN;kg.selection=0;}
+}
+static void showcase_step(void){
+ kg.keys=kg.autopilot=0;kg.invincible=1;kg.analog_x=kg.analog_y=0;
+ if(kit_showcase.done||kg.frame>=3600u)return;
+ showcase_rewards();
+ for(unsigned i=0;i<KD_MAX;i++)if(kdrops[i].alive)kdrops[i].pull=1;
+ kit_step();showcase_rewards();
+ if(kg.scene==K_RUN)showcase_refill();
+}
+void kit_showcase_tick(uint32_t work,uint32_t missed,uint32_t engine){
+ if(kit_demo_mode!=8||kit_showcase.done)return;
+ uint32_t now=kit_showcase.last;
+#ifndef KIT_HOST
+ now=tick();
+#else
+ now+=KIT_STORM_FRAME_CYCLES;
+#endif
+ kit_showcase.elapsed+=(uint32_t)(now-kit_showcase.last);kit_showcase.last=now;
+ kit_showcase.frames++;kit_showcase.work_sum+=work;kit_showcase.engine_sum+=engine;
+ kit_showcase.missed+=missed;if(work>kit_showcase.peak)kit_showcase.peak=work;
+ if((uint32_t)(now-kit_showcase.last_rate)>=100000000u||kit_showcase.elapsed>=6000000000ull){
+  kit_showcase.work=(uint32_t)(kit_showcase.work_sum/kit_showcase.frames);
+  kit_showcase.engine=(uint32_t)(kit_showcase.engine_sum/kit_showcase.frames);
+  kit_showcase.fps100=(uint32_t)((uint64_t)kit_showcase.frames*10000000000ull/kit_showcase.elapsed);
+  kit_showcase.last_rate=now;
+ }
+ if(kit_showcase.elapsed<6000000000ull||kg.frame<3600u)return;
+ kit_showcase.done=1;
+#ifndef KIT_HOST
+ kit_showcase.underflow=V(0x18);kit_showcase.axi=V(0x1c);
+ report("\r\nSHOWCASE elapsed_hi=",(uint32_t)(kit_showcase.elapsed>>32));
+ report(" elapsed_lo=",(uint32_t)kit_showcase.elapsed);report(" frames=",kit_showcase.frames);
+ report(" game_frames=",kg.frame);report(" fps100=",kit_showcase.fps100);
+ report(" work=",kit_showcase.work);report(" engine=",kit_showcase.engine);report(" peak=",kit_showcase.peak);
+ report(" missed=",kit_showcase.missed);report(" enemies=",kg.alive_enemies);report(" shots=",kg.alive_shots);
+ report(" drops=",kg.alive_drops);report(" kills=",kg.kills);report(" pickups=",kg.collected);
+ report(" level=",kg.level);report(" xp=",kg.xp);report(" gold=",kg.gold);report(" hp=",(unsigned)kg.hp);
+ report(" player_x=",(unsigned)kg.x);report(" player_y=",(unsigned)kg.y);
+ report(" invincible=",kg.invincible);report(" uf=",kit_showcase.underflow);report(" axi=",kit_showcase.axi);
+#endif
 }
 
 unsigned kit_trial_active,kit_trial_frozen,kit_trial_game;

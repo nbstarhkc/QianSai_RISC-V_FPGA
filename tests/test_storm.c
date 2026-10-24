@@ -103,6 +103,19 @@ int main(void){
  assert(!kit_trial_active&&kit_trial_fps_x100[0]==5999);
  kit_trial_start(120,0);kit_trial_tick(1000000,0,700000,1);
  assert(!kit_trial_active);
- printf("sprite storm: exact population, same-N backend switch, scan, drop rejection PASS\n");
+ kit_showcase_begin();assert(kit_demo_mode==8&&kg.alive_enemies==180);
+ for(unsigned i=0;i<9;i++)assert(kg.active_level[i]==11&&kg.evolved[i]);
+ for(unsigned i=0;i<14;i++)assert(kg.passive_level[i]==kit_attributes[i].count);
+ int32_t center_x=kg.x,center_y=kg.y;
+ for(unsigned i=0;i<600;i++){kg.keys=15;kg.autopilot=1;kit_demo_step();}
+ assert(kg.x==center_x&&kg.y==center_y&&kg.invincible&&kg.scene==K_RUN);
+ assert(kg.kills>0&&kg.collected>0&&kg.level>1&&kg.alive_enemies==180);
+ for(unsigned i=0;i<4000&&kg.frame<3600;i++)kit_demo_step();
+ assert(kg.frame==3600&&kg.hp==kg.maxhp&&kg.scene==K_RUN);
+ for(unsigned i=0;i<3600;i++)kit_showcase_tick(1400000,0,900000);
+ assert(kit_showcase.done&&kit_showcase.frames==3600);
+ unsigned frozen_frame=kg.frame;kit_demo_step();assert(kg.frame==frozen_frame);
+ kg.invincible=0;kit_demo_step();assert(kg.invincible&&kg.frame==frozen_frame);
+ printf("sprite storm and full-combat stationary max-build capture: PASS\n");
  return 0;
 }

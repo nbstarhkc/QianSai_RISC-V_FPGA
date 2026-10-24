@@ -292,6 +292,7 @@ void gc_run_kit(uint32_t *fbin) {
   frame_cmds=blit_cmds-cmd0;
   if(kit_demo_mode==7)kit_storm_tick(frame_work,frame_missed,frame_eng,frame_cmds,sw_mode);
   kit_trial_tick(frame_work,frame_missed,frame_eng,sw_mode);
+  kit_showcase_tick(frame_work,frame_missed,frame_eng);
   /* A 60-frame telemetry window is too long for the software storm (it can be
      below 2 FPS).  Give the HUD a shorter, still-smoothed estimate while the
      stress scene is live; the normal 60-frame report remains unchanged. */
@@ -319,7 +320,7 @@ void gc_run_kit(uint32_t *fbin) {
    logic_last=tick();realtime.remainder=0;
   }
 
-  if(phase>=PHASE_FRAMES && !kit_trial_active && telemetry_begin()) {
+  if(phase>=PHASE_FRAMES && !kit_trial_active && kit_demo_mode!=8 && telemetry_begin()) {
    if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=0;
    uint32_t now=tick();
    uint32_t cpf=(now-last)/PHASE_FRAMES;

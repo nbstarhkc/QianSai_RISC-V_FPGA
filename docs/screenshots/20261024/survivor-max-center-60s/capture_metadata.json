@@ -1,0 +1,79 @@
+{
+  "captured_at": "2026-10-24T23:46:26.463213+08:00",
+  "metrics": {
+    "elapsed_hi": 2,
+    "elapsed_lo": 2162205603,
+    "frames": 461,
+    "game_frames": 3600,
+    "fps100": 428,
+    "work": 22485824,
+    "engine": 3790938,
+    "peak": 42884523,
+    "missed": 5993,
+    "enemies": 180,
+    "shots": 184,
+    "drops": 511,
+    "kills": 61028,
+    "pickups": 5279,
+    "level": 52,
+    "xp": 1390,
+    "gold": 1001900,
+    "hp": 180,
+    "player_x": 409600,
+    "player_y": 409600,
+    "invincible": 1,
+    "uf": 0,
+    "axi": 0,
+    "wall_seconds": 107.52140195,
+    "game_seconds": 60.0,
+    "fps_exact": 4.287518499938979
+  },
+  "actions": [
+    {
+      "time": "2026-10-24T23:44:09.384222+08:00",
+      "ascii": "1"
+    },
+    {
+      "time": "2026-10-24T23:44:10.493595+08:00",
+      "ascii": "@"
+    },
+    {
+      "time": "2026-10-24T23:46:00.356304+08:00",
+      "ascii": "%"
+    }
+  ],
+  "nominal_cpu_hz": 100000000,
+  "image_source": "Unaltered full 640x480 front framebuffer read via JTAG after cooperative hold",
+  "conditions": {
+    "stationary_center": true,
+    "weapons": 9,
+    "weapon_level": 11,
+    "evolved": 9,
+    "passives": 14,
+    "permanent_powers": "all maximum",
+    "enemy_target": 180,
+    "enemy_health": "original game scaling",
+    "enemy_ai": "normal melee pursuit and contact attack; ordinary status effects apply",
+    "auto_pickup": "all real drops magnetized, original movement and collection rules",
+    "invincible": true,
+    "reward_selection": "automatic; all skills already maxed"
+  },
+  "application_sha256": "af806fa503431f538c62a66eca8f980b27ec35f3f55382b61e2806509e61ee1a",
+  "image_verified_against_raw_framebuffer": true,
+  "visible_skill_icons_verified": 23,
+  "display_size": [
+    640,
+    480
+  ],
+  "enlargement": "3x nearest-neighbor; every output 3x3 block equals one original pixel",
+  "render_settings": {
+    "player_drawn_above_effects": true,
+    "large_spell_alpha_cap": 96,
+    "blood_aura_alpha": 72,
+    "blood_aura_rgb_tint": "ff4040",
+    "blood_aura_layer": "one ground layer for overlapping casts",
+    "large_spell_threshold_pixels": 160,
+    "spell_geometry_damage_and_timing": "unchanged"
+  },
+  "application_readback_matches": true
+}

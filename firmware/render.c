@@ -438,6 +438,13 @@ static void projectile_sprite(uint32_t fb,KProjectile *p){
  if(p->evolved){if(p->skill==KS_BOUNCING)tint=0xffff8080u;if(p->skill==KS_TONEAREST)tint=0xffff0000u;if(p->skill==KS_CIRCULARMOTION)tint=0xffffff00u;}
  if(p->skill==KS_RANDOM){scale=kit_demo_mode==1?p->visual_scale:256;tint=(p->life*255u/30u)<<24|0xffffffu;
   if(!software&&affine_present&&lightning_slices){lightning_sprite(fb,x,y,scale,tint);return;}}
+ /* The standalone screenshot scene keeps large-area spells translucent so
+    the player and pursuing enemies remain visible. Geometry/damage unchanged. */
+ if(kit_demo_mode==8){const KitVisualSprite *s=&kit_visual_sprites[v->sprite];
+  if(((unsigned)s->dw*scale>160u*256u*256u||(unsigned)s->dh*scale>160u*256u*256u)&&(tint>>24)>96u)
+   tint=(tint&0xffffffu)|0x60000000u;
+ }
+ if(p->skill==KS_INSIDESCOPE)tint=0x48ff4040u;
  if(p->skill==KS_CHAIN&&!kit_demo_mode)scale=256; /* Source Chain cast does not modify Area. */
  visual_sprite(fb,v->sprite,x,y,scale,angle,tint,0);
 }
@@ -621,6 +628,13 @@ cpu_terrain+=tick()-ct;ct=tick();
     ring back-pressure instead of overlapping the sort). */
  {extern void rr_perf_snap1(void)__attribute__((weak));if(rr_perf_snap1)rr_perf_snap1();}
  unsigned t_marker=tick();
+ /* Blood aura is a translucent ground layer. Concurrent casts share the same
+    player center; render their union once instead of accumulating opacity.
+    Projectile instances retain their original independent damage/lifetimes. */
+ KProjectile *blood_aura=0;
+ for(unsigned i=0;i<KP_PLAYER_MAX;i++)if(kprojectiles[i].alive&&kprojectiles[i].skill==KS_INSIDESCOPE)
+  if(!blood_aura||kprojectiles[i].visual_scale>blood_aura->visual_scale)blood_aura=&kprojectiles[i];
+ if(blood_aura)projectile_sprite(fb,blood_aura);
  /* v3e shadow type-grouped: 按敌人类型分组绘制阴影（纹理缓存小槽 28 类轮踢）。
     同型内保持深度序；阴影暗叠暗的混合次序变化肉眼不可辨，软硬参考同序。 */
  /* Stable type bucket: same order as the old 28 passes (type ascending,
@@ -672,9 +686,11 @@ cpu_terrain+=tick()-ct;ct=tick();
  for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive){
   int x=kprojectiles[i].x/KQ-kg.cam_x,y=kprojectiles[i].y/KQ-kg.cam_y;
   if(x>-32&&x<KVIEW_W+32&&y>-32&&y<KVIEW_H+32)kit_vis_shots++;
-  projectile_sprite(fb,&kprojectiles[i]);calls_copy++;
+  if(kprojectiles[i].skill!=KS_INSIDESCOPE)projectile_sprite(fb,&kprojectiles[i]);
+  calls_copy++;
  }
  for(unsigned i=0;i<KFX_MAX;i++)if(keffects[i].life&&keffects[i].sprite!=0xffff)world_sprite(fb,keffects[i].sprite,keffects[i].x,keffects[i].y,0);
+ if(kit_demo_mode==8)player_sprite(fb); /* Keep the stationary hero legible. */
  if(kit_demo_mode==7){
   /* High-level demo layer: magenta background + alpha edges, drawn with the
      hardware BLEND path.  KEY off leaves the magenta boxes visible. */
@@ -706,9 +722,45 @@ cpu_terrain+=tick()-ct;ct=tick();
  tile_end();
 }
 static void panel(uint32_t fb,int x,int y,int w,int h){rect(fb,x,y,w,h,0xff151b26u);rect(fb,x,y,w,2,0xffb69557u);rect(fb,x,y+h-2,w,2,0xffb69557u);}
-static void label(uint32_t fb,int x,int y,const char *s){draw_text(fb,(unsigned)x,(unsigned)y,s,0xfff2ead9u);}
+static void label(uint32_t fb,int x,int y,const char *s){if(kit_demo_mode==8)draw_text_raw(fb,(unsigned)x,(unsigned)y,s,0xfff2ead9u);else draw_text(fb,(unsigned)x,(unsigned)y,s,0xfff2ead9u);}
 static void num(uint32_t fb,int x,int y,unsigned value){draw_num(fb,(unsigned)x,(unsigned)y,value,0xffffffffu);}
+static void hud_decimal(uint32_t fb,int x,int y,unsigned hundredths){
+ unsigned whole=hundredths/100u;num(fb,x,y,whole);
+ unsigned digits=whole>=1000?4u:whole>=100?3u:whole>=10?2u:1u;
+ char tail[4]={'.',(char)('0'+hundredths/10u%10u),(char)('0'+hundredths%10u),0};
+ label(fb,x+(int)digits*9,y,tail);
+}
+static void showcase_hud(uint32_t fb,unsigned elems){
+ rect(fb,0,0,W,44,0xff0b1018u);rect(fb,0,H-36,W,36,0xff0b1018u);
+ label(fb,8,3,"SURVIVORS  MAX BUILD");
+ label(fb,232,3,"WALL");num(fb,272,3,(unsigned)(kit_showcase.elapsed/100000000u));label(fb,296,3,"S");
+ label(fb,344,3,"GAME");num(fb,384,3,kg.frame/60u);label(fb,416,3,"S");
+ label(fb,464,3,kit_showcase.done?"60S CAPTURE":"LIVE COMBAT");
+ label(fb,8,13,"HP");num(fb,32,13,(unsigned)kg.hp);label(fb,64,13,"/");num(fb,72,13,(unsigned)kg.maxhp);
+ label(fb,120,13,"LV");num(fb,144,13,kg.level);
+ label(fb,200,13,"KILLS");num(fb,248,13,kg.kills);label(fb,344,13,"COINS");num(fb,392,13,kg.gold);
+ label(fb,488,13,"XP");num(fb,512,13,kg.xp);
+ label(fb,8,23,"ENEMIES");num(fb,72,23,kg.alive_enemies);
+ label(fb,128,23,"SHOTS");num(fb,176,23,kg.alive_shots);
+ label(fb,232,23,"DROPS");num(fb,280,23,kg.alive_drops);
+ label(fb,336,23,"VISIBLE");num(fb,400,23,elems);
+ label(fb,464,23,"PICKUPS");num(fb,528,23,kg.collected);
+ label(fb,8,32,"FPS");hud_decimal(fb,40,32,kit_showcase.fps100);
+ label(fb,120,32,"WORK");hud_decimal(fb,160,32,kit_showcase.work/1000u);
+ label(fb,240,32,"ENG");hud_decimal(fb,272,32,kit_showcase.engine/1000u);
+ label(fb,352,32,"MISS");num(fb,392,32,kit_showcase.missed);
+ label(fb,464,32,"UF");num(fb,488,32,kit_showcase.underflow);
+ label(fb,544,32,"AXI");num(fb,576,32,kit_showcase.axi);
+ label(fb,8,H-35,"WEAPONS 9/9 MAX EVOLVED   PASSIVES 14/14 MAX   AUTO LOOT   GOD ON");
+ for(unsigned i=0;i<23;i++){
+  unsigned id=i<9?kit_attacks[i].icon:kit_attributes[i-9].icon;
+  const KitSprite *s=&kit_sprites[id];
+  transformed(fb,(const uint32_t *)(uintptr_t)(TILES+s->offset),s->w,s->h,
+    (int32_t)(18+i*27)*KQ,(H-13)*KQ,20*KQ,20*KQ,0,0,0,0xffffffffu,0,AFFINE_CROP(0,0,s->w,s->h));
+ }
+}
 __attribute__((section(".text.ddr"))) static void interface(uint32_t fb,unsigned hf,unsigned sf,unsigned mode,unsigned elems){
+ if(kit_demo_mode==8){showcase_hud(fb,elems);return;}
  if(kit_demo_mode==7){
   rect(fb,0,0,W,44,0xff0b1018u);
   label(fb,8,5,"SPRITE STORM");

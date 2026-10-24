@@ -51,6 +51,8 @@ typedef struct {
  int32_t x,y,cam_x,cam_y;int16_t hp,maxhp,attribute[14];
  uint16_t cooldown[9];uint8_t active_level[9],passive_level[14],evolved[9];
  uint8_t scene,selection,character,stage,keys,facing,invincible,autopilot;
+ uint8_t fixed_encounter; /* Dedicated encounter supplies enemies instead of waves. */
+ uint32_t collected;
  /* Analogue stick in Q8 screen space (x right, y down, magnitude <= KQ).
    Non-zero means the player is driving with the stick, so movement uses the
    full 360-degree vector instead of the 8-way key mask. */

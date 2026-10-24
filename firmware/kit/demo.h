@@ -48,4 +48,15 @@ extern unsigned kit_trial_hp,kit_trial_hits,kit_trial_score,kit_trial_moves,kit_
 extern unsigned kit_trial_fps_x100[2];
 void kit_trial_start(unsigned frames,unsigned sw);
 void kit_trial_tick(uint32_t work,uint32_t missed,uint32_t eng,unsigned sw);
+/* Isolated full-combat screenshot encounter. Freeze at game time 60 seconds,
+   after at least 60 wall seconds; show both clocks and actual presentation FPS. */
+typedef struct {
+ uint64_t elapsed,work_sum,engine_sum;
+ uint32_t last,frames,fps100,work,engine,peak,missed,underflow,axi;
+ uint32_t last_rate,rate_frames;
+ unsigned done;
+} KitShowcase;
+extern KitShowcase kit_showcase;
+void kit_showcase_begin(void);
+void kit_showcase_tick(uint32_t work,uint32_t missed,uint32_t engine);
 #endif
