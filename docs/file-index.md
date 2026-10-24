@@ -569,5 +569,6 @@ stream/rtl/perf_tile_target_w2.v: F:w2片上目的tile、行burst管理和双ban
 scripts/perf/perf_tile_chain_probe.py: F:真实scheduler/core/target/bridge同共享DDR公平全链对比 | R:stream/tb/tb_perf_tile_chain.sv,scripts/perf/perf_batch_probe.py | A:--tile-width16/32、MAX64、全帧guard像素及负对照 | S:仿真不等于板FPS，正式路径未启用
 
 stream/rtl/perf_destination_cache_w2.v: F:隔离原序精灵流目的驻留cache | R:stream/tb/tb_perf_destination_cache.sv | A:SLOTS4/8、SECTOR_LOAD/COALESCE回退、实际FB地址、w2 pair/128bit DDR | S:完整千弹性能门禁失败未接SoC；dirtyFF/组合priority未综合
+scripts/perf/perf_prerotated_templates.py: F:真实PERF方向模板一次烘焙、RGBA共享证明、预算及逐帧像素误差验证 | R:scripts/perf/perf_destination_workset.py,stream/rtl/sprite_batch.v,rtl/pixel_operator.v | A:--frames/--reference-1024/--out，JSON及字节ROM/mem | S:固定Boss端点，phase0及phase16均不假称精确；仅离线近似资源，非RTL或FPS验收
 scripts/perf/perf_destination_workset.py: F:真实PERF函数/atlas/RTL几何访问工作集分析 | R:stream/scripts/gen_foe_soa.py,stream/rtl/sprite_batch.v | A:尺寸/活弹容量及FIFO/LRU模型JSON | S:固定Boss端点、非游戏背景、流量模型不等于周期性能
 scripts/perf/perf_destination_chain_probe.py: F:原序core/bridge/cache共享DDR公平周期与全帧对拍 | R:stream/tb/tb_perf_destination_chain.sv | A:subset1000、sector-load、coalesce、max-only | S:含flush/B排空，不含CPU游戏/视频争用，不外推板FPS
