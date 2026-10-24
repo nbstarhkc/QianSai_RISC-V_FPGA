@@ -805,12 +805,24 @@ static Elem el[ELEM_MAX];
 static int el_n, el_target=900, el_pattern=0, el_ang=0, el_auto_t=0, el_bench=0;
 static int el_size_milli=400;
 static uint32_t el_tick;
+/* Re-entry reloads cell assets; size changes affect only new bullets. */
+static int el_scale_key=-1;
+static int32_t el_scale[4],el_inverse[4];
+static unsigned char el_scale_ok[4];
+static void elem_scale(int ci,int32_t *sc,int32_t *inv,unsigned char *ok){
+    if(el_scale_key!=el_size_milli){
+        for(int k=0;k<4;k++)
+            el_scale_ok[k]=(unsigned char)(sp_scale_fix(el_size_milli,0,k,&el_scale[k],&el_inverse[k])==1);
+        el_scale_key=el_size_milli;
+    }
+    *sc=el_scale[ci];*inv=el_inverse[ci];*ok=el_scale_ok[ci];
+}
 int elem_live_count(void){ return el_n; }
 int elem_target_count(void){ return el_target; }
 int elem_display_px(void){ int px=(el_size_milli*40+500)/1000; if(px<1)px=1; return px; }
 int elem_pattern_get(void){ return el_pattern; }
-/* 60 fps hold targets from the 2026-10-21 board sweep (with a small margin;
-   the 59 plateau is the vsync 60, the strict 16.67 ms point is ~5% lower). */
+/* Legacy demonstration targets from the 2026-10-21 sweep, not a current
+   strict-60 guarantee. RRE reports actual live count/size/FPS; '=' fixes 1000. */
 static int elem_target_for_px(int px)
 {
     if (px >= 16) return 950;
@@ -824,7 +836,7 @@ void elem_add_size(int d_milli){
     el_target = elem_target_for_px(elem_display_px());
     el_bench = 0; el_auto_t = 0;
 }
-void elem_reset(void){ el_n=0; el_ang=0; el_tick=0; el_target=950; el_auto_t=0; el_bench=0; el_size_milli=400; }
+void elem_reset(void){ el_scale_key=-1; el_n=0; el_ang=0; el_tick=0; el_target=950; el_auto_t=0; el_bench=0; el_size_milli=400; }
 /* Calibration mode: target 600 -> 2000 in +50 steps, one step per 60 logic
    frames, so one RRE report per step gives the 60 fps crossing to ~50. */
 void elem_bench_restart(void){ el_target=600; el_auto_t=0; el_bench=1; }
@@ -855,8 +867,12 @@ static void elem_add(int ox,int oy)
     e=&el[el_n++];
     e->x=ox; e->y=oy; e->vx=vx; e->vy=vy; e->ang=(int16_t)ang;
     e->cnt=0; e->shape=0; e->col=(unsigned char)(el_tick&3);
+#ifdef RR_PERF_SCALE_BASELINE
     e->fx_ok = (unsigned char)(sp_scale_fix(el_size_milli, 0, (int)e->col,
                                             &e->sc_fix, &e->inv_fix) == 1);
+#else
+    elem_scale((int)e->col,&e->sc_fix,&e->inv_fix,&e->fx_ok);
+#endif
 }
 void elem_step(int ox,int oy)
 {
@@ -873,7 +889,22 @@ void elem_step(int ox,int oy)
         e->x+=e->vx; e->y+=e->vy; e->cnt++;
         if (e->x < -FIELD_WIDTH_8/2 || e->x >= FIELD_WIDTH_8/2 ||
             e->y < -FIELD_HEIGHT_8/2 || e->y >= FIELD_HEIGHT_8/2) continue;
-        if (n!=i) el[n]=*e;
+        if (n!=i) {
+#ifdef RR_PERF_COMPACT_BASELINE
+            el[n]=*e;
+#else
+            /* -Oz lowers the 32B assignment to generic memcpy. Keep the
+               complete object representation (including pad) in eight aligned
+               words. may_alias is required for packed 16/8-bit fields; volatile
+               prevents GCC recognising this as a library copy again. */
+            typedef uint32_t ElemWord __attribute__((__may_alias__));
+            _Static_assert(sizeof(Elem)==32, "element word-copy geometry");
+            volatile ElemWord *dst=(volatile ElemWord *)(void *)&el[n];
+            const volatile ElemWord *src=(const volatile ElemWord *)(const void *)e;
+            dst[0]=src[0];dst[1]=src[1];dst[2]=src[2];dst[3]=src[3];
+            dst[4]=src[4];dst[5]=src[5];dst[6]=src[6];dst[7]=src[7];
+#endif
+        }
         n++;
     }
     el_n=n; el_tick++;

@@ -79,6 +79,9 @@ int rr_game_main(void)
             else if (in.ch == ']') elem_add_size(50);
             else if (in.ch == 'v') elem_next_pattern();
             else if (in.ch == 'b') elem_bench_restart();   /* 600->2000 in +50 steps */
+            else if (in.ch == '=') elem_set_target(1000); /* fixed-size A/B, no ramp */
+            else if (in.ch == '+') elem_add_target(100);
+            else if (in.ch == '-') elem_add_target(-100);
         }
 #endif
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
@@ -205,9 +208,22 @@ int rr_game_main(void)
                 player_move(1);player_move_lasers();moveShots();
             }
             SECU(1);
+#ifdef RR_PERF_UPDATE_PROF
+            uint32_t pu0=blit2_hal_tick();
+#endif
             moveBoss();
+#ifdef RR_PERF_UPDATE_PROF
+            uint32_t pu1=blit2_hal_tick();
+#endif
 #ifdef RR_SOA
             if (g_perf_mode) elem_step((int)boss.x, (int)boss.y);
+#endif
+#ifdef RR_PERF_UPDATE_PROF
+            if(g_perf_mode){
+                static uint32_t pb,pe,pn;
+                pb+=pu1-pu0;pe+=blit2_hal_tick()-pu1;
+                if(++pn==600){rr_printf("RRUPDATE boss=%u elem=%u n=600 ticks_per_step\n",pb/pn,pe/pn);pb=pe=pn=0;}
+            }
 #endif
             SECU(2);
             {

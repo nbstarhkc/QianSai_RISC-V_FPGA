@@ -1,5 +1,36 @@
 # Drive the PERF element scene over UART and run the +50-step bench for each size.
+# --fixed uses the PERF-only '=' target key (1000), never the calibration ramp.
 import serial, time, sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/'scripts'))
+from test_all_games_board import Board
+
+if '--fixed' in sys.argv:
+    name = sys.argv[sys.argv.index('--fixed')+1]
+    board = Board('COM11', ROOT/'logs'/(name+'.uart.log'))
+    try:
+        board.pad(0); board.send(b'q'); board.read(.7)
+        board.send(b'5'); board.wait('[rr] ready',30)
+        for _ in range(4): board.tap('k')
+        board.tap('f'); board.read(2)
+        # UART held protocol has only six bits: Y cannot be injected here.
+        # v also runs pushbench, so drain it and discard this transition entirely.
+        board.send(b'v'); board.read(8)
+        for size in (16,14):
+            if size==14: board.tap('[')
+            for count in ((1000,1100) if '--plus1100' in sys.argv else (1000,)):
+                board.tap('=')
+                if count==1100: board.tap('+')
+                board.read(4)
+                text=board.read(10)
+                import re
+                assert re.search(r'RRE n='+str(count)+r' target='+str(count)+r' size='+str(size)+r' pat=1 ',text),text[-1000:]
+                print('FIXED',name,size,count, '\n'.join(l for l in text.splitlines() if l.startswith(('RRE ','RRL ','RRP us/'))),flush=True)
+        board.exit('rrootage')
+    finally:
+        board.close()
+    sys.exit(0)
 
 PORT = sys.argv[1] if len(sys.argv) > 1 else 'COM11'
 LOG = sys.argv[2] if len(sys.argv) > 2 else 'tmp/auto_bench.log'

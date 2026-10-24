@@ -1,5 +1,48 @@
 # 方案 C 状态板
 
+## PERF有效版已固化（2026-10-24）
+
+主进程已仅写应用Flash，logs/flash_20261024_150510独立完整回读4951156B一致；另重新解码app_readback.hex逐字节等于最终app.flash.bin。payload4951124B SHA bedfe6ded8e6de8ad746e315edb5e5a6a4f3ee2fec4ee0d1978e0d59d34b2f4a，与实测字复制最快版完全一致。固化后logs/perf_compact_flash.uart.log固定千弹pat1复测16px主要55–58fps、14px58–59fps，未达到严格60。真实1100/1200容量另见perf_compact_summary，不能说千余弹稳定60。配置区未写；物理冷启动、最终版新五游戏回归与显示器视觉验收未做，记录/状态对拍不冒称完整像素金标。当前DDR和Flash均为本有效版，已回大厅且COM11独立open/close释放，无并发硬件进程。
+
+用户进一步授权能多快就多快但效果近似不变。追加shape0专用流式打包首刀已对拍并正反验证：1000/1100两尺寸整帧仅2.5–87.5us差、FPS档不变，已撤回，不在默认中。流水两趟、有序ID、专用draw均不可据局部省时宣称收益。默认保留：空池保状态早退、四色尺度复用、32B内联字搬移。Boss/HUD/背景/图案/速度/真活计数未删改，容量控制仅PERF。
+
+## PERF shape0专用绘制：拒默认（2026-10-24，最新）
+
+- 用户追加允许内部简化但保持效果相近；主进程完成bedfe应用Flash固化后交接独占构建/硬件。本子轮未Flash/提交/push/RTL/综合。
+- 唯一候选：PERF shape0四色专用always_inline映射及预置标签，fx_ok已在spawn对cell/scale验证，draw不再逐颗call通用sp_make_words_fx；其他shape完整回退。无额外pass、无图案/尺寸/速度/画序/Boss/HUD/背景删减。原ELF每颗调通用9参数函数，候选常见分支内联；同整数坐标公式，未近似像素。
+- 实际旧新elem_step/add/draw+scale/record函数10000帧、四pattern状态及有序记录同（测试明确启用RR_PERF_DRAW_FAST，最初遗漏宏透传已修并重跑）；错scale负对照失败。共享trig/cell夹具，非全游戏像素金标。SoA --init和app/boot零浮点通过。实验bin4951476B SHAdff1d1019b593698c28152a0e29fac470af9b170d9f0c1996f65fd16af0fd50e。
+- 以同auto_bench --fixed NAME --plus1100对pat1实际1000/1100、16/14px正反，每格暖4秒测10秒、最后8完整60渲染帧块：候选/bedfe总帧中位16px1000=17.659/17.6615ms，1100=18.4275/18.441ms；14px1000=16.872/16.9195ms，1100=17.3415/17.429ms。16px收益2.5/13.5us属噪声量级，14px47.5/87.5us但FPS档不变，1100仍54/57fps。elem_draw局部约省0.15–0.2ms，engine不变，等待位置/布局有变化未隔离；不能宣称近60容量提高。
+- 拒默认，不建议固化该实验；默认生成器/生成物恢复原bedfe，SoA --init重建与tmp/perf_compact_candidate.bin逐字一致，tmp/perf_draw_restore_audit.json零浮点。候选保留tmp/perf_draw_fast_generator_rejected.py、perf_draw_fast_source_rejected.c及不可变bin；logs/perf_draw_summary.json与fast/reverse UART留证。没有继续另一刀。
+- scripts/perf/auto_bench.py仅新增--plus1100可选，原--fixed及PORT LOG兼容；每格校验实际n/target/size/pat。最后反向装载bedfe全DDR回读、独立大厅resume确认后完成四格，回大厅COM11独立open/close通过，无FAIL/underflow/AXI，自有perf-draw-fast锁释放。当前DDR=bedfe6ded8e6de8ad746e315edb5e5a6a4f3ee2fec4ee0d1978e0d59d34b2f4a；Flash为主进程已固化相同基线，本子轮未重读Flash。未新测五游戏/全像素/物理冷启动。
+
+
+## PERF压缩memcpy根因与追加结构实验（2026-10-24，最新）
+
+- 主进程审阅提出压缩调用问题，最终ELF反汇编确证elem_step的n!=i分支li a2,32后调用memcpy（原82b2c0/82b2c4→f9003a3c），每颗幸存压缩一次通用函数往返。改gen_foe_soa.py为八个显式32位字搬移，may_alias避免别名UB、volatile阻止重新识别成memcpy、Static_assert(sizeof(Elem)==32)。包括pad在内全部对象位保留，原序不变、无额外pass，RR_PERF_COMPACT_BASELINE回退。候选反汇编elem_step无memcpy/memmove调用，tmp/perf_compact_disasm.txt。
+- 实际旧新elem_step/生成/绘制10000帧四图案状态及有序记录对拍通过，resize/re-entry/cell变化及错scale负对照通过；不冒称全游戏像素金标。SoA --init+app/boot零浮点审计通过。
+- 固定1000/pat1、每档最后8完整60渲染帧报告块：字复制16px中位17.6225ms（17.073–17.965，55–58fps），14px16.9035ms（16.858–17.322，57–59fps）；反向相同不可变上轮scale基线16px19.5475ms（18.786–19.686，50–53），14px18.1255ms（18.029–18.349，54–55）。logic中位3.157/2.940→1.321/1.2635ms；engine约12.8/11.8ms不变，整帧收益兑现。59并非严格60。logs/perf_compact_summary.json及candidate/reverse UART。
+- 用户追加允许简化PERF内部逻辑后，仅做一项结构候选：固定Elem槽+顺序uint16活跃id+空槽栈，死槽归还、新生追加尾，保留异色混合画序；只搬2B id、不搬32B对象，无额外pass，不动NORMAL/Boss。真实10000帧有序对象及完整输出记录等价，但16px18.1115ms/54–56fps、14px17.0635ms/58–59，logic1.563/1.487ms比字复制更差且draw间接读取多约0.2ms。因此拒默认并恢复字复制，生成器/源码已恢复；实验tmp/perf_ids_generator_rejected.py、perf_ids_source_rejected.c及logs/perf_ids_candidate.uart.log留证。未继续另一结构。
+- 最终字复制容量实测pat1真活1000/1100/1200：16px56–58/54/51fps，14px58–59/57/54–55fps。比上一刀容量吞吐提高，但未达千弹以上严格60。默认仍保留现有16px/图案/速度/Boss/HUD/背景/特效，不把缩尺寸伪装成果。
+- 最终DDR及firmware/build/blit.bin=4951124B SHA256 bedfe6ded8e6de8ad746e315edb5e5a6a4f3ee2fec4ee0d1978e0d59d34b2f4a；app.flash.bin4951156B SHAde4a6728b3b147ffb6957794ef1e70673a7371b25a0e2880769af8174be4e7a3。默认重建与实际测量tmp/perf_compact_candidate.bin逐字一致，tmp/perf_compact_final_audit.json。GC hold→关串口→不可变bin→完整DDR回读→大厅独立确认；最终恢复后容量测量退出回大厅，COM11独立open/close通过，无FAIL/underflow/AXI。
+- 自有perf-compact锁结束释放；未Flash/提交/push/RTL/综合。Flash仍89c56a0。此节覆盖下节旧最终SHA/帧率；物理冷启动、全像素和新五游戏未测。
+
+
+## PERF元素演示负载：小幅收益闭环（2026-10-24）
+
+- 起点fonly-base/3025daf，独占.lock，无并发构建/COM11/JTAG。未改RTL、综合、Flash、提交或push。普通BML优化暂停。
+- 基线先补固定1000/16px与14px/pat1；旧auto_bench为逐档60逻辑步，不能当固定稳态。新增--fixed保留原命令入口，=固定1000、+/-增减100仅PERF。UART held协议无Y位，最初Y注入失败测得pat0，该轮不作pat1结果；修为v后排除8秒pushbench再暖4秒，明确校验pat1和尺寸。
+- 固定窗口每档最后8个完整60渲染帧块（非逐帧p99）：baseline16px中位19.9365ms、49–50fps；14px18.7345ms、52–55fps。反向相同不可变bin16px19.985ms、48–51fps；14px18.813ms、52–53fps。旧55/56是短窗逐档扫，不同时间/初始帧/计数历史；本轮固定场景较慢已确认，未隔离全部差异，不冒称同条件回归百分比。
+- 初步预算16px逻辑3.6ms、elem_draw约5.55ms、Boss draw约6.0–6.4ms、HUD3.1ms、engine12.8ms、ringwait5.5–6.0ms；14px逻辑3.4ms、elem_draw4.9ms、HUD2.74ms、engine11.8ms。engine/环等待重叠，不能相加。SECU bossup含moveBoss+elem_step，不能全部归Boss；仅两边界CLINT拆分版RRUPDATE测moveBoss37.8–40.9us/步、elem_step2.44–2.60ms/步。探针默认关闭，无rdcycle。
+- 记录流水复用sp_rec两趟生产/提交保序，离线0..2048数量有序记录比较通过且反序负对照失败；但真实板测16px21.764–22.880ms/43–45fps、14px20.748–21.141ms/47–48fps，elem_draw反增约2.1ms且环等待增长、engine不变。明确拒绝，源码/生成器已恢复原elem_draw，未留默认流水。
+- 采用：foe_move_all仅RR_SOA+PERF+live_count==0+pipe!=1早退，放在g_last_tick/g_bml_turn发布后，仍interval=16，非空保留完整槽序推进。RR_PERF_SCAN_BASELINE可回退。普通玩法不改。bench命令统计原本仅rr_bench_active，未虚算新收益。
+- 采用：elem_add重复sp_scale_fix含64位乘/1000和2^32/sc，改PERF四颜色同尺寸复用，elem_reset清key，尺寸只影响新生弹，保留存活弹旧尺寸。RR_PERF_SCALE_BASELINE回退。32B Elem的条件压缩if(n!=i)原本已存在，未重复优化，未改轨迹/图案/速度/特效。
+- 离线scripts/perf/check_elem_records.py：真实旧新完整elem_step/elem_add/elem_draw+scale/record函数，四图案10000帧状态和有序记录同，resize/re-entry/cell reload覆盖，scale+1负对照拒绝。三角/瞄准和cell查表用共享夹具，不是全游戏逐像素金标；生成物与源同步。初次归因构建漏foe_live_count声明已修，失败构建未上板。
+- 无探针最终候选固定窗口16px中位19.384ms（18.959–19.965，50–52fps）、14px18.192ms（18.081–18.281，54–55fps）。相对前后基线中位约省0.55–0.62ms；逻辑中位3.131/2.938ms，仍远非严格60，不外推普通BML。logs/perf_demo_summary.json及各UART为证据。
+- 真活容量另测1000/1100/1200：16px约50–52/48/45–46fps，14px54–55/51–52/48–49fps。没有证明千弹严格60或提升60fps容量；不能把上限2048当实测满载成绩。默认图案/外观/历史尺寸目标未改，仅删误导59即严格60的旧注释。
+- SoA --init全app/boot软浮点及F指令0；最终payload4951076B SHA256 68e4e04bba73d3f9c1d9cad4921a8d2edc5f0a86be1028b50059b74764e10b84，app.flash.bin4951108B SHA3b6a000c6352874ef675dad1e2302320627bcc9833c22738fa17ec6f8f9312e2。审计tmp/perf_demo_scale_audit.json。所有装载均GC hold→关闭UART→不可变tmp bin→完整读回→独立大厅确认，最终DDR为该候选，未写Flash（仍89c56a0）。
+- 最后PERF移动/开火有laser、容量/尺寸切换/退出成功，全部UART无FAIL/underflow/AXI；回大厅且COM11释放。未跑新五游戏/全像素/物理冷启动。锁结束释放。没有承诺演示已达目标；后续应量elem_step压缩/补弹剩余与消费侧，不能重走已失败记录两趟。
+
+
 ## 路线二事件调度与Boss投影：均未采用（2026-10-24）
 
 - 起点a6e17bf，两独立候选均完成实现、离线对拍及独立板测；默认均关闭，最终恢复正常发行。未改RTL/综合/Flash/push。

@@ -555,3 +555,11 @@ scripts/perf/check_bml_wait_path.py: F:真实生成mover与VM等待免反向同�
 
 scripts/perf/check_bml_event_sleep.py: F:事件睡眠真实mover/VM三路对拍及六负对照 | R:stream/scripts/gen_foe_soa.py | A:Python38+Zig、临时生成 | S:保留pool发布、醒时materialize；默认off，板测无整帧收益
 scripts/perf/check_boss_project.py: F:Boss同边投影复用完整有序提交对拍 | R:game_center/firmware/rrootage/draw2_sim.c,game_center/firmware/rrootage/frame_sim.c | A:源与内存生成物6000序列、错端点与1px负对照 | S:非像素金标；无探针板测回归，默认off
+
+scripts/perf/auto_bench.py: F:保留历史逐档扫并增加--fixed固定1000双尺寸pat1验证 | R:scripts/test_all_games_board.py | A:--fixed NAME或原PORT LOG | S:v先排除pushbench8秒；UART无Y注入，检查真实n/size/pat，关闭COM并回大厅
+scripts/perf/check_elem_records.py: F:真实旧新PERF更新/生成/记录对拍及故障负对照 | R:stream/scripts/gen_foe_soa.py,stream/firmware/foe_sim_soa.c | A:Python38+Zig -UNDEBUG | S:共享trig/cell夹具，10000帧非全像素金标
+PERF补充20261024: F:elem补弹四col尺寸复用和空foe池保状态早退 | R:gen_foe_soa.py,foe_sim.c,rr_loop.inc | A:RR_PERF_SCALE_BASELINE/RR_PERF_SCAN_BASELINE回退，RR_PERF_UPDATE_PROF仅边界归因 | S:重进清scale key，尺寸不改旧弹；空池发布turn/interval且pipe非1；Boss/HUD/背景/特效不删
+
+PERF压缩补充20261024: F:gen_foe_soa.py强制32B压缩八字内联，消每幸存弹memcpy往返 | R:stream/firmware/foe_sim_soa.c,scripts/perf/check_elem_records.py | A:RR_PERF_COMPACT_BASELINE回退 | S:may_alias+volatile完整pad位拷贝，sizeof(Elem)==32，保持画序；有序ID结构更慢已撤
+
+PERF专用绘制补充20261024: F:auto_bench可选--plus1100固定双容量双尺寸，check_elem_records显式启用绘制候选宏验证 | R:scripts/perf/auto_bench.py,scripts/perf/check_elem_records.py | A:--fixed NAME [--plus1100] | S:shape0专用绘制整帧无稳定收益已撤，默认bedfe；保留实验于tmp，不承诺FPS提升

@@ -1,3 +1,13 @@
+2026-10-24 PERF追加根因修复：elem_step压缩在-Oz每颗调用memcpy(32)，改八字完整内联复制，固定1000/pat1反向验收16px55–58fps、14px57–59fps，非严格60。1100弹14px约57fps。有序ID结构独立试验更慢已撤。最终DDR SHA bedfe6de，未Flash/提交/push，详见STATE顶部。
+
+## PERF有效版已固化（2026-10-24）
+
+主进程已仅写应用Flash，logs/flash_20261024_150510独立完整回读4951156B一致；另重新解码app_readback.hex逐字节等于最终app.flash.bin。payload4951124B SHA bedfe6ded8e6de8ad746e315edb5e5a6a4f3ee2fec4ee0d1978e0d59d34b2f4a，与实测字复制最快版完全一致。固化后logs/perf_compact_flash.uart.log固定千弹pat1复测16px主要55–58fps、14px58–59fps，未达到严格60。真实1100/1200容量另见perf_compact_summary，不能说千余弹稳定60。配置区未写；物理冷启动、最终版新五游戏回归与显示器视觉验收未做，记录/状态对拍不冒称完整像素金标。当前DDR和Flash均为本有效版，已回大厅且COM11独立open/close释放，无并发硬件进程。
+
+用户进一步授权能多快就多快但效果近似不变。追加shape0专用流式打包首刀已对拍并正反验证：1000/1100两尺寸整帧仅2.5–87.5us差、FPS档不变，已撤回，不在默认中。流水两趟、有序ID、专用draw均不可据局部省时宣称收益。默认保留：空池保状态早退、四色尺度复用、32B内联字搬移。Boss/HUD/背景/图案/速度/真活计数未删改，容量控制仅PERF。
+
+2026-10-24 PERF元素负载专项：空foe池保状态早退+补弹四色尺寸复用保留，固定1000/pat1反向A/B整帧约省0.55–0.62ms；16px50–52fps、14px54–55fps，未达严格60。记录流水回归已撤，Boss/HUD/背景/特效未删。DDR候选SHA68e4e04b，Flash未写、无提交/push，详见STATE顶部。
+
 > **2026-10-09 补记（纯文档，不改变下列各段结论）**：新建 `docs/file-index.md`——全仓库逐文件 FRAS 索引（437 个手写文件每文件一行 + 6 个树级条目），14 个分片并行精读产出，完整性核对 `logs/_fi_check.py` 全过（MISSING 0/EXTRA 0）。顺带核实：rr_div3 实际在 `rr_port.c`（非 rr_fastmath.h）、stream/firmware 四个 *_soa.c 均为 gen_*_soa.py 生成物。未动源码/RTL/固件，未综合、未上板、未写 Flash。
 
 2026-10-23 boss几何实测并完成XY去重复解码切片A/B：sqrt/div约1.47ms，提交/映射为更大调用块；候选整帧观察改善约1.3–1.7ms但尾部未稳，拒默认。实验7f223cb，默认与板上已恢复2a01ab4软件，Flash未写，证据见STATE顶部。

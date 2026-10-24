@@ -857,6 +857,12 @@ int foe_move_all(int tick)
      * after a design that does not bulk-copy foes[] over APB every frame. */
     g_last_tick = tick;
     { extern int g_bml_turn; g_bml_turn = tick; }
+#if defined(RR_SOA) && !defined(RR_PERF_SCAN_BASELINE)
+    /* PERF suppresses all BML batteries. Preserve turn/interval publication;
+       any unexpected live foe takes the original full ordered update. */
+    { extern int g_perf_mode; extern int foe_live_count(void);
+      if(g_perf_mode && foe_live_count()==0 && g_foe_pipe!=1) { interval=16; return 0; } }
+#endif
     for (i = 0; i < FOE_MAX; i++) {
         Foe* fe = &foes[i];
         if (!foe_live_flag[i]) continue;
