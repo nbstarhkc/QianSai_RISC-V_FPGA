@@ -576,3 +576,5 @@ scripts/perf/perf_destination_chain_probe.py: F:原序core/bridge/cache共享DDR
 scripts/perf/boss_parts_probe.py: F:真实Boss连续几何捕获及部件化预算 | R:game_center/firmware/rrootage/frame_sim.c | A:seed191875/round4连续1000step | S:预算不等周期收益；selected-only不替代全画面
 scripts/perf/build_boss_parts.py: F:实际atlas紧源预合成和压缩资源实验 | R:scripts/perf/boss_parts_probe.py | A:27翼137052B/Z_FIXED1932B | S:候选板测无收益，默认生产源码已恢复
 scripts/perf/check_boss_parts.py: F:真实C整数部件回放像素误差与负对照 | R:scripts/perf/build_boss_parts.py | A:61连续姿态 | S:非全场景金标，允许近似必须公开误差
+
+PERF全档补充20261025: F:固定slot原位回收及全15尺寸近60容量表 | R:stream/scripts/gen_foe_soa.py,game_center/firmware/rrootage/frame_sim.c,game_center/firmware/rrootage/rr_loop.inc,game_center/firmware/rrootage/rr_port.c | A:^切slot、|切图案、{/}±25、~清元素，默认4..32查表 | S:仅PERF，真实活数和预算100；target变化视觉不同，near60统一完整块16800us非严格60；源/生成物同步

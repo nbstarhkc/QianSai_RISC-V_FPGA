@@ -1,3 +1,5 @@
+2026-10-25 PERF全15尺寸近60默认已板验：4..32步2、统一完整块total<=16.80ms，默认保守留25弹；slot原位回收小收益采用，非大幅提帧/严格60。最终DDR67dae0f2、五游戏PASS，未Flash/RTL/PnR/提交/push；详见STATE顶部。
+
 2026-10-24 PERF追加根因修复：elem_step压缩在-Oz每颗调用memcpy(32)，改八字完整内联复制，固定1000/pat1反向验收16px55–58fps、14px57–59fps，非严格60。1100弹14px约57fps。有序ID结构独立试验更慢已撤。最终DDR SHA bedfe6de，未Flash/提交/push，详见STATE顶部。
 
 2026-10-25 span正式集成已完成真实板验，千弹由off55–58降到on40–41FPS，拒默认；已恢复旧位流/应用及默认源码，Flash未写。实验在本地experiment/perf-span-board-20261025，详见docs/plan-c/SPAN-BOARD-ACCEPTANCE-20261025.md。

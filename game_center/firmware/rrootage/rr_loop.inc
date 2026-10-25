@@ -77,7 +77,11 @@ int rr_game_main(void)
             if (in.rise & 64u) elem_next_pattern();      /* pad Y = GC_Y */
             if (in.ch == '[') elem_add_size(-50);
             else if (in.ch == ']') elem_add_size(50);
-            else if (in.ch == 'v') elem_next_pattern();
+            else if (in.ch == 'v' || in.ch == '|') elem_next_pattern(); /* |: no diagnostic side effect */
+            else if (in.ch == '{') elem_add_target(-25);
+            else if (in.ch == '}') elem_add_target(25);
+            else if (in.ch == '~') {extern void elem_clear(void);elem_clear();}
+            else if (in.ch == '^') {extern void elem_toggle_inplace(void);elem_toggle_inplace();}
             else if (in.ch == 'b') elem_bench_restart();   /* 600->2000 in +50 steps */
             else if (in.ch == '=') elem_set_target(1000); /* fixed-size A/B, no ramp */
             else if (in.ch == '+') elem_add_target(100);

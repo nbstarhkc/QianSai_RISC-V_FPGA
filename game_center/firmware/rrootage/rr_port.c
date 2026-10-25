@@ -638,7 +638,9 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
       if (g_perf_mode)
           rr_printf("RRE n=%d target=%d size=%d pat=%d fps=%u\n",
                     elem_live_count(), elem_target_count(), elem_display_px(),
-                    elem_pattern_get(), fps); }
+                    elem_pattern_get(), fps);
+      if(g_perf_mode){extern int g_perf_inplace;extern uint32_t g_perf_inplace_steps,g_perf_inplace_births,g_perf_inplace_deaths;
+        rr_printf("RRI inplace=%d steps=%u births=%u deaths=%u%c",g_perf_inplace,g_perf_inplace_steps,g_perf_inplace_births,g_perf_inplace_deaths,10);}}
 #endif
     /* Per-frame averages; cmds is the last completed frame's descriptor count. */
     rr_printf("RRD cmds=%u bbox=%u ec=%u sq=%u line=%u box=%u qd=%u flush=%u stall=%u nopush=%u"

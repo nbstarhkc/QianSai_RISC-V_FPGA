@@ -685,7 +685,7 @@ static void rr_begin_stage(int stg, int md)
         }
         boss.shield = BOSS_SHIELD_MAX;
         boss.patternChangeShield = BOSS_SHIELD_MAX;
-        elem_reset(); elem_set_target(1000); elem_set_pattern(0);
+        elem_reset(); elem_set_pattern(0);
     }
 #endif
 }

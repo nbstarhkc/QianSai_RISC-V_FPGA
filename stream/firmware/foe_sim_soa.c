@@ -1516,6 +1516,10 @@ typedef struct { int x,y,vx,vy; int16_t ang; uint16_t cnt;
                  int32_t sc_fix, inv_fix;
                  unsigned char shape,col,fx_ok,pad; } Elem;
 static Elem el[ELEM_MAX];
+/* Fixed prefix slots. pad=1 means a budget-deferred empty slot, never a live bullet. */
+int g_perf_inplace=1;
+static int el_slots,el_last_inplace;
+uint32_t g_perf_inplace_steps,g_perf_inplace_births,g_perf_inplace_deaths;
 static int el_n, el_target=900, el_pattern=0, el_ang=0, el_auto_t=0, el_bench=0;
 static int el_size_milli=400;
 static uint32_t el_tick;
@@ -1531,26 +1535,26 @@ static void elem_scale(int ci,int32_t *sc,int32_t *inv,unsigned char *ok){
     }
     *sc=el_scale[ci];*inv=el_inverse[ci];*ok=el_scale_ok[ci];
 }
+void elem_clear(void){el_n=el_slots=0;el_ang=0;el_tick=0;el_scale_key=-1;}
+void elem_toggle_inplace(void){g_perf_inplace^=1;elem_clear();el_last_inplace=g_perf_inplace;}
 int elem_live_count(void){ return el_n; }
 int elem_target_count(void){ return el_target; }
 int elem_display_px(void){ int px=(el_size_milli*40+500)/1000; if(px<1)px=1; return px; }
 int elem_pattern_get(void){ return el_pattern; }
-/* Legacy demonstration targets from the 2026-10-21 sweep, not a current
-   strict-60 guarantee. RRE reports actual live count/size/FPS; '=' fixes 1000. */
+/* Board calibrated pat1/stage0 near-60 targets: every complete 60-frame
+   block <=16800 us, 4 s warmup, boundary repeated; reserve 25 bullets.
+   Labels are nominal display sizes, not square source dimensions. */
 static int elem_target_for_px(int px)
 {
-    if (px >= 16) return 950;
-    if (px >= 14) return 1100;
-    if (px >= 12) return 1050;
-    if (px >= 10) return 520;
-    return 440;
+    static const uint16_t targets[15]={1150,1125,1100,1025,1000,900,775,700,600,525,475,425,375,325,300};
+    int k=(px-4)/2;if(k<0)k=0;if(k>14)k=14;return targets[k];
 }
 void elem_add_size(int d_milli){
     el_size_milli+=d_milli; if(el_size_milli<100)el_size_milli=100; if(el_size_milli>800)el_size_milli=800;
     el_target = elem_target_for_px(elem_display_px());
     el_bench = 0; el_auto_t = 0;
 }
-void elem_reset(void){ el_scale_key=-1; el_n=0; el_ang=0; el_tick=0; el_target=950; el_auto_t=0; el_bench=0; el_size_milli=400; }
+void elem_reset(void){el_slots=0;el_last_inplace=g_perf_inplace;g_perf_inplace_steps=g_perf_inplace_births=g_perf_inplace_deaths=0;el_scale_key=-1; el_n=0; el_ang=0; el_tick=0; el_target=elem_target_for_px(16); el_auto_t=0; el_bench=0; el_size_milli=400; }
 /* Calibration mode: target 600 -> 2000 in +50 steps, one step per 60 logic
    frames, so one RRE report per step gives the 60 fps crossing to ~50. */
 void elem_bench_restart(void){ el_target=600; el_auto_t=0; el_bench=1; }
@@ -1558,11 +1562,9 @@ void elem_set_target(int n){ if(n<0)n=0; if(n>ELEM_MAX)n=ELEM_MAX; el_target=n; 
 void elem_add_target(int d){ elem_set_target(el_target+d); }
 void elem_set_pattern(int p){ el_pattern=p&3; }
 void elem_next_pattern(void){ el_pattern=(el_pattern+1)&3; }
-static void elem_add(int ox,int oy)
+static void elem_spawn(Elem* e,int ox,int oy)
 {
     int ang, s, c, spd, vx, vy;
-    Elem* e;
-    if (el_n >= ELEM_MAX) return;
     switch (el_pattern) {
     case 0: ang=el_ang; el_ang=(el_ang+64)&1023; break;      /* ring */
     case 1: ang=el_ang; el_ang=(el_ang+23)&1023; break;      /* spiral (44 arms) */
@@ -1578,9 +1580,8 @@ static void elem_add(int ox,int oy)
       ox += (c*r)>>8; oy += (s*r)>>8; }
     spd=900;
     vx=(c*spd)>>8; vy=(s*spd)>>8;
-    e=&el[el_n++];
     e->x=ox; e->y=oy; e->vx=vx; e->vy=vy; e->ang=(int16_t)ang;
-    e->cnt=0; e->shape=0; e->col=(unsigned char)(el_tick&3);
+    e->pad=0;e->cnt=0; e->shape=0; e->col=(unsigned char)(el_tick&3);
 #ifdef RR_PERF_SCALE_BASELINE
     e->fx_ok = (unsigned char)(sp_scale_fix(el_size_milli, 0, (int)e->col,
                                             &e->sc_fix, &e->inv_fix) == 1);
@@ -1588,6 +1589,7 @@ static void elem_add(int ox,int oy)
     elem_scale((int)e->col,&e->sc_fix,&e->inv_fix,&e->fx_ok);
 #endif
 }
+static void elem_add(int ox,int oy){if(el_n<ELEM_MAX)elem_spawn(&el[el_n++],ox,oy);}
 void elem_step(int ox,int oy)
 {
     int i, n=0, budget=100;  /* high enough to reach the 4096 target for the size sweep */
@@ -1597,6 +1599,32 @@ void elem_step(int ox,int oy)
     if (el_bench && el_auto_t >= 60) {
         el_auto_t = 0;
         if (el_target < 2000) el_target += 50;
+    }
+    /* Switching is an explicit fresh barrage, not reinterpretation of holes
+       as a compact prefix. Boss, stage, timebase and presentation are untouched. */
+    if(el_last_inplace!=g_perf_inplace){el_n=el_slots=0;el_last_inplace=g_perf_inplace;}
+    if(g_perf_inplace){
+        int live=el_n;
+        if(el_slots>el_target){
+            for(i=el_target;i<el_slots;i++)if(!el[i].pad)live--;
+            el_slots=el_target;
+        }
+        el_tick++;g_perf_inplace_steps++;
+        for(i=0;i<el_slots;i++){
+            Elem*e=&el[i];
+            if(!e->pad){
+                e->x+=e->vx;e->y+=e->vy;e->cnt++;
+                if(e->x < -FIELD_WIDTH_8/2 || e->x >= FIELD_WIDTH_8/2 ||
+                   e->y < -FIELD_HEIGHT_8/2 || e->y >= FIELD_HEIGHT_8/2){
+                    e->pad=1;live--;g_perf_inplace_deaths++;
+                }
+            }
+            if(e->pad && budget>0){elem_spawn(e,ox,oy);budget--;live++;g_perf_inplace_births++;}
+        }
+        while(el_slots<el_target && budget>0){
+            elem_spawn(&el[el_slots++],ox,oy);budget--;live++;g_perf_inplace_births++;
+        }
+        el_n=live;return;
     }
     for (i=0;i<el_n;i++) {
         Elem* e=&el[i];
@@ -1628,11 +1656,11 @@ void elem_draw(void)
 {
     int i;
     sp_frame_setup();
-    for (i=0;i<el_n;i++) {
+    for (i=0;i<(g_perf_inplace?el_slots:el_n);i++) {
         uint32_t w[4];
         Elem* e=&el[i];
         int r;
-        if (!e->fx_ok) continue;
+        if ((g_perf_inplace && e->pad) || !e->fx_ok) continue;
         r=sp_make_words_fx(e->x, e->y, e->sc_fix, e->inv_fix,
                            e->ang, (int)e->cnt, (int)e->shape, (int)e->col, w);
         if (r==1) sp_emit_words(w);
