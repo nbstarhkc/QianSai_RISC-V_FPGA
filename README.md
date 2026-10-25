@@ -1,5 +1,7 @@
 2026-10-24 PERF追加根因修复：elem_step压缩在-Oz每颗调用memcpy(32)，改八字完整内联复制，固定1000/pat1反向验收16px55–58fps、14px57–59fps，非严格60。1100弹14px约57fps。有序ID结构独立试验更慢已撤。最终DDR SHA bedfe6de，未Flash/提交/push，详见STATE顶部。
 
+2026-10-25 span正式集成已完成真实板验，千弹由off55–58降到on40–41FPS，拒默认；已恢复旧位流/应用及默认源码，Flash未写。实验在本地experiment/perf-span-board-20261025，详见docs/plan-c/SPAN-BOARD-ACCEPTANCE-20261025.md。
+
 2026-10-25 有效span模板专用链已实现，真实千弹仿真较原direct少8.52%周期，但存在明确角度/相位视觉差异且未上板/综合，不作为默认成果。原可玩固件未变，详见docs/plan-c/PERF-SPAN-TEMPLATE-RESULTS.md。
 
 2026-10-25 原序精灵目的驻留cache已完成真实千弹仿真：像素一致、目的字节降52.57%，但周期慢30.53%，拒绝正式集成/综合/烧写，原可玩版不变。不得把流量节省当FPS收益，详见docs/plan-c/PERF-DESTINATION-CACHE-RESULTS.md。
