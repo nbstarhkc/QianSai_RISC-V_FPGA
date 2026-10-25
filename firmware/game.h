@@ -159,6 +159,7 @@ void gc_hold_for_capture(uint32_t fb);
 int  gc_run_hub(uint32_t *fb);
 /* System benchmark: launcher START x3 or keyboard '6'. */
 void gc_run_bench(uint32_t *fb);
+void gc_run_solid_barrage(uint32_t *fb);
 void gc_run_shmup(uint32_t *fb);
 void gc_run_qb(uint32_t *fb);
 void gc_run_ecs(uint32_t *fb);

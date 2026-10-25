@@ -595,6 +595,10 @@ int gc_run_hub(uint32_t *fbin) {
         if(in.rise&GC_RIGHT) gc_motion_adjust(mot_row(),mot_axis(),+1),hub_mot_dirty=1;
         if(in.rise&GC_A)     { hub_mot_cell=(mot_row()*2)+(mot_axis()^1); }
       }
+    } else if(in.ch=='8') {
+      gc_run_solid_barrage(&fb);
+      hub_preview=-1;
+      gc_reset_input();
     } else if(in.ch=='6') {
       report("bench_entry=",1);
       gc_run_bench(&fb);

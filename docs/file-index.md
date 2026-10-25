@@ -33,6 +33,20 @@ README.md（构建/上板）、HANDOFF.md（逐轮证据）使用。
   地图。二者冲突时以 AGENTS.md 最新节为准，并回来修正本文件。
 - 本文件不复制源码与摘要；S 只写"不能从结构推出、搞错会出事"的事实。
 
+## 独立纯色弹幕（2026-10-26）
+
+=== firmware/ ===
+solid_barrage.c: F:640x480 黑底不透明方块弹幕五尺寸 60 FPS 扫描与同序列 CPU 对比 | R:firmware/game.h,firmware/hw.c,scripts/measure_solid_barrage.py | A:gc_run_solid_barrage；大厅键8；10帧预热加60帧测量；SOLID UART记录 | S:三次确认后HW/CPU/HW均须通过；临界抖动递减重试保留失败记录；CPU引擎调用为0；截图HUD只在停表后绘制。
+
+=== scripts/ ===
+measure_solid_barrage.py: F:采集纯色弹幕数量扫描、选择最终成功配对并校验状态和像素审计 | R:firmware/solid_barrage.c,tests/test_solid_barrage_measure.py | A:--out/--port/--analyze-only/--resume；results.json与uart.log | S:完整换行后才解析UART记录；elapsed_hi/lo合并64位；重试按selected数量选最终三段。
+package_solid_barrage.py: F:打包真实显存PNG、测试源码、应用、日志和证据ZIP | R:scripts/measure_solid_barrage.py,scripts/capture_frame_jtag.py | A:--out；README和SHA256SUMS | S:PNG必须与原始BGRA的RGB逐像素一致；3x只允许最近邻；应用须匹配完整DDR回读。
+publish_solid_barrage.py: F:只发布本轮纯色弹幕源码与证据到指定demo分支 | R:scripts/package_solid_barrage.py | A:--out；gh Git Data API；cloud_verification.json | S:更新前后核对main不变、demo父提交及全部blob；禁止force；只上传显式清单和经基线核对的改动。
+
+=== tests/ ===
+test_solid_barrage.c: F:实际纯色弹幕C实现的确定性、像素一致与边界回归 | R:firmware/solid_barrage.c | A:KIT_HOST；ASan/UBSan | S:五尺寸CPU/FILL逐像素相等；70步重放；65536弹体130步边界检查。
+test_solid_barrage_measure.py: F:UART截断、64位计时和失败配对后最终选择回归 | R:scripts/measure_solid_barrage.py | A:Python unittest | S:覆盖记录每个分段位置，未收完整行不能提前接受；不得将被拒绝的数量当最终结果。
+
 === rtl/ ===
 usb_gamepad_outbox.v: F:USB 手柄 host→device outbox：16 位震动级别、命令与请求 toggle，跨 pclk/uclk 同步 | R:rtl/usb_gamepad_auto.v,rtl/usb_gamepad_host.v,firmware/usb_gamepad.h | A:APB 0xb0 级别、0xb4 命令、pending/ack 跨时钟 | S:请求在 level 写时置位，ack 必须按边沿清 pending（level 清会让第二次请求永不 retire）；当前 level 只有 8 位、左右马达同值。
 apb_usb_cdc.v: F:APB(pclk)到 AXI-Lite(uclk)的单笔在途跨时钟请求桥，USB 诊断模式的寄存器转发通路。 | R:rtl/usb_gamepad_host.v | A:APB 从口(paddr/psel/penable/pwrite/pwdata/prdata/pready/pslverror)，AXI-Lite 主口(aw/w/b/ar/r)，wstrb=4'hf | S:req/ack 翻转电平双相同步、payload 在 ack 前保持稳定不得改写；done 拍的 psel&&penable 即事务结束并清 busy——pready=done 不是多拍等待语义；只支持单笔在途，第二笔靠 busy 挡住；错误归约自 bresp/rresp 非零。
