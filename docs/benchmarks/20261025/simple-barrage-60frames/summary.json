@@ -1,0 +1,15 @@
+{
+  "max_60fps_population_for_fixed_scene": 383,
+  "rendered_elements_including_8_key_sprites_and_player": 392,
+  "first_failing_adjacent_population": 384,
+  "boundary_repeat_count": 3,
+  "hardware_seconds_for_60_frames": 1.00000089,
+  "cpu_seconds_for_60_frames": 142.00000032,
+  "presented_time_ratio": 141.9998739401122,
+  "frame_work_ratio": 142.40969378628856,
+  "same_simulation_state_hash": "11ee8856",
+  "image_equals_raw_framebuffer": true,
+  "application_readback_matches": true,
+  "application_sha256": "58dc2c06b3d0a4488fea4595f7ec28badbbb6d016cc445905ec500224e8a48e0",
+  "bitstream_sha256": "227b338aff2dff6fbdb5a08ef0f512233da7dd647c5ca65bee275ced8e7e5e1d"
+}

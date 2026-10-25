@@ -3,6 +3,7 @@
    max-at-60 logic is deterministic. */
 #include <assert.h>
 #include <stdio.h>
+#include "../firmware/kit/visual.h"
 #include "../firmware/game.h"
 #include "../firmware/kit/demo.h"
 
@@ -98,6 +99,17 @@ int main(void){
  kit_storm_key_vx[0]=kit_storm_key_vy[0]=0;
  kit_demo_step();assert(kit_trial_score>0);
  kit_trial_frozen=1;unsigned f=kg.frame;kit_demo_step();assert(kg.frame==f);
+ uint32_t frozen_hash=kit_trial_scene_hash();
+ kit_trial_start(60,0);
+ for(unsigned i=0;i<69;i++)kit_trial_tick(1000000,0,700000,0);
+ assert(kit_trial_active);
+ kit_trial_tick(1000000,0,700000,0);
+ assert(!kit_trial_active&&kit_trial_fps_x100[0]==5999);
+ kit_storm_backend_changed(1);assert(kit_trial_scene_hash()==frozen_hash);
+ kit_trial_start(60,1);
+ for(unsigned i=0;i<70;i++)kit_trial_tick(1000000,0,0,1);
+ assert(!kit_trial_active&&kit_trial_scene_hash()==frozen_hash);
+ kenemy_phase[0]++;assert(kit_trial_scene_hash()!=frozen_hash);kenemy_phase[0]--;
  kit_trial_start(120,0);
  for(unsigned i=0;i<130;i++)kit_trial_tick(1000000,0,700000,0);
  assert(!kit_trial_active&&kit_trial_fps_x100[0]==5999);

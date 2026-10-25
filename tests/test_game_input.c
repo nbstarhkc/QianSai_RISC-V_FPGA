@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "../firmware/game.h"
+#include "../firmware/kit/demo.h"
 #include "../game_center/firmware/gc_common.h"
 
 static const char *uart_bytes;
@@ -124,6 +125,11 @@ int main(void){
   assert(dquarter>0&&dquarter<dstraight/2);
   pad_ax=0;pad_ay=0;handle_input();assert(kg.analog_x==0&&kg.analog_y==0);
   puts("Analogue stick: 360-degree vector, unit speed, partial deflection PASS");
+  send("0:");assert(kit_demo_mode==7&&kit_storm_n==64);
+  send(">");assert(kit_storm_n==65);send("<");assert(kit_storm_n==64);
+  send("|");assert(kit_trial_frozen);send(",");assert(kit_trial_active);
+  for(unsigned i=0;i<70;i++)kit_trial_tick(1000000,0,700000,0);
+  assert(!kit_trial_active);
   puts("Gamepad input: A confirm, Start/Back pause, held stick movement PASS");
   puts("UART input: F/f confirm, pause/resume, reward and ! diagnostic PASS");
  puts("Kit integration: held actions only once, continuous movement/release and reentry reset PASS");

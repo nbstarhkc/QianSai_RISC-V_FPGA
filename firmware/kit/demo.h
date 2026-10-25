@@ -42,12 +42,14 @@ void kit_storm_tick(uint32_t work_cycles,uint32_t missed_frames,
 void kit_storm_reset(void);
 /* Competition acceptance: fixed-load wall-clock windows and dodge/collect game.
    6 toggles gameplay; | freezes the world for same-state CPU/HW comparison;
-   { / } adjust N by four; = measures 120 frames; + measures 10800 frames. */
+   { / } adjust N by four; < / > by one; comma measures 60 frames;
+   = measures 120 frames; + measures 10800 frames. */
 extern unsigned kit_trial_active,kit_trial_frozen,kit_trial_game;
 extern unsigned kit_trial_hp,kit_trial_hits,kit_trial_score,kit_trial_moves,kit_trial_deaths;
 extern unsigned kit_trial_fps_x100[2];
 void kit_trial_start(unsigned frames,unsigned sw);
 void kit_trial_tick(uint32_t work,uint32_t missed,uint32_t eng,unsigned sw);
+uint32_t kit_trial_scene_hash(void);
 /* Isolated full-combat screenshot encounter. Freeze at game time 60 seconds,
    after at least 60 wall seconds; show both clocks and actual presentation FPS. */
 typedef struct {

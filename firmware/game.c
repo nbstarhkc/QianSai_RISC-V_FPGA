@@ -82,6 +82,9 @@ void handle_input(void){
    if(ch=='|'){kit_trial_frozen^=1;continue;}
    if(ch=='{'){kit_storm_set(kit_storm_n>4?kit_storm_n-4:4);continue;}
    if(ch=='}'){kit_storm_set(kit_storm_n+4);continue;}
+   if(ch=='<'){kit_storm_set(kit_storm_n>1?kit_storm_n-1:1);continue;}
+   if(ch=='>'){kit_storm_set(kit_storm_n+1);continue;}
+   if(ch==','){kit_trial_start(60,sw_mode);continue;}
    if(ch=='='){kit_trial_start(120,sw_mode);continue;}
    if(ch=='+'){kit_trial_start(10800,sw_mode);continue;}
   }

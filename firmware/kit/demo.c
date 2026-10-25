@@ -514,8 +514,27 @@ typedef struct {
  uint64_t work,elapsed,eng;
  unsigned frames,target,warm,last,miss,peak,backend,n,game,frozen,key;
  unsigned moves,hits,score,deaths;
+ uint32_t scene_hash;
 } Trial;
 static Trial trial __attribute__((section(".gcram")));
+static uint32_t trial_hash_bytes(uint32_t h,const void *data,unsigned bytes){
+ const unsigned char *p=data;
+ while(bytes--){h^=*p++;h*=16777619u;}
+ return h;
+}
+uint32_t kit_trial_scene_hash(void){
+ /* Hash simulation/render inputs only, never backend-specific render caches.
+    Called outside timed frames, to prove a frozen CPU/HW pair kept its scene. */
+ uint32_t h=2166136261u;
+#define TRIAL_HASH(object) h=trial_hash_bytes(h,&(object),sizeof(object))
+ TRIAL_HASH(kg);TRIAL_HASH(kenemies);TRIAL_HASH(kenemy_phase);TRIAL_HASH(kenemy_facing);
+ TRIAL_HASH(kprojectiles);TRIAL_HASH(kdrops);TRIAL_HASH(keffects);TRIAL_HASH(kprops);
+ TRIAL_HASH(kdeaths);TRIAL_HASH(ktrails);
+ TRIAL_HASH(kit_storm_key_x);TRIAL_HASH(kit_storm_key_y);
+ TRIAL_HASH(kit_storm_key_vx);TRIAL_HASH(kit_storm_key_vy);
+#undef TRIAL_HASH
+ return h;
+}
 void kit_trial_start(unsigned frames,unsigned sw){
  trial=(Trial){0};trial.target=frames;trial.warm=10;trial.backend=sw;
  trial.n=kit_storm_n;trial.game=kit_trial_game;trial.frozen=kit_trial_frozen;
@@ -539,7 +558,15 @@ void kit_trial_tick(uint32_t work,uint32_t missed,uint32_t eng,unsigned sw){
 #endif
   return;
  }
- if(trial.warm){trial.warm--;trial.last=now;return;}
+ if(trial.warm){
+  if(trial.warm==10){
+   trial.scene_hash=kit_trial_scene_hash();
+#ifndef KIT_HOST
+   now=tick(); /* nine more warm frames absorb hashing and cache effects */
+#endif
+  }
+  trial.warm--;trial.last=now;return;
+ }
  trial.elapsed+=(uint32_t)(now-trial.last);trial.last=now;
  trial.work+=work;trial.eng+=eng;trial.miss+=missed;
  if(work>trial.peak)trial.peak=work;
@@ -557,5 +584,7 @@ void kit_trial_tick(uint32_t work,uint32_t missed,uint32_t eng,unsigned sw){
  report(" score=",kit_trial_score);report(" deaths=",kit_trial_deaths-trial.deaths);
  report(" hp=",kit_trial_hp);report(" uf=",V(0x18));report(" axi=",V(0x1c));
  report(" x=",(unsigned)kg.x);report(" y=",(unsigned)kg.y);
+ report(" scene_begin=",trial.scene_hash);report(" scene_end=",kit_trial_scene_hash());
+ report(" sim_frame=",kg.frame);report(" visible=",kit_live_count());
 #endif
 }
