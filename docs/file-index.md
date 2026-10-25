@@ -572,3 +572,7 @@ stream/rtl/perf_destination_cache_w2.v: F:隔离原序精灵流目的驻留cache
 scripts/perf/perf_prerotated_templates.py: F:真实PERF方向模板一次烘焙、RGBA共享证明、预算及逐帧像素误差验证 | R:scripts/perf/perf_destination_workset.py,stream/rtl/sprite_batch.v,rtl/pixel_operator.v | A:--frames/--reference-1024/--out，JSON及字节ROM/mem | S:固定Boss端点，phase0及phase16均不假称精确；仅离线近似资源，非RTL或FPS验收
 scripts/perf/perf_destination_workset.py: F:真实PERF函数/atlas/RTL几何访问工作集分析 | R:stream/scripts/gen_foe_soa.py,stream/rtl/sprite_batch.v | A:尺寸/活弹容量及FIFO/LRU模型JSON | S:固定Boss端点、非游戏背景、流量模型不等于周期性能
 scripts/perf/perf_destination_chain_probe.py: F:原序core/bridge/cache共享DDR公平周期与全帧对拍 | R:stream/tb/tb_perf_destination_chain.sv | A:subset1000、sector-load、coalesce、max-only | S:含flush/B排空，不含CPU游戏/视频争用，不外推板FPS
+
+scripts/perf/boss_parts_probe.py: F:真实Boss连续几何捕获及部件化预算 | R:game_center/firmware/rrootage/frame_sim.c | A:seed191875/round4连续1000step | S:预算不等周期收益；selected-only不替代全画面
+scripts/perf/build_boss_parts.py: F:实际atlas紧源预合成和压缩资源实验 | R:scripts/perf/boss_parts_probe.py | A:27翼137052B/Z_FIXED1932B | S:候选板测无收益，默认生产源码已恢复
+scripts/perf/check_boss_parts.py: F:真实C整数部件回放像素误差与负对照 | R:scripts/perf/build_boss_parts.py | A:61连续姿态 | S:非全场景金标，允许近似必须公开误差

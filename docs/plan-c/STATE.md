@@ -1,5 +1,9 @@
 # 方案 C 状态板
 
+## Boss软件27翼预合成：实板无收益已恢复（2026-10-25）
+
+只软件、不改位流：27稳定翼54条三角→27紧源仿射，137052B源压缩1932B初始化一次到0x600000。实际bbox仅降7.30%，潜在源冷装载放大，未独立测cache miss。61姿态selected-only MAE .5997/255（3.55%像素不同），非全场景金标。PERF stage18 seed191875 fixed1000/16px/pat1，on12096hits证实生效；共同step1000..1408 off21.2165ms/47FPS、on21.270ms/46–47、恢复bedfe反向21.073ms/47。拒默认，生产源码/生成物已恢复，SoA --init重建与bedfe逐字一致，JTAG全DDR回读、回大厅COM11/锁释放。未Flash/push。详细BOSS-PARTS-SOFTWARE-RESULTS.md，候选保tmp/boss_parts_20261025/rejected_source。本场景不是默认PERF第1格，不能与55–58FPS直接作回归比较。
+
 ## Span真实上板验收：回归并恢复（2026-10-25）
 
 正式op11/12/CRC/DDR owner与PERF钥匙接入完成，fixed palette缩减后整机map/interface/pnr/pgm PASS（59244 XLR、254RAM、62DSP，core setup+0.542ns/hold+0.026ns）。实板同bit/app千弹16px off17.4845ms/55–58FPS，on24.414ms/40–41FPS，反向off17.547ms/56–57；SPN1 ready和计数增长证明真实启用。功能/14px回退/混合退出通过，但性能拒绝。已恢复旧170de bit+bedfe app，4951124B DDR全回读、8自检全0、回大厅COM11释放；Flash未写。正式实验接入独立存本地experiment/perf-span-board-20261025/3a2d38f，默认fonly-base源码已恢复，未推送。详情SPAN-BOARD-ACCEPTANCE-20261025.md。工作目录ELF/map/timing可能仍实验结果，下次固件审计先重建，不能混镜像解释。
