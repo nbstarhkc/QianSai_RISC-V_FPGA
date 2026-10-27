@@ -12,7 +12,7 @@ from PIL import Image
 from publish_solid_barrage import api
 
 ROOT=Path(__file__).resolve().parents[1]
-PARENT='98b048117ce841fdfeea2456a480bdcf4dbfad12'
+PARENT='5a09ce82bedb9de808f5fb21f8e4dcdb37c1533f'
 MAIN='34b34dff4a4a5abd8f55abbd962240189c9292ad'
 BRANCH='feature/competition-demo-640x480'
 DEST='docs/demos/20261027/gamepad-live/'
@@ -20,7 +20,7 @@ EXISTING=['firmware/game.h','firmware/render.c','firmware/solid_barrage.c',
           'game_center/firmware/hub.c','scripts/build_firmware.py','docs/file-index.md']
 NEW=['firmware/presentation.h','firmware/presentation.c','tests/test_presentation.c',
      'scripts/test_presentation_board.py','scripts/package_live_demos.py','docs/live-demos-20261027.md']
-IMAGES=['demo_menu','demo1_hardware','demo1_cpu','demo2_hardware','demo2_cpu']
+IMAGES=['demo_menu','demo1_hardware','demo1_cpu','demo2_hardware','demo2_cpu','demo1_background1']
 
 def package(out):
     assert json.loads((out/'board_results.json').read_text())['uart_control_routes_passed']
@@ -42,7 +42,9 @@ def package(out):
               'ddr_readback_equal':True,'resynthesized':False,'flash_written':False,
               'physical_buttons_pressed_by_agent':False,'uart_equivalent_routes_tested':True,
               'default_state':'demo selector; periodic UART disabled',
-              'controls':{'A':'hardware','B':'CPU','X':'toggle backend','Y':'other demo','START/BACK':'demo menu'}}
+              'controls':{'A':'hardware','B':'CPU','X':'toggle backend','Y':'other demo','START/BACK':'demo menu',
+                          'RT+LEFT/RIGHT':'cycle basic-demo background','keyboard [/]':'cycle basic-demo background'},
+              'basic_demo_backgrounds':{'0':'black','1':'generated full-screen blue grid','2':'generated full-screen red grid'}}
     (out/'metadata.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding='utf-8')
     shutil.copyfile(ROOT/'docs/live-demos-20261027.md',out/'README.md')
     files=sorted(p for p in out.rglob('*') if p.is_file() and p.suffix!='.zip'

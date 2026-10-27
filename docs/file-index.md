@@ -36,8 +36,8 @@ README.md（构建/上板）、HANDOFF.md（逐轮证据）使用。
 ## 手柄动态演示（2026-10-27）
 
 === firmware/ ===
-presentation.c: F:赛题两种现场动态演示、实时FPS及慢CPU帧输入队列 | R:firmware/presentation.h,firmware/solid_barrage.c,firmware/render.c,game_center/firmware/hub.c | A:gc_run_presentation；大厅X/9；演示A硬件/B软件/X切换/Y换场景/START菜单 | S:两个后端同状态切换不重置对象；UI同后端且计入FPS；周期UART默认关；CPU绘图只收集边沿不在中途改后端。
-presentation.h: F:动态演示状态、控制/计时接口和纯色运动封装 | R:firmware/presentation.c,tests/test_presentation.c | A:Presentation、presentation_action/sample/reset与solid_live_frame/reset | S:未测FPS为无效，改变负载清空两后端，后端切换保留另一端最近值但清当前值。
+presentation.c: F:赛题两种现场动态演示、实时FPS及慢CPU帧输入队列 | R:firmware/presentation.h,firmware/solid_barrage.c,firmware/render.c,game_center/firmware/hub.c | A:gc_run_presentation；大厅X/9；演示A硬件/B软件/X切换/Y换场景/START菜单；基础Demo RT+左右或[/]切换背景 | S:两个后端同状态切换不重置对象；UI同后端且计入FPS；周期UART默认关；CPU绘图只收集边沿不在中途改后端；背景动作单独处理，不重置弹幕。
+presentation.h: F:动态演示状态、控制/计时接口和纯色运动封装 | R:firmware/presentation.c,tests/test_presentation.c | A:Presentation、presentation_action/sample/reset与solid_live_frame/reset/background | S:未测FPS为无效，改变负载清空两后端，后端切换保留另一端最近值但清当前值；基础Demo默认黑底并支持三种全屏背景。
 
 === scripts/ ===
 test_presentation_board.py: F:UART等价控制两动态演示并在协作暂停中抓屏 | R:firmware/presentation.c,scripts/capture_frame_jtag.py | A:--out/--port；board_results.json、UART和四张BMP/BGRA | S:测试期间无并发JTAG测量，抓屏先GC hold；物理手柄实际按下另行人工确认。
@@ -49,7 +49,7 @@ test_presentation.c: F:实际动态演示控制/计时实现的主机回归 | R:
 ## 独立纯色弹幕（2026-10-26）
 
 === firmware/ ===
-solid_barrage.c: F:640x480 黑底不透明方块弹幕五尺寸 60 FPS 扫描与同序列 CPU 对比 | R:firmware/game.h,firmware/hw.c,scripts/measure_solid_barrage.py | A:gc_run_solid_barrage；大厅键8；10帧预热加60帧测量；SOLID UART记录 | S:三次确认后HW/CPU/HW均须通过；临界抖动递减重试保留失败记录；CPU引擎调用为0；截图HUD只在停表后绘制。
+solid_barrage.c: F:640x480 不透明方块弹幕五尺寸 60 FPS 扫描与现场全屏背景版 CPU/硬件对比 | R:firmware/game.h,firmware/hw.c,scripts/measure_solid_barrage.py | A:gc_run_solid_barrage；大厅键8；10帧预热加60帧测量；solid_live_set_background；SOLID UART记录 | S:正式无HUD扫描仍使用黑底；现场背景源位于DMA可读低DDR，非黑背景每帧整屏COPY；CPU与硬件使用同一背景，默认黑底路径保持原像素与负载。
 
 === scripts/ ===
 measure_solid_barrage.py: F:采集纯色弹幕数量扫描、选择最终成功配对并校验状态和像素审计 | R:firmware/solid_barrage.c,tests/test_solid_barrage_measure.py | A:--out/--port/--analyze-only/--resume；results.json与uart.log | S:完整换行后才解析UART记录；elapsed_hi/lo合并64位；重试按selected数量选最终三段。

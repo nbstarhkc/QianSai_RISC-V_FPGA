@@ -21,6 +21,10 @@ int main(void){
  for(unsigned i=0;i<5;i++)press(&p,GC_RIGHT);
  assert(p.size_index==2);
  assert(press(&p,GC_Y)==3&&p.demo==1);
+ presentation_reset(&p,0);
+ GcInput load={0};load.rt=200;load.rise=GC_RIGHT;
+ assert(presentation_action(&p,&load)==5&&p.background==1&&p.size_index==2);
+ load.rise=GC_LEFT;assert(presentation_action(&p,&load)==5&&p.background==0&&p.size_index==2);
  presentation_reset(&p,1);assert(p.n==288);
  assert(press(&p,GC_UP)==0&&p.n==288); /* directions remain movement */
  GcInput in={0};in.rise=GC_UP;in.rt=200;assert(presentation_action(&p,&in)==2&&p.n==304);

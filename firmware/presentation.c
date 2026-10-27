@@ -15,7 +15,7 @@ static void reset_window(Presentation *p,unsigned clear){
  if(clear){p->valid[0]=p->valid[1]=0;p->fps100[0]=p->fps100[1]=0;}
 }
 void presentation_reset(Presentation *p,unsigned demo){
- memset(p,0,sizeof(*p));p->demo=demo;p->n=demo?288u:3328u;
+ memset(p,0,sizeof(*p));p->demo=demo;p->n=demo?288u:3328u;p->background=0u;
  p->size_index=2;reset_window(p,1);
 }
 unsigned presentation_action(Presentation *p,const GcInput *in){
@@ -26,7 +26,7 @@ unsigned presentation_action(Presentation *p,const GcInput *in){
  else if((in->rise&GC_B)||in->ch=='c'||in->ch=='&')sw=1;
  else if((in->rise&GC_X)||in->ch=='t'||in->ch=='x')sw^=1;
  if(sw!=p->sw){p->sw=sw;reset_window(p,0);p->valid[sw]=0;return 1;}
- unsigned n=p->n,size=p->size_index;
+ unsigned n=p->n,size=p->size_index,background=p->background;
  /* In game mode all ordinary directions still move the player. Hold RT to
     use up/down as load controls. Basic mode uses arrows to tune its load. */
  if(!p->demo||in->rt>128){
@@ -34,11 +34,17 @@ unsigned presentation_action(Presentation *p,const GcInput *in){
   if((in->rise&GC_UP)||in->ch=='+')p->n=p->n<=cap-step?p->n+step:cap;
   if((in->rise&GC_DOWN)||in->ch=='-')p->n=p->n>step?p->n-step:step;
   if(!p->demo){
-   if(in->rise&GC_LEFT)p->size_index=p->size_index?p->size_index-1:4;
-   if(in->rise&GC_RIGHT)p->size_index=(p->size_index+1)%5;
+   if(in->rt>128||in->ch=='['||in->ch==']'){
+    if((in->rise&GC_LEFT)||in->ch=='[')p->background=(p->background+SOLID_BACKGROUND_COUNT-1u)%SOLID_BACKGROUND_COUNT;
+    if((in->rise&GC_RIGHT)||in->ch==']')p->background=(p->background+1u)%SOLID_BACKGROUND_COUNT;
+   }else{
+    if(in->rise&GC_LEFT)p->size_index=p->size_index?p->size_index-1:4;
+    if(in->rise&GC_RIGHT)p->size_index=(p->size_index+1)%5;
+   }
   }
  }
  if(n!=p->n||size!=p->size_index){reset_window(p,1);return 2;}
+ if(background!=p->background){reset_window(p,1);return 5;}
  return 0;
 }
 void presentation_sample(Presentation *p,uint32_t elapsed,uint32_t work,uint32_t miss){
@@ -91,18 +97,20 @@ static void hud(uint32_t fb){
   ui_label(fb,232,35,"HITS",0xffffffffu);ui_num(fb,280,35,kit_trial_hits,0xffffffffu);
   ui_label(fb,344,35,"VISIBLE",0xffffffffu);ui_num(fb,416,35,live_count(),0xffffffffu);
  }else{
-  ui_label(fb,414,19,"SIZE",0xffa0b0c0u);ui_num(fb,462,19,1u<<live.size_index,0xffffffffu);
-  ui_label(fb,8,35,"BLACK BACKGROUND  OPAQUE FILL  640X480",0xffa0b0c0u);
+  ui_label(fb,414,19,"BG",0xffa0b0c0u);ui_num(fb,438,19,live.background,0xffffffffu);
+  ui_label(fb,472,19,"SIZE",0xffa0b0c0u);ui_num(fb,520,19,1u<<live.size_index,0xffffffffu);
+  ui_label(fb,8,35,"FULLSCREEN BACKGROUND  OPAQUE FILL  640X480",0xffa0b0c0u);
  }
  ui_label(fb,8,49,"GREEN CURRENT / GREY LAST  FPS INCLUDES HUD",0xffa0b0c0u);
  ui_label(fb,8,H-27,"A HARDWARE  B CPU  X TOGGLE  Y OTHER DEMO  START MENU",0xffffffffu);
- ui_label(fb,8,H-13,live.demo?"STICK / DPAD MOVE  RT+UP/DOWN LOAD  TOUCH ORBS TO SCORE":"UP/DOWN COUNT  LEFT/RIGHT SIZE  H/C BACKEND  Q MENU",0xff80b8d0u);
+ ui_label(fb,8,H-13,live.demo?"STICK / DPAD MOVE  RT+UP/DOWN LOAD  TOUCH ORBS TO SCORE":"UP/DOWN COUNT  LEFT/RIGHT SIZE  RT+LEFT/RIGHT BG  H/C BACKEND",0xff80b8d0u);
  ui_end();
 }
 static void log_state(const char *event){
  puts_("\r\nLIVE ");puts_(event);puts_(" demo=");hex(live.demo+1);
  puts_(" sw=");hex(live.sw);puts_(" n=");hex(live.n);
  puts_(" size=");hex(1u<<live.size_index);
+ puts_(" bg=");hex(live.background);
  puts_(" hp=");hex(kit_trial_hp);puts_(" score=");hex(kit_trial_score);
  puts_(" hits=");hex(kit_trial_hits);puts_(" moves=");hex(kit_trial_moves);
  puts_(" x=");hex((uint32_t)kg.x);puts_(" y=");hex((uint32_t)kg.y);
@@ -156,9 +164,11 @@ void gc_run_presentation(uint32_t *fbin){
    if(action==4){selected=live.demo;break;}
    if(action==3){start_scene(live.demo);last=log_at=tick();scan=V(0x14);continue;}
    if(action==2){
-    if(live.demo)kit_storm_set(live.n);else solid_live_reset(live.n,1u<<live.size_index);
+    if(live.demo)kit_storm_set(live.n);
+    else {solid_live_reset(live.n,1u<<live.size_index);solid_live_set_background(live.background);}
    }
-   if(action){blit_fence();sync_cache();log_state(action==1?"backend":"load");last=tick();scan=V(0x14);}
+   if(action==5&&!live.demo)solid_live_set_background(live.background);
+   if(action){blit_fence();sync_cache();log_state(action==1?"backend":(action==5?"background":"load"));last=tick();scan=V(0x14);}
    if(in.hold){log_state("hold");gc_hold_for_capture(fb);reset_window(&live,0);last=tick();scan=V(0x14);}
    uint32_t t0=tick(),eng0=B(0x60),cmd0=blit_cmds;
    if(live.demo){

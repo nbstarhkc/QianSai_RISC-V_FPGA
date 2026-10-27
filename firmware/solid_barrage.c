@@ -1,11 +1,14 @@
-/* Standalone opaque FILL bullets on black, full 640x480, no Kit renderer.
-   Every point replays the same 10 warm + 60 measured motion steps. */
+/* Standalone moving bullets on a full 640x480 panel.  The default background
+   is still black; live presentation mode can replace it with one of two
+   generated full-screen pictures without changing the bullet workload. */
 #include "game.h"
 #include "gc_common.h"
 #define SOLID_CAP 65536u
 #define SOLID_WARM 10u
 #define SOLID_FRAMES 60u
 #define SOLID_REF 0x00680000u
+#define SOLID_BG_SRC 0x00680000u
+#define SOLID_BG_COUNT 3u
 #define SOLID_BG 0xff000000u
 #define SOLID_FG 0xff40e0ffu
 #define SOLID_RAM __attribute__((section(".gcram")))
@@ -17,6 +20,7 @@ typedef struct {
 static SolidBullet solid_bullets[SOLID_CAP] SOLID_RAM;
 static SolidResult solid_summary[5][3] SOLID_RAM;
 static uint32_t solid_seed SOLID_RAM;
+static unsigned solid_background SOLID_RAM;
 static uint32_t solid_rand(void){
  solid_seed^=solid_seed<<13;solid_seed^=solid_seed>>17;solid_seed^=solid_seed<<5;
  return solid_seed;
@@ -54,20 +58,57 @@ static void solid_cpu_fill(uint32_t fb,unsigned w,unsigned h,uint32_t color){
   for(unsigned x=0;x<w;x++)row[x]=color;
  }
 }
+static uint32_t solid_background_pixel(unsigned background,unsigned x,unsigned y){
+ if(background==0u)return SOLID_BG;
+ if(background==1u){
+  uint32_t r=3u+(x*9u)/((W>1u)?W-1u:1u);
+  uint32_t g=8u+(y*20u)/((H>1u)?H-1u:1u);
+  uint32_t b=24u+(x*28u+y*12u)/(W+H);
+  if((x%80u)<2u||(y%60u)<2u){r+=10u;g+=26u;b+=34u;}
+  if((((x/32u)+(y/32u))&1u)==0u){g+=4u;b+=8u;}
+  return 0xff000000u|(r<<16)|(g<<8)|b;
+ }
+ {
+  uint32_t r=25u+(y*34u)/((H>1u)?H-1u:1u);
+  uint32_t g=4u+(x*8u+y*5u)/(W+H);
+  uint32_t b=13u+(x*18u)/((W>1u)?W-1u:1u);
+  if((x%96u)<2u||(y%48u)<2u){r+=34u;g+=10u;b+=8u;}
+  if((((x/48u)+(y/24u))&1u)==0u){r+=8u;b+=6u;}
+  return 0xff000000u|(r<<16)|(g<<8)|b;
+ }
+}
+static void solid_make_background(unsigned background){
+ if(background>=SOLID_BG_COUNT)background=0u;
+ for(unsigned y=0;y<H;y++)
+  for(unsigned x=0;x<W;x++)
+   REG(SOLID_BG_SRC+y*STRIDE+x*4u)=solid_background_pixel(background,x,y);
+ sync_cache();barrier();solid_background=background;
+}
+static void solid_cpu_copy(uint32_t fb,uint32_t src,unsigned w,unsigned h){
+ for(unsigned y=0;y<h;y++){
+  volatile uint32_t *dst=(volatile uint32_t *)(uintptr_t)(fb+y*STRIDE);
+  volatile const uint32_t *row=(volatile const uint32_t *)(uintptr_t)(src+y*STRIDE);
+  for(unsigned x=0;x<w;x++)dst[x]=row[x];
+ }
+}
 static void solid_draw(uint32_t fb,unsigned n,unsigned size,unsigned sw){
  if(sw){
-  solid_cpu_fill(fb,W,H,SOLID_BG);
+  if(solid_background==0u)solid_cpu_fill(fb,W,H,SOLID_BG);
+  else solid_cpu_copy(fb,SOLID_BG_SRC,W,H);
   for(unsigned i=0;i<n;i++)solid_cpu_fill(fb+(unsigned)solid_bullets[i].y*STRIDE+
     (unsigned)solid_bullets[i].x*4u,size,size,SOLID_FG);
  }else{
-  blit_batch_begin();fill_rect(fb,0,0,W,H,SOLID_BG);
+  blit_batch_begin();
+  if(solid_background==0u)fill_rect(fb,0,0,W,H,SOLID_BG);
+  else blit(OP_COPY,SOLID_BG_SRC,fb,W,H,STRIDE,STRIDE,0,0,0);
   for(unsigned i=0;i<n;i++)fill_rect(fb,(unsigned)solid_bullets[i].x,
     (unsigned)solid_bullets[i].y,size,size,SOLID_FG);
   blit_batch_end();
  }
 }
 /* Reuse exactly the benchmark's movement and FILL/CPU paths in live mode. */
-void solid_live_reset(unsigned n,unsigned size){solid_init(n,size);}
+void solid_live_reset(unsigned n,unsigned size){solid_init(n,size);solid_make_background(0u);}
+void solid_live_set_background(unsigned background){solid_make_background(background);}
 void solid_live_frame(uint32_t fb,unsigned n,unsigned size,unsigned sw){
  solid_step(n,size);solid_draw(fb,n,size,sw);
 }
