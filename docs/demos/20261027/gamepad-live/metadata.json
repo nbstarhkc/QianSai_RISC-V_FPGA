@@ -1,0 +1,19 @@
+{
+  "client_delivery_date": "2026-10-27",
+  "packaged_at": "2026-10-27T06:49:16.021154+00:00",
+  "application_sha256": "e07c8424b17fc47f4fd69e55a34a058f04f16869927377433255bcab361e8cea",
+  "application_bytes": 4681628,
+  "ddr_readback_equal": true,
+  "resynthesized": false,
+  "flash_written": false,
+  "physical_buttons_pressed_by_agent": false,
+  "uart_equivalent_routes_tested": true,
+  "default_state": "demo selector; periodic UART disabled",
+  "controls": {
+    "A": "hardware",
+    "B": "CPU",
+    "X": "toggle backend",
+    "Y": "other demo",
+    "START/BACK": "demo menu"
+  }
+}

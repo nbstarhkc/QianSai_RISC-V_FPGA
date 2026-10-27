@@ -66,6 +66,11 @@ static void solid_draw(uint32_t fb,unsigned n,unsigned size,unsigned sw){
   blit_batch_end();
  }
 }
+/* Reuse exactly the benchmark's movement and FILL/CPU paths in live mode. */
+void solid_live_reset(unsigned n,unsigned size){solid_init(n,size);}
+void solid_live_frame(uint32_t fb,unsigned n,unsigned size,unsigned sw){
+ solid_step(n,size);solid_draw(fb,n,size,sw);
+}
 static void solid_field(const char *name,uint32_t value){puts_(name);hex(value);}
 static void solid_report(const char *tag,const SolidResult *r,unsigned repeat){
  puts_("\r\nSOLID ");puts_(tag);

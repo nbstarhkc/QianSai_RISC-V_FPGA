@@ -60,7 +60,7 @@ def build(init=False, rr_prof=False):
                     '-Wno-unused-parameter','-Wno-unused-function',
                     '-Wno-unused-variable','-Wno-sign-compare',
                     '-Wno-unused-but-set-variable']
-    sources = ['start.S','hw.c','render.c','game.c','main.c','bench.c','solid_barrage.c','realtime.c','tile.c','memory.c','affine.c','sp_batch.c','kit/visual.c','kit/demo.c','kit/benchmark.c','kit/runtime.c','kit/math.c','kit/save.c','kit/data.c','kit/atlas.S','kit/ground.S','kit/player_frames.S','kit/effects.c','kit/effects_pixels.S','locale/font_zh.c','locale/font_big.c','locale/gc_previews.c']
+    sources = ['start.S','hw.c','render.c','game.c','main.c','bench.c','solid_barrage.c','presentation.c','realtime.c','tile.c','memory.c','affine.c','sp_batch.c','kit/visual.c','kit/demo.c','kit/benchmark.c','kit/runtime.c','kit/math.c','kit/save.c','kit/data.c','kit/atlas.S','kit/ground.S','kit/player_frames.S','kit/effects.c','kit/effects_pixels.S','locale/font_zh.c','locale/font_big.c','locale/gc_previews.c']
     # Boot game center: launcher + the games ported from the other branches. They
     # are ordinary application objects (DDR text), linked into the same image.
     game_center_sources = [('game_center/firmware/gc_common.c',opts,'gc_common.o'),

@@ -473,7 +473,7 @@ static void hub_body_text(uint32_t fb) {
     uint32_t c=(uf||ax)?0xfff87171u:0xff22c55eu;
     ui_label(fb,W-24-text_w(s),H-36,s,c);
   }
-  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION  STARTx3 BENCH",0xff4a566du);
+  ui_label(fb,12,H-20,"X DEMOS  9 DEMOS  Y MOTION  STARTx3 BENCH",0xff86efacu);
   /* Live stick vectors (Q8) so an unreported axis is visible immediately.
      RX/RY is the motion channel: a Flydigi pad fuses its six-axis and drives
      the right stick on the Xbox wire, so after the pad is configured for
@@ -595,6 +595,10 @@ int gc_run_hub(uint32_t *fbin) {
         if(in.rise&GC_RIGHT) gc_motion_adjust(mot_row(),mot_axis(),+1),hub_mot_dirty=1;
         if(in.rise&GC_A)     { hub_mot_cell=(mot_row()*2)+(mot_axis()^1); }
       }
+    } else if((in.rise&GC_X)||in.ch=='9') {
+      gc_run_presentation(&fb);
+      hub_preview=-1;
+      gc_reset_input();
     } else if(in.ch=='8') {
       gc_run_solid_barrage(&fb);
       hub_preview=-1;

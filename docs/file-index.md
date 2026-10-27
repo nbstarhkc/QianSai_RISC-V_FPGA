@@ -33,6 +33,19 @@ README.md（构建/上板）、HANDOFF.md（逐轮证据）使用。
   地图。二者冲突时以 AGENTS.md 最新节为准，并回来修正本文件。
 - 本文件不复制源码与摘要；S 只写"不能从结构推出、搞错会出事"的事实。
 
+## 手柄动态演示（2026-10-27）
+
+=== firmware/ ===
+presentation.c: F:赛题两种现场动态演示、实时FPS及慢CPU帧输入队列 | R:firmware/presentation.h,firmware/solid_barrage.c,firmware/render.c,game_center/firmware/hub.c | A:gc_run_presentation；大厅X/9；演示A硬件/B软件/X切换/Y换场景/START菜单 | S:两个后端同状态切换不重置对象；UI同后端且计入FPS；周期UART默认关；CPU绘图只收集边沿不在中途改后端。
+presentation.h: F:动态演示状态、控制/计时接口和纯色运动封装 | R:firmware/presentation.c,tests/test_presentation.c | A:Presentation、presentation_action/sample/reset与solid_live_frame/reset | S:未测FPS为无效，改变负载清空两后端，后端切换保留另一端最近值但清当前值。
+
+=== scripts/ ===
+test_presentation_board.py: F:UART等价控制两动态演示并在协作暂停中抓屏 | R:firmware/presentation.c,scripts/capture_frame_jtag.py | A:--out/--port；board_results.json、UART和四张BMP/BGRA | S:测试期间无并发JTAG测量，抓屏先GC hold；物理手柄实际按下另行人工确认。
+package_live_demos.py: F:现场演示源码/真实显存/日志打包并可选发布demo | R:scripts/publish_solid_barrage.py,docs/live-demos-20261027.md | A:--out/--publish；SHA256SUMS与cloud_verification | S:PNG逐像素保真；上传前核对审阅过的云端差异；父提交/main/blob全核对，禁止main和force。
+
+=== tests/ ===
+test_presentation.c: F:实际动态演示控制/计时实现的主机回归 | R:firmware/presentation.c | A:KIT_HOST ASan/UBSan | S:A/B幂等、边界、帧率无预置、短按排队后仅消费一次。
+
 ## 独立纯色弹幕（2026-10-26）
 
 === firmware/ ===

@@ -44,6 +44,7 @@ static const uint8_t *glyph(char c) {
 /* UI draws all DMA geometry first, fences, then writes CPU text. This keeps
    dirty D-cache lines from overwriting subsequent DMA work in the same row. */
 static unsigned ui_text,software,force_software;
+void (*render_input_service)(void) __attribute__((section(".gcram")));
 uint32_t gpu_text=1,lightning_slices=1,gem_cache=1;
 /* Cached visible-element counts, maintained by the loops that already visit
    every element with the same margins kit_live_count() used to rescan. The
@@ -184,6 +185,7 @@ static void transformed(uint32_t fb,const uint32_t *pixels,unsigned tw,unsigned 
  /* Fallback on old hardware must fence geometry before CPU touches the FB. */
  if(!software){blit_fence();sync_cache();}
  for(unsigned y=0;y<a.h;y++){
+  if(!(y&15u)&&render_input_service)render_input_service();
   int32_t u=a.u+(int32_t)y*a.ru,v=a.v+(int32_t)y*a.rv;
   for(unsigned x=0;x<a.w;x++,u+=a.du,v+=a.dv){
    if(u<0||v<0||(unsigned)(u>>16)>=tw||(unsigned)(v>>16)>=th)continue;
@@ -565,6 +567,7 @@ void draw_world(uint32_t fb,int sw){
       |((tg>256?255u:((unsigned)tg*255u)>>8)<<8)
       | (tb>256?255u:((unsigned)tb*255u)>>8);
     uint32_t src=GROUND_BASE+tile*16384u,dst=fb+(unsigned)Y*STRIDE+(unsigned)X*4;
+    if(software&&render_input_service)render_input_service();
     if(software){for(unsigned r=0;r<(unsigned)bh;r++)for(unsigned c=0;c<(unsigned)bw;c++)
      REG(dst+r*STRIDE+c*4)=affine_shade(
       REG(src+((unsigned)uy+r)*64u*4u+((unsigned)ux+c)*4u),tint,0u);}
