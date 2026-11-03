@@ -14,6 +14,8 @@
 
 # riscv_hdmi：操作约定与当前状态
 
+2026-11-03 main 收尾（已 Flash 固化）：Survivor/Kit 金币-only 升级自动结算、金币-only 宝箱自动领取、Flash 深掉电唤醒和 SPI RX 清理已合入 main；严格门禁中 `gc_common` 的 X/B 独立映射断言已修，rRootage 极值投影/负坐标移位改为无 UB 且保持原 32 位回绕语义（`desc_hash=6104118a34d7b046` 不变）。五款游戏实板启动、移动/开火、暂停、退出和重入全部 PASS，rRootage 五模式 PASS，全程 underflow/AXI=0。Flash 配置 998,118 B @0、应用 4,940,284 B（含 32 B 头，payload 4,940,252 B）@0x200000 均独立读回一致；Flash→DDR CRC、8 项自检、36 份大厅报告通过，`save_load=1`。应用 CRC32 `0xc60ae0cd`、SHA-256 `1bab77e2697f1dfad51383633bc071fc865827e42c4e2b3e08b823949b2626ff`。沿用无 FPU 720p 位流 SHA-256 `e0a4552a06071bd937f72718445aee7c8e56b97c84806b9c1afe5a315f4b299f`。未改 RTL；物理断电/按键冷启动仍需现场验证。存档末 8 KiB 未写。
+
 2026-10-24 显式事件睡眠与Boss端点投影共享均已验证但未兑现发行整帧收益，保持关闭，板上恢复逐字节一致正常发行；未烧Flash/未改RTL。不要把采样版收益当发行成果，详见STATE顶部。
 
 2026-10-24 用户选路线二；等待免反向同步候选正确性对拍通过但板测回归，保持关闭，已恢复逐字节一致正常DDR发行。未烧Flash/未改RTL，无新收益；详见STATE顶部。
