@@ -202,8 +202,8 @@ static void draw_boss_engine(void)
     int state = boss.state, stateCnt = boss.stateCnt;
     int bdf = bossShape.diffuse;
     /* s16.16 世界坐标（去浮点路径用）。byq 已含 y 方向取负，与原版 byw 同义。 */
-    int32_t bxq = (int32_t)(((int64_t)boss.x << 16) / FIELD_SCREEN_RATIO);
-    int32_t byq = (int32_t)(((int64_t)(-boss.y) << 16) / FIELD_SCREEN_RATIO);
+    int32_t bxq = (int32_t)(((int64_t)boss.x * 65536) / FIELD_SCREEN_RATIO);
+    int32_t byq = (int32_t)(-(((int64_t)boss.y * 65536) / FIELD_SCREEN_RATIO));
     if (bdf > 0 && state < DESTROIED) {
         int dfi = (int)bdf;
         d2_star_q(1, bxq, byq, 0, dfi, (int32_t)(((int64_t)(dfi + 256) << 16) / 500));

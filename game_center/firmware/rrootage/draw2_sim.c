@@ -150,6 +150,9 @@ static inline int32_t d2_sini(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_co
    角度要逐位保持旧行为，不能顺手"修正"成 d2_sini。 */
 static inline int32_t d2_sinf_q(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_sinq[i]:g_cosq[i];return (q==2||q==3)?-v:v;}
 static inline int32_t mul16(int32_t x, int32_t y) { return (int32_t)(((int64_t)x * y) >> 16); }
+/* Preserve the original two's-complement wrap for extreme off-screen
+   projections while avoiding signed-overflow UB in host sanitizer builds. */
+static inline int32_t wrap_u32(uint32_t v) { return (int32_t)v; }
 /* 性能诊断计数器（每帧清一次） */
 uint32_t g_n_ec, g_n_sq, g_n_line, g_n_box;
 #ifdef RR_BULLET_PROF
@@ -844,13 +847,13 @@ static inline int32_t w2sx_q16(int32_t xq, int32_t zq)
 {
     int32_t rq = w2s_ratio_q16(zq);
     if (rq == 0x40000000) return rq;
-    return (320 << 16) + mul16(mul16(xq, D2_PX_FIX), rq);
+    return wrap_u32((uint32_t)(320 << 16) + (uint32_t)mul16(mul16(xq, D2_PX_FIX), rq));
 }
 static inline int32_t w2sy_q16(int32_t yq, int32_t zq)
 {
     int32_t rq = w2s_ratio_q16(zq);
     if (rq == 0x40000000) return rq;
-    return (240 << 16) - mul16(mul16(yq, D2_PX_FIX), rq);
+    return wrap_u32((uint32_t)(240 << 16) - (uint32_t)mul16(mul16(yq, D2_PX_FIX), rq));
 }
 
 /* ---------------- screen.c 的原语 ---------------- */

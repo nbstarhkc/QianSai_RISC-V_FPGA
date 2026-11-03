@@ -55,14 +55,15 @@ int main(void) {
   REG(USB_GAMEPAD_ID) = 0;                         /* old FPGA / no interface */
   REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | USB_GAMEPAD_LEFT | (7u << 24);
   in = poll_bytes(0, 0); assert(!in.pad && !in.rise);
-  /* B/X are the secondary key, Start/Back are the Q action (edge only). */
+  /* X is distinct from B; held X never repeats the renderer toggle. */
   REG(USB_GAMEPAD_ID) = USB_GAMEPAD_ID_VALUE;
   REG(USB_GAMEPAD_STATE) = USB_GAMEPAD_VALID | USB_GAMEPAD_A_HELD;
   REG(USB_GAMEPAD_BUTTONS) = USB_GAMEPAD_BTN_B;
   in = poll_bytes(0, 0); assert(in.pad == (GC_A | GC_B) && (in.rise & GC_B));
   in = poll_bytes(0, 0); assert(in.pad == (GC_A | GC_B) && !(in.rise & GC_B));
   REG(USB_GAMEPAD_BUTTONS) = USB_GAMEPAD_BTN_X;
-  in = poll_bytes(0, 0); assert(in.pad == (GC_A | GC_B) && !in.back);
+  in = poll_bytes(0, 0); assert(in.pad == (GC_A | GC_X) && (in.rise & GC_X) && !(in.pad & GC_B) && !in.back);
+  in = poll_bytes(0, 0); assert((in.pad & GC_X) && !(in.rise & GC_X));
   REG(USB_GAMEPAD_BUTTONS) = USB_GAMEPAD_BTN_START;
   in = poll_bytes(0, 0); assert(in.back && !(in.pad & GC_B));
   in = poll_bytes(0, 0); assert(!in.back);          /* held Start must not repeat */
