@@ -23,8 +23,8 @@ static void progression(void){
  for(unsigned i=9;i<23;i++)kit_upgrade(i);
  assert(kit_owned(0)==6&&kit_owned(1)==6);
  for(unsigned j=0;j<20;j++)for(unsigned i=0;i<23;i++)kit_upgrade(i);
- kit_open_draft();for(unsigned i=0;i<3;i++)assert(kg.offers[i]==K_MONEY);
- unsigned gold=kg.gold;kit_input('f');assert(kg.gold==gold+50);invariants();
+ unsigned gold=kg.gold;kit_open_draft();assert(kg.scene==K_RUN&&kg.gold==gold+150);invariants();
+ gold=kg.gold;kit_open_chest();assert(kg.scene==K_RUN&&kg.gold>gold);invariants();
  kg.attribute[KA_GREED]=150;gold=kg.gold;kit_upgrade(K_MONEY);assert(kg.gold==gold+75);
  fresh();kg.xp=400;kit_step();assert(kg.scene==K_DRAFT&&kg.level==2&&kg.xp==300&&kg.xp_need==150);
  unsigned frame=kg.frame;for(unsigned i=0;i<300;i++)kit_step();assert(kg.frame==frame);

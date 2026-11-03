@@ -227,13 +227,18 @@ __attribute__((section(".text.ddr"))) int kit_upgrade(unsigned id){
  return 1;
 }
 __attribute__((section(".text.ddr"))) void kit_open_draft(void){
- kg.scene=K_DRAFT;kg.selection=0;kg.keys=0;kg.offer_count=3;
  uint8_t pool[23];unsigned n=0;for(unsigned i=0;i<23;i++)if(available(i,0))pool[n++]=(uint8_t)i;
+ if(!n){for(unsigned i=0;i<3;i++)kit_upgrade(K_MONEY);return;}
+ kg.scene=K_DRAFT;kg.selection=0;kg.keys=0;kg.offer_count=3;
  for(unsigned i=0;i<3;i++){if(!n)kg.offers[i]=K_MONEY;else{unsigned k=random_n(n);kg.offers[i]=pool[k];pool[k]=pool[--n];}}
 }
 __attribute__((section(".text.ddr"))) void kit_open_chest(void){
- kg.scene=K_CHEST;kg.selection=0;kg.keys=0;
  unsigned roll=random_n(6),n=roll>3?1:roll?3:5;kg.offer_count=(uint8_t)n;
+ int real=0;
+ for(unsigned i=0;i<9;i++)if(kg.active_level[i]==11&&!kg.evolved[i]&&kg.passive_level[kit_attacks[i].mix]){real=1;break;}
+ if(!real)for(unsigned i=0;i<23;i++)if(available(i,1)){real=1;break;}
+ if(!real){for(unsigned i=0;i<n;i++)kit_upgrade(K_MONEY);return;}
+ kg.scene=K_CHEST;kg.selection=0;kg.keys=0;
  unsigned at=0;uint8_t chosen[23]={0};
  for(unsigned i=0;i<9&&at<n;i++)if(kg.active_level[i]==11&&!kg.evolved[i]&&kg.passive_level[kit_attacks[i].mix]){kg.offers[at++]=(uint8_t)i;chosen[i]=1;}
  while(at<n){uint8_t pool[23];unsigned count=0;for(unsigned i=0;i<23;i++){

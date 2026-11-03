@@ -21,6 +21,8 @@ static int command(uint32_t c){uint32_t t=tick();while(!(SPI(4)&65535u))if(tick(
 static int response(void){uint32_t t=tick();while(!(SPI(4)>>16))if(tick()-t>10000000u)return -1;return (int)(SPI(0)&255u);}
 static int select_(void){return command(0x880);}
 static int deselect(void){int ok=command(0x800);uint32_t t=tick();while(tick()-t<2000u){}return ok;}
+static void drain_rx(void){while(SPI(4)>>16)(void)SPI(0);}
+static void flash_delay(uint32_t ticks){uint32_t t=tick();while(tick()-t<ticks){}}
 static int address(uint32_t cmd,uint32_t a){return select_()&&command(0x100|cmd)&&command(0x100|((a>>16)&255))&&command(0x100|((a>>8)&255))&&command(0x100|(a&255));}
 static int read_record(unsigned slot,uint8_t *b){
  if(slot>=SAVE_RECORDS||!address(3,SAVE_BASE+slot*SAVE_BYTES))return 0;
@@ -42,7 +44,9 @@ static int changed(void){if(saved.gold!=ksave.gold||saved.unlocked!=ksave.unlock
  return 0;}
 int kit_save_load(void){
  SPI(8)=0;SPI(0x20)=4;SPI(0x24)=5;SPI(0x28)=2;SPI(0x2c)=7;
- deselect();select_();command(0x1ab);deselect();select_();command(0x19f);
+ deselect();drain_rx();
+ select_();command(0x1ab);deselect();flash_delay(10000u);drain_rx();
+ select_();command(0x19f);
  unsigned id=0;for(unsigned i=0;i<3;i++){command(0x200);int v=response();if(v<0){deselect();return -1;}id=(id<<8)|(unsigned)v;}deselect();
  if(id!=0xef6017u)return -1;
  flash_ok=1;last_slot=-1;last_sequence=0;
