@@ -1,0 +1,10 @@
+{
+  "app_base": 8388608,
+  "flash_offset": 2097152,
+  "app_bytes": 4943292,
+  "crc32": 247411486,
+  "ocr_bytes": 32768,
+  "isa": "rv32im_zicsr_zifencei",
+  "abi": "ilp32",
+  "app_abi": 2
+}
