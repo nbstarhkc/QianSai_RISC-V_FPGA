@@ -1,24 +1,13 @@
-//***************************************************************/
-//
-// Moudel Name    : ddr3_example_top.v
-// Version        : 1.1
-// Date Created   : 2023-02-23 10:37:59
-// Last Modified  : 2023-02-24 15:27:41
-// Abstract       : ---
-//
-//***************************************************************/
-//Modification History
-//1.initial
-//***************************************************************/
+// DDR3/HDMI platform top: SoC, scanout, USB host and graphics engines.
 `include "ddr3_controller/ddr3_parameter.vh"
 `include "rtl/perf_monitor.v"
-`include "rtl/qmath.v"
+`include "rtl/qmath_accel.v"
 
 `define Efinity_Debug
 `timescale 1ps/1ps
 // `define SOFT_JTAG
 
-module ddr3_example_top #
+module riscv_hdmi_top #
 (
 parameter                       RANK_RATIO         = 1,       // # of unique CS outputs per rank
 parameter                       CK_RATIO           = `CK_RATIO, 
@@ -459,8 +448,8 @@ wire perf_select=apb_paddr[15:8]==8'h02;
 wire math_select=apb_paddr[15:8]==8'h03;
 wire foe_select=apb_paddr[15:8]==8'h05;
 wire [31:0] foe_prdata; wire foe_ready, foe_error;
-// The standalone USB experiment used page 8'h02; here 8'h02 is PER1 and 8'h03
-// is the math accelerator, so the autonomous gamepad host lives on 8'h04.
+// APB page assignments: 0x02 PER1, 0x03 math accelerator, 0x04 autonomous
+// gamepad host.
 wire usb_select=apb_paddr[15:8]==8'h04;
 wire [31:0] usb_prdata;
 wire usb_ready, usb_error, usb_oe;
@@ -522,8 +511,8 @@ math_accel u_math_accel(
  .clk(user_clk),.reset(soc_reset),
  .paddr(apb_paddr[7:0]),.psel(apb_psel&&math_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(math_prdata),.pready(math_ready),.pslverr(math_error));
-/* Page 0x05: QMTH Q16.48 mul/div leaf for BulletML (was foe_pipe). */
-qmath u_qmath(
+/* Page 0x05: QMTH Q16.48 mul/div leaf for BulletML. */
+qmath_accel u_qmath(
  .clk(user_clk),.reset(soc_reset),
  .paddr(apb_paddr[7:0]),.psel(apb_psel&&foe_select),.penable(apb_penable),.pwrite(apb_pwrite),
  .pwdata(apb_pwdata),.prdata(foe_prdata),.pready(foe_ready),.pslverr(foe_error));
@@ -664,7 +653,7 @@ soc u_sapphire_soc(
 );
 
 
-blit_queue #(.FAST_FILL(1),.TILE_BUFFER(0)) u_blit_dma( // tile path disabled at run time (tile=0); its range checks + private render target were still synthesised
+blit_queue #(.FAST_FILL(1),.TILE_BUFFER(0)) u_blit_engine( // tile path disabled at run time (tile=0); its range checks + private render target were still synthesised
     .m_fill(dma_fill),.m_fill_color(dma_fill_color),
     .perf_events(perf_events[15:0]),
     .clk(user_clk), .reset(soc_reset), .ddr_ready(cal_done), .irq(dma_irq),
@@ -727,12 +716,12 @@ axi_read_mux u_read_mux(
  .c_data(fq_rdata),.c_resp(fq_rresp),.c_last(fq_rlast),.c_rvalid(fq_rvalid),.c_rready(fq_rready),
  .m_addr(shared_araddr),.m_len(shared_arlen),.m_size(shared_arsize),.m_valid(shared_arvalid),.m_ready(shared_arready),
  .m_data(shared_rdata),.m_resp(shared_rresp),.m_last(shared_rlast),.m_rvalid(shared_rvalid),.m_rready(shared_rready),
- .depth_limit_i(4'd0),.cnt_o()  // main-tree top: legacy DEPTH=4 pool, no probe wiring
+  .depth_limit_i(4'd0),.cnt_o()  // default DEPTH=4 pool, no probe wiring
 );
 wire [23:0] video_rgb;
 wire video_hs,video_vs,video_de;
-// Seven source rows of lookahead absorb the measured ~160 us DDR stalls
-// during rRootage stage setup while the CPU and renderer share DDR.
+// Seven source rows of lookahead buffer DDR read latency while the CPU and
+// renderer share the memory port.
 video_scanout #(.LINE_BANKS(8)) u_video(
  .clk(user_clk),.reset(soc_reset),.ddr_ready(cal_done),
  .pixel_clk(hdmi_tx_slow_clk),.video_locked(hdmi_tx_locked),

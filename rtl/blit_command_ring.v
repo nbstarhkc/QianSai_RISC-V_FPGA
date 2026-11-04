@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
-`include "rtl/efx_bram_sdp.v"
-module blit_queue #(parameter FAST_FILL=0, parameter TILE_BUFFER=0)(
+`include "blit_engine.v"
+module blit_command_ring #(parameter FAST_FILL=0, parameter TILE_BUFFER=0)(
  input wire clk, reset, ddr_ready,
  input wire [15:0] paddr,
  input wire psel, penable, pwrite,
@@ -10,14 +10,14 @@ module blit_queue #(parameter FAST_FILL=0, parameter TILE_BUFFER=0)(
  output wire [31:0] m_awaddr,
  output wire [7:0] m_awlen,
  output wire m_awvalid, input wire m_awready,
- output wire [31:0] m_wdata,
- output wire [3:0] m_wstrb,
+ output wire [63:0] m_wdata,
+ output wire [7:0]  m_wstrb,
  output wire m_wlast, m_wvalid, input wire m_wready,
  input wire [1:0] m_bresp, input wire m_bvalid, output wire m_bready,
  output wire [31:0] m_araddr,
  output wire [7:0] m_arlen,
  output wire m_arvalid, input wire m_arready,
- input wire [31:0] m_rdata,
+ input wire [63:0] m_rdata,
  input wire [1:0] m_rresp,
  input wire m_rlast, m_rvalid, output wire m_rready,
  // Independent command-fetch read master (DDR command ring, 128-bit wide).
@@ -35,15 +35,28 @@ module blit_queue #(parameter FAST_FILL=0, parameter TILE_BUFFER=0)(
  output wire        f_rready,
  output wire m_fill,
  output wire [31:0] m_fill_color,
- output wire [15:0] perf_events
+ output wire [15:0] perf_events,
+ // sprite_batch 写 staging + 触发 packing
+ input  wire        sb_stb_we,
+ input  wire [4:0]  sb_stb_idx,
+ input  wire [31:0] sb_stb_data,
+ // 背压给 sprite_batch：为 0 时不得写下一条描述符的 word0
+ output wire        sb_go,
+ // op9 环内喂弹：队列把 op9 的 20 字转成 5×4 字紧凑 sprite 直喂 sprite_batch
+ output reg         fe_we,
+ output reg  [1:0]  fe_slot,
+ output reg  [31:0] fe_data,
+ output reg         fe_kick,
+ input  wire        sp_idle
 );
-// Ordered APB command FIFO. Legacy mode at reset preserves the original register
-// interface and boot tests. In queued mode configuration writes update staging;
+// Ordered APB command FIFO. At reset the direct APB register interface is
+// available. In queued mode configuration writes update staging;
 // writing 0x5c snapshots all 20 words, including burst cap. No framebuffer reads
 // or CPU writes may cross a queue fence. A failed descriptor stops the queue.
 // 50 QBL1 ID, 54 enable (idle only), 58 {fault,active,count}, 5c submit,
 // 60 cumulative engine cycles, 64 completed commands, 68 first error code.
-localparam Q_IDLE=0,Q_CONFIG=1,Q_START=2,Q_WAIT=3,Q_CYCLES=4,Q_ERROR=5;
+localparam Q_IDLE=0,Q_CONFIG=1,Q_START=2,Q_WAIT=3,Q_CYCLES=4,Q_ERROR=5,
+           Q_SPFEED=6,Q_SPDRAIN=7;
 reg enabled, fault;
 reg [2:0] state;
 reg [3:0] wp,rp;reg [4:0] index;
@@ -87,9 +100,8 @@ wire [5:0]  f_slot = f_got[5:0];
    sets (the CPU D-cache is 4 KiB, 1-way). The streaming ring then occupies only
    its few cache lines instead of evicting the working set; 64 slots*4 KiB =
    256 KiB of DDR address space (only 64*80 B actually hold data).
-   Depth is the rRootage fix: with 16 slots the CPU ran 16 commands ahead of
-   completion and spent ~5 ms/frame blocked in ring_slot while the ordered engine
-   was saturated; the FIFO adds another 16 commands of overlap. */
+   The 64-slot ring keeps command-heavy scenes from waiting on completion after
+   only a short producer run-ahead; the FIFO provides additional overlap. */
 wire [31:0] f_next_addr = f_base + {14'b0,f_slot,12'b0};   /* slot*4096 B */
 wire [7:0]  f_remain = (f_tail!=f_got) ? (f_tail-f_got) : 8'd0;
 wire f_busy = f_state!=F_IDLE || f_tail!=f_got;
@@ -121,9 +133,25 @@ wire extended=(paddr>=16'h0050&&paddr<16'h0070);
 wire active=(state!=Q_IDLE);
 assign perf_events[14]=active;
 assign perf_events[15]=enabled&&active&&state!=Q_WAIT;
-wire submit=access && pwrite && paddr==16'h005c && enabled && count<16 && !packing && !fault;
+// 取指一态（f_state==F_IDLE）才允许 packing 启动：取指要写 20 拍 FIFO，
+// 中途被打断会把环描述符撕成两半（引擎读到缺字命令 → first_error=1）。
+wire fetch_idle = (f_state==F_IDLE);
+wire submit=access && pwrite && paddr==16'h005c && enabled && count<16 && !packing && fetch_idle && !fault;
+// sprite_batch 自动提交：硬件把 20 字写进 staging（idx==19 采样置 pending）后
+// 自己排队，CPU 不再逐条发 0x5c。sb_go 是背压：pending 未清或 FIFO 没位时
+// sprite_batch 不许开始下一条描述符，否则 staging 会被未快照的描述符覆盖。
+// room 留 1 个余量（count<15）：发射 20 拍内 ring fetch 还能推 1 条进来。
+reg sb_pending;
+integer dbg2 = 8;
+// sprite_batch 的子描述符走 staging→核心旁路（Q_CONFIG 的 child_mode 流出），
+// 队列在 Q_SPDRAIN 中就地消费，不占命令 FIFO。这样取指器可继续灌入环命令，
+// 且子描述符仍在下一条环命令前执行，保持提交顺序。
+wire child_ready = sb_pending && !packing && !fault;
+wire sb_submit = 1'b0;                 // 子描述符不进 FIFO
+assign sb_go   = !sb_pending;          // staging 空即可写下一条描述符
 wire push=submit;
-wire pop=enabled && state==Q_IDLE && count>(packing?5'd1:5'd0) && !fault;
+wire pop=enabled && state==Q_IDLE && !child_ready && count>(packing?5'd1:5'd0) && !fault;
+reg child_mode, child_ret;             // 子描述符来自 staging；完成后回 Q_SPDRAIN
 reg [15:0] core_addr;
 reg [31:0] core_wdata;
 reg core_sel,core_enable,core_write;
@@ -148,7 +176,7 @@ always @* begin
  end else if(enabled) begin
   case(state)
    Q_CONFIG: begin
-    core_addr=cfg_addr(index); core_wdata=fifo_read;
+    core_addr=cfg_addr(index); core_wdata=child_mode ? stage_word : fifo_read;
     core_sel=1; core_enable=1; core_write=1;
    end
    Q_START: begin core_addr=16'h08; core_wdata=1; core_sel=1; core_enable=1; core_write=1; end
@@ -199,7 +227,13 @@ always @* begin
 end
 // Standard APB backpressure holds a second submit until its predecessor has
 // finished serializing. Configuration reads/writes can proceed meanwhile.
-assign pready=!(psel && pwrite && paddr==16'h005c && enabled && packing);
+assign pready=!(psel && pwrite && paddr==16'h005c && enabled && (packing || !fetch_idle))
+            && !(psel && pwrite && child_mode && state==Q_CONFIG)
+            && !(psel && pwrite && sb_stb_we);
+//  ^ sb_stb 写 staging 与 APB 写共用一个 if/else-if 分支（sb_stb 优先）；
+//    同拍时拉低 pready，使 CPU 写在下一可用拍完成，避免静默丢失。
+//  ^ 子描述符正从 staging 流出（20 拍）：CPU 不得此刻改写 staging（0x0c..0x90），
+//    否则流出的描述符会在分组边界被截断。
 assign pslverror=access && ((paddr[1:0]!=0) ||
  (!enabled && !extended && core_error) ||
  (pwrite && paddr==16'h54 && (!idle_safe || fault)) ||
@@ -207,19 +241,28 @@ assign pslverror=access && ((paddr[1:0]!=0) ||
 assign irq=enabled ? (fault || (completed!=0 && !active && !packing && count==0)) : core_irq;
 // Select the address before the one synchronous read port. Separate conditional
 // array reads prevent this toolchain from inferring a block RAM output register.
-wire fifo_read_enable=pop || (state==Q_CONFIG && index<19);
+wire fifo_read_enable=pop || (state==Q_CONFIG && !child_mode && index<19) || (state==Q_SPFEED && index<16);
+// 子描述符的第 index 字（staging 是 640b 快照寄存器；child_mode 时流出）
+wire [31:0] stage_word = staging[{index,5'd0} +: 32];
+wire [31:0] cmd_word = child_mode ? stage_word : fifo_read;   // tb 对拍抽头
 wire [8:0] fifo_read_address=pop ? {rp,5'd0} : {read_slot,index+5'd1};
-// Command store: one write port + one synchronous read port (true simple
+
 // dual-port RAM inference). The APB packer and the DDR fetch never submit at
 // once (the ring replaces APB submit; f_can also waits on !packing), so the two
 // write sources are muxed onto the single write port outside the array. Keeping
 // the read port in its own always block is what lets the tool map this to a
 // block RAM instead of replicating the 512x32 array into logic registers.
+// sprite_batch 提交：与 APB packing 同一条串行化通路
+
+
+// sprite_batch 提交：与 APB packing 同一条串行化通路；FIFO 单写口由
+// packing（APB/sb 快照串行化）与 f_wr（ring 取指宽化）分时复用。
+// fifo_wen 在打包、sprite staging 和环取指三条路径之间分时选择写口。
 wire        fifo_wen   = packing || (f_wr && !packing);
 wire [8:0]  fifo_waddr = packing ? {wp,pack_index} : {wp,f_idx};
 wire [31:0] fifo_wdin  = packing ? packed_command[31:0] : f_wdata;
 wire [31:0] fifo_read;
-efx_bram_sdp #(.WIDTH(32),.AW(9),.COLW(16)) u_cmd_fifo(
+blit_bram_sdp #(.WIDTH(32),.AW(9),.COLW(16)) u_cmd_fifo(
  .clk(clk),.rclk(clk),
  .we(fifo_wen),.we_byte(4'hf),.waddr(fifo_waddr),.wdata(fifo_wdin),
  .re(fifo_read_enable),.raddr(fifo_read_address),.rdata(fifo_read)
@@ -228,10 +271,35 @@ always @(posedge clk) begin
  if(reset) begin
   enabled<=0; fault<=0; state<=Q_IDLE; wp<=0; rp<=0; index<=0; count<=0;
   staging<=0; staging[351:320]<=32; packed_command<=0;packing<=0;pack_index<=0;read_slot<=0;
-  total_cycles<=0; completed<=0; first_error<=0;
+  total_cycles<=0; completed<=0; first_error<=0; sb_pending<=0;
+  child_mode<=0; child_ret<=0;
   f_base<=0; f_tail<=0;
  end else begin
-  if(access && pwrite && !pslverror) begin
+  if(sb_stb_we) begin
+   case(sb_stb_idx)
+    5'd0:staging[31:0]<=sb_stb_data;
+    5'd1:staging[63:32]<=sb_stb_data;
+    5'd2:staging[95:64]<=sb_stb_data;
+    5'd3:staging[127:96]<=sb_stb_data;
+    5'd4:staging[159:128]<=sb_stb_data;
+    5'd5:staging[191:160]<=sb_stb_data;
+    5'd6:staging[223:192]<=sb_stb_data;
+    5'd7:staging[255:224]<=sb_stb_data;
+    5'd8:staging[287:256]<=sb_stb_data;
+    5'd9:staging[319:288]<=sb_stb_data;
+    5'd10:staging[351:320]<=sb_stb_data;
+    5'd11:staging[383:352]<=sb_stb_data;
+    5'd12:staging[415:384]<=sb_stb_data;
+    5'd13:staging[447:416]<=sb_stb_data;
+    5'd14:staging[479:448]<=sb_stb_data;
+    5'd15:staging[511:480]<=sb_stb_data;
+    5'd16:staging[543:512]<=sb_stb_data;
+    5'd17:staging[575:544]<=sb_stb_data;
+    5'd18:staging[607:576]<=sb_stb_data;
+    5'd19:staging[639:608]<=sb_stb_data;
+    default: ;
+   endcase
+  end else if(access && pwrite && !pslverror) begin
    case(paddr)
     16'h0c:staging[31:0]<=pwdata; 16'h10:staging[63:32]<=pwdata;
     16'h14:staging[95:64]<=pwdata; 16'h18:staging[127:96]<=pwdata;
@@ -248,9 +316,11 @@ always @(posedge clk) begin
     default:begin end
    endcase
   end
-  // APB submit and DDR-fetch completion both enqueue one descriptor; pop frees
-  // one. push and f_push are mutually exclusive, but either may coincide with pop.
+  // APB submit and DDR-fetch completion enqueue one descriptor; pop frees one.
+  // 子描述符不占 count（staging→核心旁路，见 child_ready）。
   count<=count + ((push||f_push)?5'd1:5'd0) - (pop?5'd1:5'd0);
+  if(sb_stb_we && sb_stb_idx==5'd19) sb_pending<=1;
+  else if(state==Q_CONFIG && child_mode && index==5'd19) sb_pending<=0;
   if(submit)begin packed_command<=staging;packing<=1;pack_index<=0;end
   else if(packing)begin
    packed_command<=packed_command>>32;
@@ -259,10 +329,31 @@ always @(posedge clk) begin
   end
   if(f_push)wp<=wp+1'b1;
   if(f_fetch_fault && !fault)begin fault<=1; first_error<=f_fetch_ecode; end
-  if(pop) begin read_slot<=rp; rp<=rp+1'b1; index<=0; state<=Q_CONFIG; end
+  if(child_ready && state==Q_IDLE) begin
+   index<=0; state<=Q_CONFIG; child_mode<=1'b1; child_ret<=1'b0;
+  end else if(pop) begin read_slot<=rp; rp<=rp+1'b1; index<=0; state<=Q_CONFIG; child_mode<=1'b0; end
   case(state)
    Q_CONFIG:begin
-    if(index==19) state<=Q_START; else index<=index+1'b1;
+    if(!child_mode && index==0 && fifo_read==32'd9) begin
+     // op9：word0=标记，word1..16 = 4 颗紧凑 sprite（每颗 4 字），17..19 忽略
+     index <= 5'd1; state <= Q_SPFEED;
+    end else if(index==19) state<=Q_START; else index<=index+1'b1;
+   end
+   Q_SPFEED:begin
+    fe_we <= (index<=5'd16);
+    fe_slot <= (index-5'd1) & 2'd3;
+    fe_data <= fifo_read;
+    if(index==5'd16) begin state <= Q_SPDRAIN; fe_kick <= 1'b1; end
+    else index <= index+1'b1;
+   end
+   Q_SPDRAIN:begin
+    fe_we <= 1'b0; fe_kick <= 1'b0;
+    if(child_ready) begin
+     // 就地消费本批的子描述符（保序：先于下一条环命令执行）
+     index<=0; state<=Q_CONFIG; child_mode<=1'b1; child_ret<=1'b1;
+    end else if(sp_idle && !sb_pending) begin
+     completed <= completed + 1'b1; state <= Q_IDLE;
+    end
    end
    Q_START:state<=Q_WAIT;
    Q_WAIT:if(core_data[1]) begin
@@ -270,7 +361,8 @@ always @(posedge clk) begin
     else state<=Q_CYCLES;
    end
    Q_ERROR:begin first_error<=core_data; state<=Q_CYCLES; end
-   Q_CYCLES:begin total_cycles<=total_cycles+core_data; completed<=completed+1'b1; state<=Q_IDLE; end
+   Q_CYCLES:begin total_cycles<=total_cycles+core_data; completed<=completed+1'b1;
+    child_mode<=1'b0; state<= child_ret ? Q_SPDRAIN : Q_IDLE; end
    default:begin end
   endcase
  end
@@ -322,7 +414,7 @@ always @(posedge clk) begin
   endcase
  end
 end
-blit_dma #(.FAST_FILL(FAST_FILL),.TILE_BUFFER(TILE_BUFFER)) core(
+blit_engine #(.FAST_FILL(FAST_FILL),.TILE_BUFFER(TILE_BUFFER)) core(
  .m_fill(m_fill),.m_fill_color(m_fill_color),
  .perf_events(perf_events[13:0]),
  .clk(clk),.reset(reset),.ddr_ready(ddr_ready),

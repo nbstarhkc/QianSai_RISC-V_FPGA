@@ -11,7 +11,7 @@
  *   0x18 status[0]=busy
  *   0x1c r_lo     0x20 r_hi
  */
-module qmath (
+module qmath_accel (
     input  wire        clk,
     input  wire        reset,
     input  wire [7:0]  paddr,
@@ -38,16 +38,21 @@ module qmath (
     wire        r_neg = a_s[63] ^ b_s[63];
     wire [63:0] r_wrap = (~r_s + 64'd1);
 
-    /* ---- 64x64 -> 128 unsigned, +2^47, >>48 ---- */
+    /* ---- 64x64 -> 128 unsigned, +2^47, >>48 ----
+     * MUL 分两级：stage1 寄存四个 32x32 乘积，stage2 完成加法、舍入和
+     * 符号恢复。软件在写 0x04 后轮询 0x18 bit0（busy）。 */
     wire [31:0] a0 = a_abs[31:0], a1 = a_abs[63:32];
     wire [31:0] b0 = b_abs[31:0], b1 = b_abs[63:32];
     wire [63:0] p00 = a0 * b0;
     wire [63:0] p01 = a0 * b1;
     wire [63:0] p10 = a1 * b0;
     wire [63:0] p11 = a1 * b1;
-    wire [63:0] mid  = (p00 >> 32) + (p01 & 64'hffffffff) + (p10 & 64'hffffffff);
-    wire [63:0] prod_lo = {mid[31:0], p00[31:0]};
-    wire [63:0] prod_hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    reg  [63:0] p00_r, p01_r, p10_r, p11_r;
+    reg  [63:0] prod_lo_r, prod_hi_r;
+    reg         rneg_r, mul_pend;
+    wire [63:0] mid  = (p00_r >> 32) + (p01_r & 64'hffffffff) + (p10_r & 64'hffffffff);
+    wire [63:0] prod_lo = {mid[31:0], p00_r[31:0]};
+    wire [63:0] prod_hi = p11_r + (p01_r >> 32) + (p10_r >> 32) + (mid >> 32);
     wire [64:0] lo_r = {1'b0, prod_lo} + 65'h0000_8000_0000_0000;
     wire [63:0] hi_r = prod_hi + {63'b0, lo_r[64]};
     wire [63:0] mul_q = {hi_r[47:0], lo_r[63:48]};
@@ -68,6 +73,7 @@ module qmath (
         if (reset) begin
             a_s <= 0; b_s <= 0; op <= 0; busy <= 0; r_s <= 0;
             drem <= 0; dql <= 0; dqh <= 0; dstep <= 0;
+            p00_r <= 0; p01_r <= 0; p10_r <= 0; p11_r <= 0; rneg_r <= 0; mul_pend <= 0;
             pready <= 1; pslverr <= 0;
         end else begin
             pready <= 1'b1;
@@ -86,8 +92,9 @@ module qmath (
                         dql   <= 64'b0;
                         dqh   <= 64'b0;
                         if (pwdata[1:0] == OP_MUL) begin
-                            r_s  <= r_neg ? (~mul_q + 64'd1) : mul_q;
-                            busy <= 1'b0;
+                            p00_r <= p00; p01_r <= p01; p10_r <= p10; p11_r <= p11;
+                            rneg_r <= r_neg; mul_pend <= 1'b1;
+                            busy <= 1'b1;
                         end else if (b_abs == 0) begin
                             r_s  <= 64'b0;
                             busy <= 1'b0;
@@ -97,6 +104,10 @@ module qmath (
                     end
                     default: ;
                 endcase
+            end else if (mul_pend) begin
+                r_s      <= rneg_r ? (~mul_q + 64'd1) : mul_q;
+                mul_pend <= 1'b0;
+                busy     <= 1'b0;
             end else if (busy && op == OP_DIV) begin
                 if (dstep == 8'd127) begin
                     /* last bit consumed this cycle via dql/dqh update below */

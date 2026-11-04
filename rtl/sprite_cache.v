@@ -1,6 +1,6 @@
 `ifndef SPRITE_CACHE_V
 `define SPRITE_CACHE_V
-`include "rtl/efx_bram_tdp.v"
+`include "efx_bram_tdp.v"
 `timescale 1ns/1ps
 // Immutable source texture cache for affine sprites. Eight fully associative
 // <=1024-pixel entries plus one <=4096-pixel entry. A source is contiguous ARGB;
@@ -9,7 +9,7 @@
 // random DDR reads. Out-of-texture samples are transparent.
 //
 // The pixel store is the official Efinix efx_bram true dual-port RAM (see
-// rtl/efx_bram_tdp.v): port A is read/write, port B is read-only. blit_dma only
+// rtl/efx_bram_tdp.v): port A is read/write, port B is read-only. blit_engine only
 // fills in CACHE_START/CACHE_WAIT and only samples in R_SAMPLE, so one physical
 // read/write port plus one read port are enough for two pixels per clock and the
 // cache keeps its 48 M9K footprint (32 + 16 blocks).
@@ -21,7 +21,7 @@ module sprite_cache(
  output reg [31:0] hits,misses,
  output wire [31:0] araddr,output wire [7:0] arlen,
  output wire arvalid,input wire arready,
- input wire [31:0] rdata,input wire [1:0] rresp,
+ input wire [63:0] rdata,input wire [1:0] rresp,
  input wire rlast,rvalid,output wire rready,
  input wire sample_valid,
  input wire signed [31:0] sample_u,sample_v,
@@ -53,17 +53,21 @@ wire [11:0] sample_index_b=sample_v_b[21:16]*tw+sample_u_b[21:16];
 // Port A carries the preload write in the cycles where sampling is idle.
 wire small_we=fill_rx&&!large_tile;
 wire large_we=fill_rx&&large_tile;
+// 2px/拍填充：rdata={第 i+1 字, 第 i 字}；跨 128 位行（(cursor 字对位+字对位)&3==3）
+// 或 burst 末字单发。第二字走 TDP 的 B 口（装载期与采样互斥）。
+wire [1:0] fill_lane = cursor[3:2] + index[1:0];
+wire fill_two = fill_rx && (fill_lane!=2'd3) && (index+9'd1 < {1'b0,burst});
 wire [12:0] small_a_addr=small_we?{slot,write_index[9:0]}:{slot,sample_index[9:0]};
 wire [11:0] large_a_addr=large_we?write_index[11:0]:sample_index;
-wire [12:0] small_b_addr={slot,sample_index_b[9:0]};
-wire [11:0] large_b_addr=sample_index_b;
+wire [12:0] small_b_addr=fill_two?{slot,(write_index[9:0]+10'd1)}:{slot,sample_index_b[9:0]};
+wire [11:0] large_b_addr=fill_two?(write_index[11:0]+12'd1):sample_index_b;
 wire [31:0] small_pa,small_pb,large_pa,large_pb;
 efx_bram_tdp_8192x32 u_small(
- .clk(clk),.we_a(small_we),.addr_a(small_a_addr),.wdata_a(rdata),.rdata_a(small_pa),
- .we_b(1'b0),.addr_b(small_b_addr),.wdata_b(32'b0),.rdata_b(small_pb));
+ .clk(clk),.we_a(small_we),.addr_a(small_a_addr),.wdata_a(rdata[31:0]),.rdata_a(small_pa),
+ .we_b(fill_two&&!large_tile),.addr_b(small_b_addr),.wdata_b(rdata[63:32]),.rdata_b(small_pb));
 efx_bram_tdp_4096x32 u_large(
- .clk(clk),.we_a(large_we),.addr_a(large_a_addr),.wdata_a(rdata),.rdata_a(large_pa),
- .we_b(1'b0),.addr_b(large_b_addr),.wdata_b(32'b0),.rdata_b(large_pb));
+ .clk(clk),.we_a(large_we),.addr_a(large_a_addr),.wdata_a(rdata[31:0]),.rdata_a(large_pa),
+ .we_b(fill_two&&large_tile),.addr_b(large_b_addr),.wdata_b(rdata[63:32]),.rdata_b(large_pb));
 always @(posedge clk) begin
  if(reset)begin
   sample_pending<=0;sample_inside<=0;sample_large<=0;pixel_valid<=0;pixel<=0;
@@ -118,12 +122,12 @@ always @(posedge clk)begin
    end
    ADDRESS:if(arready)begin index<=0;state<=READ;end
    READ:if(rvalid)begin
-    write_index<=write_index+1'b1;
-    if(rresp!=0||(rlast!=(index==burst-1'b1)))failed<=1;
+    write_index<=write_index+(fill_two?12'd2:12'd1);
+    if(rresp!=0||(rlast!=((index+(fill_two?9'd1:9'd0))==burst-1'b1)))failed<=1;
     if(rlast)begin
-     if(failed||rresp!=0||index!=burst-1'b1)begin error<=1;ready<=1;state<=IDLE;end
+     if(failed||rresp!=0||index+(fill_two?9'd1:9'd0)!=burst-1'b1)begin error<=1;ready<=1;state<=IDLE;end
      else begin remaining<=remaining-burst;cursor<=cursor+{21'b0,burst,2'b0};state<=NEXT;end
-    end else if(index<255)index<=index+1'b1;
+    end else if(index<255)index<=index+(fill_two?9'd2:9'd1);
    end
    NEXT:if(remaining==0)begin
     if(large_tile)begin big_tag<=base;big_shape<={th,tw};big_valid<=1;end

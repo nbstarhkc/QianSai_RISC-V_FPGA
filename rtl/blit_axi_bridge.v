@@ -1,33 +1,31 @@
-`include "rtl/axi_render_target.v"
-`include "rtl/efx_bram_sdp.v"
+`include "blit_bram_sdp.v"
 `timescale 1ns/1ps
-// AXI width bridge: 32-bit narrow side (blit_dma) <-> 128-bit full-width side
+// AXI width bridge: 32-bit narrow side (blit_engine) <-> 128-bit full-width side
 // (the SoC DDR master port).
 //
-// Why this exists: the SoC's 128-bit io_ddrMasters_0 port does not honour narrow
-// (SIZE=2) transfers - it advances the address by a full 16 bytes per beat
-// regardless of awsize, so 4-byte beats land only on every fourth word. The
-// board self-test measured exactly that: copying 24 words left 18 wrong, with
-// only indices 0,4,8,12,16,20 (every fourth) correct. The port therefore needs
-// full-width SIZE=4 beats, so this bridge packs four consecutive 32-bit engine
-// beats into one 128-bit beat on writes and unpacks one 128-bit beat into four
-// 32-bit beats on reads. The proven 32-bit engine is left untouched.
+// The SoC's 128-bit io_ddrMasters_0 port requires full-width SIZE=4 beats; it
+// advances by 16 bytes per beat and does not preserve the byte lane of a
+// narrow SIZE=2 transfer. This bridge therefore packs narrow engine beats into
+// full-width write beats and unpacks full-width read beats for the engine.
 //
 // Reads unpack buffered wide beats. Writes collect a complete burst on-chip
 // before claiming the DDR port, then stream at 128 bits/cycle when ready.
 // A private optional fill descriptor generates repeated colors directly.
 // Partial first/last words retain exact byte strobes.
-module axi_bridge_128 #(parameter FAST_FILL=0)(
+module blit_axi_bridge #(parameter FAST_FILL=0)(
  input wire clk, reset,
  input wire e_fill,
  input wire [31:0] e_fill_color,
- // engine side: 4-byte narrow beats
+ // engine side: 4-byte pixels; W accepts 1 or 2 pixels per beat
+// Read returns up to two 32-bit pixels per beat (e_rdata[63:0]); crossing a
+// 128-bit word boundary falls back to one pixel.
+ // e_wstrb[7:4]==0 selects one pixel in e_wdata[31:0]; otherwise two pixels.
  input  wire [31:0] e_awaddr,
  input  wire [7:0]  e_awlen,
  input  wire        e_awvalid,
  output wire        e_awready,
- input  wire [31:0] e_wdata,
- input  wire [3:0]  e_wstrb,
+ input  wire [63:0] e_wdata,
+ input  wire [7:0]  e_wstrb,
  input  wire        e_wlast,
  input  wire        e_wvalid,
  output wire        e_wready,
@@ -38,7 +36,7 @@ module axi_bridge_128 #(parameter FAST_FILL=0)(
  input  wire [7:0]  e_arlen,
  input  wire        e_arvalid,
  output wire        e_arready,
- output wire [31:0] e_rdata,
+ output wire [63:0] e_rdata,   // 2px/拍：{第 i+1 字, 第 i 字}
  output wire [1:0]  e_rresp,
  output wire        e_rlast,
  output wire        e_rvalid,
@@ -93,6 +91,7 @@ reg [15:0] w_accs;
 reg [6:0] w_store_index,w_read_index;
 wire [143:0] w_payload;
 reg w_awdone,w_out_valid,w_out_last,w_fill;
+reg w_spill_flush;
 reg [31:0] w_fill_color;
 reg [15:0] w_first_mask,w_last_mask,w_fill_mask;
 wire [11:0] fill_end={8'b0,e_awaddr[3:0]}+({4'b0,e_awlen}+12'd1)*4;
@@ -101,25 +100,42 @@ reg w_bpend;
 wire [1:0] w_lane=w_beat[3:2];
 wire w_more_beats=w_recv<w_nbeats;
 wire w_beat_last=w_recv==w_nbeats-9'd1;
-wire w_word_ends=w_lane==3||w_beat_last;
 wire w_take=e_wvalid&&e_wready;
+// e_wstrb[7:4]!=0 marks a 2px beat. High nibble 4'h8 is the pair tag with
+// pixel1 write-suppressed (key hit); real pixel1 enables then read as 0.
+wire [3:0] p1_be = (e_wstrb[7:4]==4'h8) ? 4'h0 : e_wstrb[7:4];
+wire w_pair=w_take && (e_wstrb[7:4]!=4'b0) && ((w_recv+9'd1)<w_nbeats);
+wire w_cross=w_pair && (w_lane==2'd3); // second pixel spills into next 16B word
+wire [1:0] w_lane2=w_lane+2'd1;
+wire w_beat_last2=w_pair ? ((w_recv+9'd2)>=w_nbeats) : w_beat_last;
+wire w_word_ends= w_cross ? 1'b1 :
+                 (w_lane==3) || w_beat_last2 || (w_pair && w_lane==2'd2);
 wire w_fetch=wst==W_SEND&&(!w_out_valid||s_wready)&&{2'b0,w_read_index}<w_groups;
-wire [127:0] w_packed=w_acc|({96'b0,e_wdata}<<{w_lane,5'b0});
-wire [15:0] w_packed_strb=w_accs|({12'b0,e_wstrb}<<{w_lane,2'b0});
+wire [127:0] w_px0=w_acc|({96'b0,e_wdata[31:0]}<<{w_lane,5'b0});
+wire [15:0]  w_st0=w_accs|({12'b0,e_wstrb[3:0]}<<{w_lane,2'b0});
+wire [127:0] w_packed= w_cross ? w_px0 :
+  (w_pair ? (w_px0|({96'b0,e_wdata[63:32]}<<{w_lane2,5'b0})) : w_px0);
+wire [15:0] w_packed_strb= w_cross ? w_st0 :
+  (w_pair ? (w_st0|({12'b0,p1_be}<<{w_lane2,2'b0})) : w_st0);
+wire [127:0] w_hi={96'b0,e_wdata[63:32]}<<{w_lane2,5'b0};
+wire [15:0]  w_his={12'b0,p1_be}<<{w_lane2,2'b0};
 wire [127:0] write_words_data;
 wire w_words_re = w_fetch && !w_fill;
-// Strobe is 16 bits x 65 -- keep it in FFs so the RAM is 7x20b (was 8).
+// Strobe is 16 bits x 65 -- keep it in FFs so the RAM is 7x20b.
 // Flat FF: an unpacked [0:64] array re-infers as one M9K.
 reg [1039:0] w_strb_flat;
 reg [15:0] w_strb_q;
-efx_bram_sdp #(.WIDTH(128),.AW(7),.COLW(20)) u_write_words(
+wire w_store_we = (w_take && w_word_ends) || w_spill_flush;
+wire [127:0] w_store_data = w_spill_flush ? w_acc : (w_cross ? w_px0 : w_packed);
+wire [15:0]  w_store_strb = w_spill_flush ? w_accs : (w_cross ? w_st0 : w_packed_strb);
+blit_bram_sdp #(.WIDTH(128),.AW(7),.COLW(20)) u_write_words(
  .clk(clk),.rclk(clk),
- .we(w_take&&w_word_ends),.we_byte(16'hffff),
- .waddr(w_store_index[6:0]),.wdata(w_packed),
+ .we(w_store_we),.we_byte(16'hffff),
+ .waddr(w_store_index[6:0]),.wdata(w_store_data),
  .re(w_words_re),.raddr(w_read_index[6:0]),.rdata(write_words_data)
 );
 always @(posedge clk) begin
-  if(w_take&&w_word_ends) w_strb_flat[w_store_index[6:0]*16 +: 16] <= w_packed_strb;
+  if(w_store_we) w_strb_flat[w_store_index[6:0]*16 +: 16] <= w_store_strb;
   if(w_words_re) w_strb_q <= w_strb_flat[w_read_index[6:0]*16 +: 16];
 end
 assign w_payload = {w_strb_q, write_words_data};
@@ -141,6 +157,7 @@ always @(posedge clk)begin
   wst<=W_IDLE;w_base<=0;w_beat<=0;w_nbeats<=0;w_recv<=0;w_groups<=0;
   w_acc<=0;w_accs<=0;w_store_index<=0;w_read_index<=0;w_out_valid<=0;w_out_last<=0;
   w_awdone<=0;w_bresp_r<=0;w_bpend<=0;w_fill<=0;w_fill_color<=0;w_first_mask<=0;w_last_mask<=0;w_fill_mask<=0;
+  w_spill_flush<=0;
  end else begin
   if(s_awvalid&&s_awready)w_awdone<=1;
   if(e_bvalid&&e_bready)w_bpend<=0;
@@ -156,17 +173,30 @@ always @(posedge clk)begin
     w_base<=e_awaddr;w_beat<=e_awaddr;
     w_nbeats<={1'b0,e_awlen}+9'd1;
     w_groups<=words_for(e_awaddr,{1'b0,e_awlen}+9'd1);
-    w_recv<=0;w_acc<=0;w_accs<=0;w_awdone<=0;w_store_index<=0;w_read_index<=0;
+    w_recv<=0;w_acc<=0;w_accs<=0;w_awdone<=0;w_store_index<=0;w_read_index<=0;w_spill_flush<=0;
     w_fill<=FAST_FILL&&e_fill;w_fill_color<=e_fill_color;
     w_first_mask<=16'hffff<<e_awaddr[3:0];
     w_last_mask<=fill_end[3:0]==0?16'hffff:16'hffff>>(16-fill_end[3:0]);
     wst<=(FAST_FILL&&e_fill)?W_SEND:W_GATHER;
    end
-   W_GATHER:if(w_take)begin
-    w_beat<=w_beat+32'd4;w_recv<=w_recv+9'd1;
-    if(w_word_ends)begin
+   W_GATHER:if(w_spill_flush)begin
+    // Flush the spilled pixel of a final pair that crossed a 16B word.
+    // One write port: the crossing word was stored last cycle; this stores w_hi.
+    w_store_index<=w_store_index+1'b1;
+    w_acc<=0;w_accs<=0;w_spill_flush<=0;wst<=W_SEND;
+   end else if(w_take)begin
+    w_beat<=w_beat+(w_pair?32'd8:32'd4);
+    w_recv<=w_pair?(w_recv+9'd2):(w_recv+9'd1);
+    if(w_cross)begin
+     w_store_index<=w_store_index+1'b1;
+     w_acc<=w_hi;w_accs<=w_his;
+     if(w_beat_last2)begin
+      // Last pair spilled into the next word: flush w_hi next cycle.
+      w_spill_flush<=1'b1;
+     end
+    end else if(w_word_ends)begin
      w_acc<=0;w_accs<=0;w_store_index<=w_store_index+1'b1;
-     if(w_beat_last)wst<=W_SEND;
+     if(w_beat_last2)wst<=W_SEND;
     end else begin w_acc<=w_packed;w_accs<=w_packed_strb;end
    end
    W_SEND:if(s_wvalid&&s_wready&&s_wlast)wst<=W_RESP;
@@ -177,106 +207,111 @@ always @(posedge clk)begin
 end
 
 // ------------------------------------------------------------------- read path
-// The SoC's DDR controller re-pays full read latency whenever its burst is
-// backpressured, so the bridge must NOT gate R acceptance on the engine's
-// consumption: doing that inserted a bubble mid-burst and cost ~680 cycles per
-// 16-byte word (measured on board: a 32x32 copy took 174083 engine cycles, i.e.
-// 170 cycles/pixel against 1.65 for a full clear). A small FIFO decouples the two
-// sides: R beats are accepted as fast as they stream, and the engine drains them
-// at its own rate. Each FIFO word carries the 16 bytes plus the word index, so a
-// burst starting mid-word still delivers the right lane (the leading bytes of the
-// first word are simply never requested).
-// FIFO depth MUST match the pointer width. rf_wp/rf_rp are 4-bit, so they count
-// 0..15; with an 8-deep memory they index 8..15 OUT OF RANGE, which in Verilog is
-// undefined - the low bits happen to alias onto the same 8 slots, so it "worked" by
-// luck while occupancy stayed <=8, but it is load-dependent and tool-dependent (what
-// synthesis does with the dropped high bit is not guaranteed). 16 entries make every
-// 4-bit index in range. The extra 128 B of slack is free next to correctness.
+// A stalled read burst loses DDR efficiency, so R acceptance is decoupled from
+// engine consumption by a small FIFO. R beats are accepted while they arrive and
+// the engine drains them at its own rate. Each FIFO word carries 16 bytes plus
+// the word index, so a burst starting mid-word still delivers the correct lane.
+// RF_DEPTH matches the 3-bit pointer range; every ring address is valid.
 // ------------------------------------------------------------------ read path
-// Two narrow read contexts may be in flight at once (NCTX=2). Each owns a wide
-// reorder ring; the engine-facing stream is still delivered strictly in issue
-// order, but the second context's full-width AR - and its returning words - can
-// overlap the first context's delivery, hiding short-burst DDR latency. The DDR
-// returns same-ID bursts in issue order, so both upstream issue and upstream
-// receive walk the contexts in FIFO order. With one engine request at a time
-// this collapses to the original single-context behaviour.
-localparam RF_DEPTH=16;                // 16 x 16 B = 256 B per context
-localparam NCTX=4;   // four in-flight narrow reads (was 2); p05=40% is e_accept=qn<NCTX
+// Six narrow read contexts may be in flight. Each owns a wide reorder ring; the
+// engine-facing stream remains strictly in issue order while later contexts'
+// full-width ARs and returning words overlap the head context's delivery. The
+// DDR returns same-ID bursts in issue order, so both upstream issue and upstream
+// receive walk the contexts in FIFO order.
+localparam RF_DEPTH=8;                 // 8 x 16 B = 128 B per context（rf_mem 64 行 = 8 窗 x 8 行）
+localparam NCTX=6;   /* 六在途窄读。六个上下文共享 64x128 重排 RAM，地址为
+                      * {ctx[2:0],ptr[2:0]}；保留的 6/7 槽不参与分配。
+                      * RF_DEPTH 与 3 位窗口指针一致，所有索引均在界内。
+                      * qh/qt 是 mod-NCTX 环，非 2 的幂，因此显式回绕。 */
 integer rc;
 reg [31:0] r_base [0:NCTX-1];
 reg [8:0]  r_nb   [0:NCTX-1];          // narrow beats owed to engine
 reg [8:0]  r_dl   [0:NCTX-1];          // narrow beats delivered
-reg [8:0]  r_wd   [0:NCTX-1];          // full-width words owed from DDR
 reg        r_occ  [0:NCTX-1];          // context occupied
 reg        r_aw   [0:NCTX-1];          // wide AR accepted upstream
 reg        r_rr   [0:NCTX-1];          // all wide words received (RLAST)
 reg [1:0]  r_rsp  [0:NCTX-1];          // latched RRESP per context
 // Official efx_bram SDP, 7 x EFX_RAM10 512x20 columns (128 bits).
-reg [3:0]  rf_wp [0:NCTX-1], rf_rp [0:NCTX-1];
-reg [4:0]  rf_cnt[0:NCTX-1];
-reg [9:0]  rf_win[0:NCTX-1], rf_head[0:NCTX-1];
-reg [1:0]  qh, qt;                     // delivery head / alloc tail
-reg [2:0]  qn;                        // occupied contexts 0..NCTX
+reg [2:0]  rf_wp [0:NCTX-1], rf_rp [0:NCTX-1];
+reg [3:0]  rf_cnt[0:NCTX-1];
+reg [9:0]  rf_win[0:NCTX-1];           /* 已收宽字数；已弹数=rw-rf_cnt（rf_head 派生） */
+reg [2:0]  qh, qt;                     // delivery head / alloc tail
+reg [3:0]  qn;                        // occupied contexts 0..NCTX
 
-// accept a new engine read whenever a context slot is free; never allocate in the
-// same cycle the head retires (avoids enqueue/dequeue colliding on the 2-slot FIFO)
+// Accept a new engine read whenever a context slot is free; never allocate in
+// the same cycle the head retires.
 wire       head_done = r_occ[qh] && (r_dl[qh]>=r_nb[qh]) && (rf_cnt[qh]==0) && r_rr[qh];
 wire       e_accept = (qn<NCTX) && !head_done;
 assign     e_arready= e_accept;
 
-// FIFO order: qh is the oldest occupied context. When TWO contexts are occupied
-// the second one is qh^1. qt is the next FREE allocation slot and aliases back to
-// qh once the FIFO is full (qn==2), so it must never select the second in-flight
-// context - using it there left the second wide AR unissued until the head fully
-// retired, keeping the DDR side serial despite two accepted engine reads.
-// Contexts in use are the FIFO window qh..qh+qn-1. The scans below return an
-// OFFSET inside that window, so add qh for the absolute index -- forgetting the
-// offset made the bridge re-issue the retired head's address and the new context
-// never received its AR (qn stuck at 1).
-wire [1:0] c1=qh+2'd1, c2=qh+2'd2, c3=qh+2'd3;
-wire [2:0] ar_scan = (r_occ[qh]&&!r_aw[qh])?3'd0:(r_occ[c1]&&!r_aw[c1])?3'd1:
-                     (r_occ[c2]&&!r_aw[c2])?3'd2:(r_occ[c3]&&!r_aw[c3])?3'd3:3'd4;
-wire       is_h    = ar_scan==3'd0;
-wire       is_2    = ar_scan!=3'd4;
-wire [1:0] isel    = qh + ar_scan[1:0];
+// FIFO order: qh is the oldest occupied context and qt is the next free
+// allocation slot. Contexts in use are the FIFO window qh..qh+qn-1. The scans
+// below return an offset inside that window, so qh is added to obtain the
+// absolute context index.
+/* NCTX=6 非 2 幂：环上加法必须显式回绕（3 位自然回绕是 mod 8，qh=5 时 qh+1
+ * 会指到未分配的槽 6）。c_k = (qh+k) mod 6，isel = (qh+off) mod 6。 */
+wire [2:0] c1=(qh>=3'd5)?qh-3'd5:qh+3'd1;
+wire [2:0] c2=(qh>=3'd4)?qh-3'd4:qh+3'd2;
+wire [2:0] c3=(qh>=3'd3)?qh-3'd3:qh+3'd3;
+wire [2:0] c4=(qh>=3'd2)?qh-3'd2:qh+3'd4;
+wire [2:0] c5=(qh>=3'd1)?qh-3'd1:qh+3'd5;
+wire [3:0] ar_scan = (r_occ[qh]&&!r_aw[qh])?4'd0:(r_occ[c1]&&!r_aw[c1])?4'd1:
+                     (r_occ[c2]&&!r_aw[c2])?4'd2:(r_occ[c3]&&!r_aw[c3])?4'd3:
+                     (r_occ[c4]&&!r_aw[c4])?4'd4:(r_occ[c5]&&!r_aw[c5])?4'd5:4'd6;
+wire       is_h    = ar_scan==4'd0;
+wire       is_2    = ar_scan!=4'd6;
+wire [3:0] isel_s  = {1'b0,qh} + {1'b0,ar_scan[2:0]};
+wire [2:0] isel    = (isel_s>=4'd6) ? isel_s[2:0]-3'd6 : isel_s[2:0];
 assign     s_araddr= {r_base[isel][31:4],4'b0};
-assign     s_arlen = r_wd[isel][7:0] - 8'd1;
+// r_wd 派生：words_for(addr,beats) = (4·nbeats + addr[3:0] + 15)>>4（省 6x9 FF）
+wire [11:0] wd_span_i = {r_nb[isel],2'b00} + {8'b0,r_base[isel][3:0]} + 12'd15;
+assign     s_arlen = wd_span_i[11:4] - 8'd1;
 assign     s_arsize= 3'd4;
 assign     s_arvalid = is_h || is_2;
 wire       ar_hand = s_arvalid && s_arready;
 
 // --- upstream wide-R receive: oldest context not fully received, then the second
-wire [2:0] rx_scan = (r_occ[qh]&&!r_rr[qh])?3'd0:(r_occ[c1]&&!r_rr[c1])?3'd1:
-                     (r_occ[c2]&&!r_rr[c2])?3'd2:(r_occ[c3]&&!r_rr[c3])?3'd3:3'd4;
-wire       rx_h   = rx_scan==3'd0;
-wire       rx_2   = rx_scan!=3'd4;
-wire [1:0] rsel   = qh + rx_scan[1:0];
-wire       rx_act = rx_scan!=3'd4;
+wire [3:0] rx_scan = (r_occ[qh]&&!r_rr[qh])?4'd0:(r_occ[c1]&&!r_rr[c1])?4'd1:
+                     (r_occ[c2]&&!r_rr[c2])?4'd2:(r_occ[c3]&&!r_rr[c3])?4'd3:
+                     (r_occ[c4]&&!r_rr[c4])?4'd4:(r_occ[c5]&&!r_rr[c5])?4'd5:4'd6;
+wire       rx_h   = rx_scan==4'd0;
+wire       rx_2   = rx_scan!=4'd6;
+wire [3:0] rsel_s = {1'b0,qh} + {1'b0,rx_scan[2:0]};
+wire [2:0] rsel   = (rsel_s>=4'd6) ? rsel_s[2:0]-3'd6 : rsel_s[2:0];
+wire       rx_act = rx_scan!=4'd6;
 wire       rf_push= s_rvalid && s_rready;
+wire [11:0] wd_span_r = {r_nb[rsel],2'b00} + {8'b0,r_base[rsel][3:0]} + 12'd15;
 assign     s_rready = rx_act && (rf_cnt[rsel]!=RF_DEPTH)
-                      && (rf_win[rsel] < {1'b0,r_wd[rsel]});
+                      && (rf_win[rsel] < {2'b0,wd_span_r[11:4]});
 
 // --- engine-facing delivery from the head context, in issue order
-wire [1:0]  dh = qh;   // must match qh's width: a 1-bit alias truncated the context id
+wire [2:0]  dh = qh;   // must match qh's width: a narrower alias truncated the context id
 wire [31:0] d_off = {28'b0,r_base[dh][3:0]} + {23'b0,r_dl[dh],2'b00};
 wire [1:0]  d_lane= d_off[3:2];
 wire        d_more= r_dl[dh] < r_nb[dh];
-wire        d_hok = r_occ[dh] && (rf_cnt[dh]!=0) && (rf_head[dh]=={3'b0,d_off[10:4]});
+wire [9:0]  head_dh = rf_win[dh] - {6'b0,rf_cnt[dh]};   /* 已弹宽字数 = 已收 - 窗内 */
+wire        d_hok = r_occ[dh] && (rf_cnt[dh]!=0) && (head_dh=={3'b0,d_off[10:4]});
 wire [127:0] d_word;
 reg d_valid;
+// 2px/拍（与写侧对称）：一拍给 2 个 32 位字（e_rdata[31:0]=第 i 字、[63:32]=第
+// i+1 字）。跨 128 位行界（d_lane==3）或 burst 末字只剩 1 字时退化为单字拍——
+// 消费端由 (起始地址字对位 + 字号)&3 推导拍宽，无需新握手信号。
+wire        d_two  = d_more && (r_dl[dh]+9'd1 < r_nb[dh]) && (d_lane!=2'd3);
 assign      e_rvalid = d_more && d_hok && d_valid;
-assign      e_rlast  = e_rvalid && (r_dl[dh]==r_nb[dh]-9'd1);
-assign      e_rdata  = d_word >> {d_lane,5'b0};
+assign      e_rlast  = e_rvalid && d_lastb;
+assign      e_rdata  = d_word >> {d_lane,5'b0};   // 低 64 位 = 相邻两字
 assign      e_rresp  = r_rsp[dh];
 wire        dl_hand  = e_rvalid && e_rready;
-// pop the wide word when its last lane is consumed, or on the burst's final beat
-wire        rf_pop   = dl_hand && ((d_off[3:0]==4'd12) || (r_dl[dh]==r_nb[dh]-9'd1));
+// pop the wide word when its last lane is consumed (single@lane3 or pair@lane2),
+// or on the burst's final beat
+wire        d_lastb = (r_dl[dh] + (d_two?9'd1:9'd0)) == r_nb[dh]-9'd1;
+wire        rf_pop   = dl_hand && (d_lastb || (d_lane==2'd3) || (d_two && d_lane==2'd2));
 // Fetch the following word on the last lane's handshake. Synchronous RAM
 // then sustains one narrow beat per clock without a bubble at word boundaries.
-wire d_load=(!d_valid||rf_pop)&&(rf_cnt[dh]>(rf_pop?5'd1:5'd0));
-wire [3:0] d_next=rf_rp[dh]+(rf_pop?4'd1:4'd0);
+wire d_load=(!d_valid||rf_pop)&&(rf_cnt[dh]>(rf_pop?4'd1:4'd0));
+wire [2:0] d_next=rf_rp[dh]+(rf_pop?3'd1:3'd0);
 wire [127:0] rf_rdata;
-efx_bram_sdp #(.WIDTH(128),.AW(6),.COLW(20)) u_rf_mem(
+blit_bram_sdp #(.WIDTH(128),.AW(6),.COLW(20)) u_rf_mem(
  .clk(clk),.rclk(clk),
  .we(rf_push),.we_byte(16'hffff),
  .waddr({rsel,rf_wp[rsel]}),.wdata(s_rdata),
@@ -293,38 +328,37 @@ always @(posedge clk) begin
  if(reset) begin
   qh<=0;qt<=0;qn<=0;
   for(rc=0;rc<NCTX;rc=rc+1) begin
-   r_base[rc]<=0;r_nb[rc]<=0;r_dl[rc]<=0;r_wd[rc]<=0;
+   r_base[rc]<=0;r_nb[rc]<=0;r_dl[rc]<=0;
    r_occ[rc]<=0;r_aw[rc]<=0;r_rr[rc]<=0;r_rsp[rc]<=0;
-   rf_wp[rc]<=0;rf_rp[rc]<=0;rf_cnt[rc]<=0;rf_win[rc]<=0;rf_head[rc]<=0;
+   rf_wp[rc]<=0;rf_rp[rc]<=0;rf_cnt[rc]<=0;rf_win[rc]<=0;
   end
  end else begin
   // allocate a new engine read into the tail slot
   if(e_arvalid && e_arready) begin
    r_base[qt]<=e_araddr;
    r_nb[qt]  <={1'b0,e_arlen}+9'd1;
-   r_wd[qt]  <=words_for(e_araddr,{1'b0,e_arlen}+9'd1);
    r_dl[qt]  <=0; r_aw[qt]<=0; r_rr[qt]<=0; r_rsp[qt]<=0; r_occ[qt]<=1;
-   rf_wp[qt]<=0;rf_rp[qt]<=0;rf_cnt[qt]<=0;rf_win[qt]<=0;rf_head[qt]<=0;
-   qt<=qt+2'd1; qn<=qn+3'd1;
+   rf_wp[qt]<=0;rf_rp[qt]<=0;rf_cnt[qt]<=0;rf_win[qt]<=0;
+   qt<=(qt==3'd5)?3'd0:qt+3'd1; qn<=qn+4'd1;   /* mod-NCTX 显式回绕 */
   end
   // mark wide AR accepted for the issuing context
   if(ar_hand) r_aw[isel]<=1;
   // push a returning wide word into the receiving context ring
   if(rf_push) begin
-   rf_wp[rsel]<=rf_wp[rsel]+4'd1;
+   rf_wp[rsel]<=rf_wp[rsel]+3'd1;
    rf_win[rsel]<=rf_win[rsel]+10'd1;
    if(s_rlast) r_rr[rsel]<=1;
    if(s_rresp!=0) r_rsp[rsel]<=s_rresp;
   end
   // deliver a narrow beat / pop a consumed wide word from the head
-  if(dl_hand) r_dl[dh]<=r_dl[dh]+9'd1;
-  if(rf_pop) begin rf_rp[dh]<=rf_rp[dh]+4'd1; rf_head[dh]<=rf_head[dh]+10'd1;end
+  if(dl_hand) r_dl[dh]<=r_dl[dh]+(d_two?9'd2:9'd1);
+  if(rf_pop) begin rf_rp[dh]<=rf_rp[dh]+3'd1; end
   for(rc=0;rc<NCTX;rc=rc+1)
    rf_cnt[rc]<=rf_cnt[rc]
-     + ((rf_push && rsel==rc)?5'd1:5'd0)
-     - ((rf_pop  && dh  ==rc)?5'd1:5'd0);
+     + ((rf_push && rsel==rc)?4'd1:4'd0)
+     - ((rf_pop  && dh  ==rc)?4'd1:4'd0);
   // retire the finished head and advance the FIFO
-  if(head_done) begin r_occ[dh]<=0; qh<=qh+2'd1; qn<=qn-3'd1; end
+  if(head_done) begin r_occ[dh]<=0; qh<=(qh==3'd5)?3'd0:qh+3'd1; qn<=qn-4'd1; end
  end
 end
 endmodule

@@ -146,9 +146,8 @@ module usb_gamepad_auto #(
                     if(response_pid==8'h5a && retries<25) begin
                         retries<=retries+1'b1; delay_ms(2,E_DATA);
                     end else if(!packet_ok || response_pid!=8'h4b) state<=RECOVER;
-                    /* 【2026-10-16 修·只放宽不收紧】原来要求 EP0 恰好 64 字节、描述符
-                       恰好 8/18/9 字节。新一代接收器 EP0 可能是 8/16，长度也对不上，
-                       于是永远进不了枚举。这里改成"至少拿到 8 字节 + 关键字段对上"。 */
+                    /* 接收器只要求标准描述符至少包含 8 字节，并校验设备/配置
+                       描述符中的关键字段；支持 8/16 字节 EP0 和可变报文长度。 */
                     else if(enum_step==0 && (received<8 || buffer[0]!=18 || buffer[1]!=1)) state<=RECOVER;
                     else if(enum_step==1 && (received<8 || (received>=12 && {buffer[11],buffer[10],buffer[9],buffer[8]}!=32'h028e045e))) state<=RECOVER;
                     else if(enum_step==2 && (received<8 || buffer[0]!=9 || buffer[1]!=2 || buffer[5]==0)) state<=RECOVER;

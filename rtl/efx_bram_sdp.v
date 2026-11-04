@@ -18,7 +18,7 @@ module efx_bram_sdp #(
  parameter WIDTH=32,
  parameter AW=10,
  parameter COLW=8,
- // READ_FIRST for same-clock (matches the old inferred memories). Dual-clock
+ // READ_FIRST for same-clock operation. Dual-clock
  // (async) ports only allow READ_UNKNOWN -- pass that from video_scanout.
  parameter WRITE_MODE="READ_FIRST"
 )(

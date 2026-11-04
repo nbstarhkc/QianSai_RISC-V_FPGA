@@ -15,17 +15,14 @@
 // full-width, blitter 4 B narrow), so ARSIZE travels with the burst. DEPTH=1 is
 // strict one-at-a-time; DEPTH=2 issues the next AR while a prior R stream returns.
 //
-// Depth probe (2026-10-01 exp branch): the owner FIFO and counter are
-// synthesised at DEPTH_MAX and capped at run time by depth_limit_i
-// (0 = DEPTH, the legacy behaviour, bit-for-bit). cnt_o exposes the
-// accepted-but-unfinished count so perf_events can attribute an engine AR
-// rejection to "pool full" versus "pending latch busy". Pure queue logic: no
-// BRAM, the only added gates are the wider shift/comparator -- it must stay
-// clear of the qmath division cone on the critical path.
+// The owner FIFO and counter are synthesised at DEPTH_MAX and capped at run
+// time by depth_limit_i (0 selects the DEPTH parameter). cnt_o exposes the
+// accepted-but-unfinished count so perf_events can distinguish a full pool from
+// a busy pending-request latch. This is pure queue logic with no BRAM.
 module axi_read_mux #(
  parameter DEPTH=4,
  parameter DEPTH_MAX=8,
- parameter LAT_PROBE=0              // pure round-trip latency accumulators (exp branch only)
+ parameter LAT_PROBE=0              // optional round-trip latency accumulators
 )(
  input wire clk, reset,
  input wire [31:0] a_addr, b_addr, c_addr,
@@ -60,7 +57,7 @@ reg ar_v;
 reg [OW-1:0] ar_owner;
 wire [OW-1:0] pick = b_valid ? 2'd1 : (c_valid ? 2'd2 : 2'd0);
 wire any = a_valid || b_valid || c_valid;
-/* Run-time pool cap: 0 selects the legacy DEPTH, anything above DEPTH_MAX
+/* Run-time pool cap: 0 selects the DEPTH parameter, anything above DEPTH_MAX
    clamps back to DEPTH. WIDTH NOTE: DEPTH_MAX<=15 keeps CW=4 so depth_limit_i
    and eff_depth are the same width; do not raise DEPTH_MAX past 15 silently. */
 localparam [3:0] DM4 = DEPTH_MAX;
@@ -68,7 +65,8 @@ localparam [3:0] DP4 = DEPTH;
 wire [3:0] eff_depth = (depth_limit_i==4'd0 || depth_limit_i>DM4) ? DP4 : depth_limit_i;
 /* The latched requester must still be holding its AR valid when the handshake
    fires. After a handshake the client drops valid for a beat while it moves to
-   its next burst; taking again on that beat would re-issue the OLD address. */
+   its next burst; taking again on that beat would re-issue the previous
+   address. */
 wire sel_valid = ar_owner==2'd1 ? b_valid : (ar_owner==2'd2 ? c_valid : a_valid);
 /* m_valid includes the locked client's valid so the slave's handshake criterion
    (m_valid & m_ready) is byte-for-byte identical to this mux's ar_take. A client
@@ -111,13 +109,10 @@ assign m_rready=head==2'd1 ? b_rready : (head==2'd2 ? c_rready : a_rready);
 
 assign cnt_o = cnt;
 
-/* Pure round-trip latency probe (LAT_PROBE=1 only; the accumulators cost
-   ~145 XLR which the 60.8K main build cannot afford). Only the AR that starts
-   with an EMPTY pool is measured: its age (beats from downstream acceptance to
-   its first R beat) has no queueing in front of it, so lat_* characterize the
-   raw DDR round trip. Latched accumulators (sum / samples / max) survive until
-   the software rewrites depth_limit_i -- a depth write doubles as the probe's
-   baseline reset. */
+/* Optional round-trip latency counters (LAT_PROBE=1). Only an AR that starts
+   with an empty pool is measured, so lat_* capture the raw DDR round trip.
+   The sum/samples/max accumulators are latched until software rewrites
+   depth_limit_i, which also resets the baseline. */
 generate
 if (LAT_PROBE) begin : g_lat_probe
 reg [15:0] lat_cnt;

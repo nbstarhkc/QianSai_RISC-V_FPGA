@@ -241,7 +241,8 @@ efx_bram_sdp #(.WIDTH(96),.AW(8),.COLW(20),.WRITE_MODE("READ_UNKNOWN")) u_line_t
  .re(1'b1),.raddr({src_bank,src_beat[4:0]}),.rdata(tail_word_r)
 );
 // synthesis translate_off
-// TB probe (tb_mux): 128-bit view of each beat, alpha forced 0. Not synthesised.
+// Simulation probe: 128-bit view of each beat with alpha forced to 0.
+// Not synthesised.
 reg [127:0] line_ram [0:LINE_BANKS*256-1];
 always @(posedge clk) if(line_wr)
  line_ram[{fetching_row[BANK_BITS-1:0], beat_idx}] <=

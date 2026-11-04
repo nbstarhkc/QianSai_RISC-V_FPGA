@@ -1,11 +1,13 @@
+`ifndef PIXEL_OPERATOR_V
+`define PIXEL_OPERATOR_V
 `timescale 1ns/1ps
-// Three-stage ARGB8888 pixel operator used by blit_dma, carrying main's exact
+// Three-stage ARGB8888 pixel operator used by blit_engine, carrying the platform's exact
 // per-pixel semantics:
 //   op 0 solid fill -> out = solid_pixel, always written
 //   op 1 block copy -> out = src_pixel, write suppressed on key hit
-//   op 2 alpha blend -> out = floor((fg*a + bg*(255-a))/255), bit-exact with the
-//       old inline blend_px (the a==0 / a==255 shortcuts emerge from the
-//       arithmetic), write suppressed on key hit
+//   op 2 alpha blend -> out = floor((fg*a + bg*(255-a))/255); the a==0 and
+//       a==255 cases follow directly from the arithmetic. Write is suppressed
+//       on a key hit.
 // Keying compares the low 24 bits only and is optional per blit; because the
 // decision rides through the pipeline with the pixel, keying and blending stay
 // combinable in one operation.
@@ -75,7 +77,7 @@ wire [15:0] qg1   = s1_dst[15:8]  * ia1;
 wire [15:0] qb1   = s1_dst[7:0]   * ia1;
 wire        hit1  = (s1_key && (s1_op != OP_SOLID) && (s1_src[23:0] == key_color[23:0])) || (s1_alpha_key && s1_src[31:24]==0);
 
-// stage 2 -> 3: per-channel combine with main's rounding
+// stage 2 -> 3: per-channel combine with the platform's rounding
 wire [15:0] rounding = s2_op>=3 ? 16'd127 : 16'd0;
 wire [15:0] sr      = s2_pr + s2_qr + rounding;
 wire [15:0] sg      = s2_pg + s2_qg + rounding;
@@ -112,3 +114,4 @@ always @(posedge clk) begin
  end
 end
 endmodule
+`endif

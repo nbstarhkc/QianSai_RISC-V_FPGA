@@ -10,9 +10,8 @@
 //     every cycle -- events really do fire concurrently (the phase report warns
 //     their duties must not be summed), so this half stays parallel and exact;
 //   * the high 24 bits live in a small memory. A register byte can carry at
-//     most once per 256 events and the measured event duty is ~3 per cycle,
-//     i.e. ~3 carries per 256 cycles, so one round-robin read-modify-write
-//     serviced every two cycles has a large margin.
+//     most once per 256 events, so one round-robin read-modify-write serviced
+//     every two cycles can keep up with the counter carry rate.
 // A counter read therefore spans one memory latency, and the access is
 // stretched with PREADY -- the SoC APB port already supports wait states.
 module perf_monitor(
@@ -24,11 +23,10 @@ module perf_monitor(
  output reg [31:0] prdata,
  output wire pready,
  output wire pslverror,
- // Depth probe: 0xF0 is a plain RW slot (outstanding-read pool cap for
- // axi_read_mux). Reset value 0 = legacy default, so existing firmware keeps
- // the old behaviour until something writes the register.
+ // 0xF0 is a read/write slot for the outstanding-read pool cap used by
+ // axi_read_mux. Reset value 0 selects the RTL default depth.
  output wire [3:0] depth_cfg_o,
- // Latency probe readback (pure round-trip beats of the empty-pool AR,
+ // Latency readback (pure round-trip beats of the empty-pool AR,
  // computed inside axi_read_mux): 0x94 sum, 0x98 samples, 0x9C max.
  // Latched accumulators; software diffs consecutive reads.
  input wire [27:0] lat_sum_i,
@@ -38,8 +36,8 @@ module perf_monitor(
 reg enabled;
 reg [31:0] elapsed;
 reg [3:0] depth_cfg;
-// Flat register files: 32x8 + 32x24 bits. The old efx_bram chi ate 3 M9K for
-// 352 bytes -- pure waste on a device with 14 free blocks.
+// Flat register files: 32x8 + 32x24 bits, avoiding block-RAM use for a small
+// counter image.
 reg [255:0] pre_flat;          // 32 x 8
 reg [767:0] chi_flat;          // 32 x 24
 reg [31:0] pend;
@@ -59,8 +57,6 @@ assign pready=(!is_cnt)||pwrite||state==READY;
 wire reading=state==RADDR||state==READY;
 wire [4:0] mem_addr=state==CARRY?svc:reading?rd_idx:scan;
 wire [23:0] chi_q = chi_flat[mem_addr*24 +: 24];
-wire [23:0] rd_high=chi_q+rd_carry; // unused after FSM shrink
-
 always @* begin
  if(paddr==0)prdata=32'h50455231;
  else if(paddr==4)prdata={31'b0,enabled};
