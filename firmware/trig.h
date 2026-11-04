@@ -1,7 +1,7 @@
 /* Generated lookup tables for the danmaku demo: sin/cos scaled by 256, one entry per
-   1/128 of a turn. RV32IM has no FPU and the firmware links without libm, so every
-   angle calculation here is a table lookup plus shifts. Angle 0 points +X, 32 points
-   +Y (screen down). Velocity is (speed*cos)>>8 / (speed*sin)>>8. */
+   1/128 of a turn. These gameplay paths use table lookups and shifts without calling
+   libm. Angle 0 points +X, 32 points +Y (screen down). Velocity is
+   (speed*cos)>>8 / (speed*sin)>>8. */
 #ifndef TRIG_H
 #define TRIG_H
 #define TRIG_STEPS 128

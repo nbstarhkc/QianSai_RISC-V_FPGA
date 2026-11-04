@@ -44,10 +44,16 @@ static const uint8_t *glyph(char c) {
 /* UI draws all DMA geometry first, fences, then writes CPU text. This keeps
    dirty D-cache lines from overwriting subsequent DMA work in the same row. */
 static unsigned ui_text,software,force_software;
+/* One accepted drawing part increments this counter. The HUD displays the
+   previous completed frame, including world, HUD geometry and glyphs. */
+static uint32_t draw_ops_current;
+uint32_t render_draw_ops __attribute__((section(".ddr_bss")));
+uint32_t render_world_ops __attribute__((section(".ddr_bss")));
+uint32_t render_hud_ops __attribute__((section(".ddr_bss")));
 uint32_t gpu_text=1,lightning_slices=1,gem_cache=1;
 /* Cached visible-element counts, maintained by the loops that already visit
-   every element with the same margins kit_live_count() used to rescan. The
-   storage is in kit/runtime.c so host tests can link it without the renderer. */
+   every element with the same margins as kit_live_count(). The storage is in
+   kit/runtime.c so the counters remain with the runtime state. */
 extern uint32_t kit_vis_enemies,kit_vis_shots,kit_vis_drops;
 uint32_t diag_enemy_marker_us=0,diag_enemy_render_us=0,diag_enemy_visible_sum=0,diag_frames=0;
 static uint32_t ascii_pixels[sizeof(font_bits)/sizeof(font_bits[0])][64]
@@ -100,6 +106,7 @@ __attribute__((section(".text.ddr"))) void draw_text(uint32_t fb,uint32_t x,uint
   uint32_t cp=*s++,width=9;
   if(cp>=0xe0u&&cp<=0xefu&&s[0]&&s[1]&&(s[0]&0xc0)==0x80&&(s[1]&0xc0)==0x80){cp=((cp&15u)<<12)|((s[0]&63u)<<6)|(s[1]&63u);s+=2;}
   else if(cp>=0xc2u&&cp<=0xdfu&&s[0]&&(s[0]&0xc0)==0x80){cp=((cp&31u)<<6)|(s[0]&63u);s++;}
+  if(y<(uint32_t)H)draw_ops_current++;
   if(cp<128){const uint8_t *g=glyph((char)cp);
    if(!software&&affine_present&&gpu_text){draw_gpu_glyph(fb,x,y+4,ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],8,color);x+=width;continue;}
    for(unsigned r=0;r<8&&y+r+4<(unsigned)H;r++)for(unsigned c=0;c<8&&x+c<(unsigned)W;c++)if(g[r]&(0x80u>>c))REG(fb+(y+r+4)*STRIDE+(x+c)*4)=color;
@@ -123,6 +130,7 @@ void draw_text_raw(uint32_t fb,uint32_t x,uint32_t y,const char *text,uint32_t c
  if(!ui_text)return;
  while(*text&&x<(uint32_t)W){
   char c=*text++;
+  if(y<(uint32_t)H)draw_ops_current++;
   const uint8_t *g=glyph(c);
   if(!software&&affine_present&&gpu_text){
    draw_gpu_glyph(fb,x,y+4,ascii_pixels[((uintptr_t)g-(uintptr_t)font_bits[0])/8],8,color);
@@ -141,6 +149,7 @@ static void rect(uint32_t fb,int x,int y,int w,int h,uint32_t color){
  if(ui_text)return;
  if(x<0){w+=x;x=0;}if(y<0){h+=y;y=0;}if(x+w>W)w=W-x;if(y+h>H)h=H-y;
  if(w<=0||h<=0)return;
+ draw_ops_current++;
  if(software){for(int row=0;row<h;row++)for(int col=0;col<w;col++)REG(fb+(unsigned)(y+row)*STRIDE+(unsigned)(x+col)*4)=color;}
  else fill_rect(fb,(uint32_t)x,(uint32_t)y,(uint32_t)w,(uint32_t)h,color);
 }
@@ -155,6 +164,7 @@ static void sprite_data(uint32_t fb,const KitSprite *s,uint32_t base,int x,int y
  x+=sx;y+=sy;
  if(x<0){sx-=x;w+=x;x=0;}if(y<0){sy-=y;h+=y;y=0;}if(x+w>W)w=W-x;if(y+h>H)h=H-y;
  if(w<=0||h<=0)return;
+ draw_ops_current++;
  uint32_t src=base+s->offset+(unsigned)sy*s->w*4u+(unsigned)sx*4u;
  if(software){for(int row=0;row<h;row++)for(int col=0;col<w;col++){
    uint32_t fg=REG(src+(unsigned)row*s->w*4u+(unsigned)col*4u),dst=fb+(unsigned)(y+row)*STRIDE+(unsigned)(x+col)*4u;
@@ -175,6 +185,7 @@ static void transformed(uint32_t fb,const uint32_t *pixels,unsigned tw,unsigned 
  int mk=affine_make_cropped(&a,tw,th,cx,cy,width,height,angle,flip,shear,crop);
  if(prof_cmd)make_ticks+=tick()-_mk;
  if(!mk)return;
+ draw_ops_current++;
  if(!software&&affine_present){uint32_t _sb=0;if(prof_cmd)_sb=tick();blit_affine((uint32_t)(uintptr_t)pixels,fb,&a,tint,add);if(prof_cmd)submit_ticks+=tick()-_sb;return;}
  /* Fallback on old hardware must fence geometry before CPU touches the FB. */
  if(!software){blit_fence();sync_cache();}
@@ -211,8 +222,8 @@ typedef struct {
 static VidGeom vidcache[VIDCACHE] __attribute__((section(".ddr_bss")));
 /* Per-enemy-type records held in on-chip .bss. kit_enemy_defs/kit_sprites and
    kit_enemy_visuals are DDR rodata read once per drawn enemy (two lines for a
-   body, one for a shadow); with a 4 KiB 1-way D-cache that the ring flushes
-   every 16 commands, those lines are re-fetched constantly and each fetch stalls
+   body, one for a shadow); with a 4 KiB 1-way D-cache flushed at each publication
+   batch, those lines are re-fetched constantly and each fetch stalls
    the producer behind the engine's streaming DDR reads. Deriving the record once
    per type (tagged, like vidcache) is exact because the three tables are const. */
 #define EHOT_MAX 32u
@@ -238,8 +249,8 @@ static const EnemyHot *enemy_hot(unsigned type){
  }
  return h;
 }
-uint32_t vid_fast __attribute__((section(".ddr_bss")))=1;  /* '?' toggles the geometry cache for A/B */
-uint32_t sort_kc __attribute__((section(".ddr_bss")));      /* ']' toggles cached radix keys for A/B */
+uint32_t vid_fast __attribute__((section(".ddr_bss")))=1;  /* '?' toggles the geometry cache */
+uint32_t sort_kc __attribute__((section(".ddr_bss")));      /* ']' toggles cached radix keys */
 uint32_t hud_glyphs  __attribute__((section(".ddr_bss")));  /* diag: GPU glyph commands per phase */
 uint32_t hud_skiptext __attribute__((section(".ddr_bss"))); /* '@' diag: drop every GPU glyph (HUD cost upper bound) */
 static void visual_identity(uint32_t fb,unsigned id,int32_t x,int32_t y,uint32_t tint){
@@ -281,6 +292,7 @@ static void visual_identity(uint32_t fb,unsigned id,int32_t x,int32_t y,uint32_t
  if(x1>640)x1=640;
  if(y1>360)y1=360;
  if(x1<=x0||y1<=y0)return;
+ draw_ops_current++;
  int32_t dx=x0*256+128-cx2,dy=y0*256+128-cy2;
  Affine a;
  /* *256, not <<8: dx/dy are negative for sprites whose ink starts left of or
@@ -303,12 +315,12 @@ static void shadow_sprite(uint32_t fb,unsigned type,int32_t x,int32_t y,unsigned
    angle-zero/cropped matrix from the per-type record instead of re-running the
    generic transform derivation for every visible enemy.  The formula is the
    identity branch of affine_make_cropped: same shifts, clip and source origin. */
-/* kit op9 v2 */
+/* Kit sprite op9 command ring. */
 #define SPB_BASE 0xF8100900u
 extern void sp_draw_cell(int cell,int x,int y,uint32_t tint,uint32_t add,int ang,int flip) __attribute__((weak));
 extern uint32_t sp_cell_owner __attribute__((weak));
-uint32_t g_sp_kit __attribute__((section(".ddr_bss")));  /* '2' A/B：1=op9，0=旧 blit_affine */
-uint32_t g_sp_full __attribute__((section(".ddr_bss")));  /* '3' A/B：1=全纹理盒（crop 前行为，量流量刀用） */
+uint32_t g_sp_kit __attribute__((section(".ddr_bss")));  /* '2'：1=op9，0=逐条 blit_affine */
+uint32_t g_sp_full __attribute__((section(".ddr_bss")));  /* '3'：1=全纹理盒，0=使用裁剪 */
 static void sp_kit_frame(uint32_t fb){
   extern uint32_t affine_uncached,row_pipeline,background_pipeline,read_pipe2,write_pipe2,dual_sample,burst_cap,bg_eager;
   if(&sp_cell_owner&&sp_cell_owner!=2){ int t;
@@ -355,6 +367,7 @@ __attribute__((noinline,section(".text.ddr"))) static void enemy_identity(uint32
  if(x1>640)x1=640;
  if(y1>360)y1=360;
  if(x1<=x0||y1<=y0)return;
+ draw_ops_current++;
  int32_t dx=x0*256+128-x,dy=y0*256+128-y;
  out.u=(flip?-dx*256:dx*256)+(int32_t)h->w*32768;
  out.v=dy*256+(int32_t)h->h*32768;
@@ -400,7 +413,7 @@ static void trails(uint32_t fb){
   if(kg.frame-t->point[newest].frame>=duration)continue;
   unsigned step=(duration+KTRAIL_MAX_SEGMENTS)/(KTRAIL_MAX_SEGMENTS+1);
   const KitVisualSprite *s=&kit_visual_sprites[kit_skill_visuals[t->skill].sprite];
-  /* Oldest first; all stamps use the actual sprite, cast scale and historical
+  /* Oldest first; all stamps use the actual sprite, cast scale and sampled
      orientation. No elongated line connects a turn or an orbit relocation. */
   for(unsigned segment=KTRAIL_MAX_SEGMENTS;segment;segment--){
    unsigned back=segment*step;if(back>=t->count)continue;
@@ -423,13 +436,16 @@ static void lightning_sprite(uint32_t fb,int32_t x,int32_t y,unsigned scale,uint
    s->dw*(int32_t)scale/256,s->dh*(int32_t)scale/256,0,0,0,s->crop))return;
  /* The source bolt is sparse and very tall. Partition the existing inverse
     map into disjoint strips, preserving every sampled nonzero pixel exactly. */
- for(unsigned band=0;band<16;band++)if(affine_slice(&part,&base,kit_lightning_spans[band][0],band*4,kit_lightning_spans[band][1],band*4+4))
+ for(unsigned band=0;band<16;band++)if(affine_slice(&part,&base,kit_lightning_spans[band][0],band*4,kit_lightning_spans[band][1],band*4+4)){
+  draw_ops_current++;
   blit_affine((uint32_t)(uintptr_t)(kit_effect_pixels+s->offset/4),fb,&part,tint,0);
+ }
 }
 static void projectile_sprite(uint32_t fb,KProjectile *p){
  int32_t x=p->x-kg.cam_x*KQ,y=p->y-kg.cam_y*KQ;
  if(p->skill==9){const KitSprite *s=&kit_sprites[p->sprite];transformed(fb,kit_atlas+s->offset/4,s->w,s->h,x,y,s->w*KQ,s->h*KQ,affine_angle(p->vx,p->vy),0,0,0xffffffffu,0,AFFINE_CROP(s->x,s->y,s->cw,s->ch));return;}
- const KitSkillVisual *v=&kit_skill_visuals[p->skill];unsigned angle=kit_projectile_angle(p),scale=p->visual_scale;uint32_t tint=0xffffffffu;
+ const KitSkillVisual *v=&kit_skill_visuals[p->skill];unsigned angle=kit_projectile_angle(p),scale=p->visual_scale;
+ uint32_t tint=p->skill==KS_INSIDESCOPE?0xa0ffffffu:0xffffffffu;
  if(p->evolved){if(p->skill==KS_BOUNCING)tint=0xffff8080u;if(p->skill==KS_TONEAREST)tint=0xffff0000u;if(p->skill==KS_CIRCULARMOTION)tint=0xffffff00u;}
  if(p->skill==KS_RANDOM){scale=kit_demo_mode==1?p->visual_scale:256;tint=(p->life*255u/30u)<<24|0xffffffu;
   if(!software&&affine_present&&lightning_slices){lightning_sprite(fb,x,y,scale,tint);return;}}
@@ -452,6 +468,7 @@ static void drop_sprite(uint32_t fb,const KDrop *d){
   if(x+w>W)w=W-x;
   if(y+h>H)h=H-y;
   if(w<=0||h<=0)return;
+ draw_ops_current++;
   Affine a={.u=sx*65536+32768,.v=sy*65536+32768,.du=65536,.dv=0,.ru=0,.rv=65536,
    .x=(uint16_t)x,.y=(uint16_t)y,.w=(uint16_t)w,.h=(uint16_t)h,.tw=s->w,.th=s->h};
   blit_affine((uint32_t)(uintptr_t)(kit_atlas+s->offset/4),fb,&a,0xffffffffu,0);
@@ -497,11 +514,12 @@ static void stage_sample(unsigned idx){
  stage_mk=m; stage_bc=b;
 }
 void draw_world(uint32_t fb,int sw){
+ draw_ops_current=0;
  kit_vis_enemies=kit_vis_shots=kit_vis_drops=0;
  ui_text=0;software=(unsigned)sw||force_software;tile_begin(fb,software);blit_batch_begin();blit_sample();unsigned start=eng_cycles;stage_ep=eng_cycles;unsigned ct=tick();
- /* Cached 256x256 terrain, macro-modulated (v3c) - v3d tile-grouped: the 100x100 packed world
+ /* Cached 256x256 terrain, macro-modulated and tile-grouped: the 100x100 packed world
     map (kit_ground_macro: gain byte + warm byte per 32px world block, derived
-    from art/kit/ground/map_world.png by repack_kit.py) shades each 64px
+    from art/kit/ground/map_world.png) shades each 64px
     world-anchored block through the affine sampler, breaking the 256-tile
     repetition. Ground is laid out as 16 contiguous 64x64 tiles (tile-major);
     the affine texture cache only accepts contiguous <=64x64 sources, so every
@@ -559,7 +577,7 @@ void draw_world(uint32_t fb,int sw){
     else blit_affine_scalars(src,fb,(unsigned)X,(unsigned)Y,(unsigned)bw,(unsigned)bh,
       ((int32_t)ux<<16)+32768,((int32_t)uy<<16)+32768,65536,0,0,65536,
       ((uint32_t)64<<16)|64u,tint,0u);
-    calls_bg++;
+    draw_ops_current++;calls_bg++;
    }
   }
  }
@@ -576,8 +594,8 @@ cpu_terrain+=tick()-ct;ct=tick();
  int32_t depth_origin=(kg.cam_y-65)*KQ;
  uint32_t tc=tick();
  for(unsigned j=0;j<512;j++)counts[j]=0;   /* pass0 histogram is accumulated during culling below */
- for(unsigned i=0;i<KE_MAX;i++){
-  if(!kenemies[i].alive)continue;
+ for(unsigned ai=0;ai<kenemy_active_count;ai++){
+  unsigned i=kenemy_active[ai];
   int32_t ex=kenemies[i].x,ey=kenemies[i].y;
   int x=ex/KQ-kg.cam_x,y=ey/KQ-kg.cam_y;if(x< -64||x>W+64||y< -64||y>H+64)continue;
   if(x>-48&&x<KVIEW_W+48&&y>-48&&y<KVIEW_H+48)kit_vis_enemies++;
@@ -610,12 +628,11 @@ cpu_terrain+=tick()-ct;ct=tick();
  tile_phase(1);ct=tick();stage_sample(1);
  /* Ground effects precede every body: a neighbour's shadow must never paint
     over the player, another enemy, a prop or a pickup in crowded scenes. */
- /* Depth order: measured, moving this before the sort costs more than the
-    engine idle it was meant to fill (the CPU submission then serialises with the
-    ring back-pressure instead of overlapping the sort). */
+ /* Keep depth ordering: submitting before the sort makes CPU command generation
+    serialise with ring back-pressure instead of overlapping the sort. */
  {extern void rr_perf_snap1(void)__attribute__((weak));if(rr_perf_snap1)rr_perf_snap1();}
  unsigned t_marker=tick();
- /* v3e shadow type-grouped: 按敌人类型分组绘制阴影（纹理缓存小槽 28 类轮踢）。
+ /* 按敌人类型分组绘制阴影，减少纹理缓存小槽在 28 类阴影纹理之间的轮换。
     同型内保持深度序；阴影暗叠暗的混合次序变化肉眼不可辨，软硬参考同序。 */
  for(unsigned kt=0;kt<28;kt++)for(unsigned k=0;k<n;k++){
   unsigned i=order[k];
@@ -642,6 +659,15 @@ cpu_terrain+=tick()-ct;ct=tick();
  /* Low-opacity trails stay behind the combatants so silhouettes remain clear. */
  extern uint32_t trail_ticks;unsigned trail_start=tick();trails(fb);trail_ticks+=tick()-trail_start;
  {extern void rr_perf_snap2(void)__attribute__((weak));if(rr_perf_snap2)rr_perf_snap2();}
+ /* 鲜血领域跟随角色，作为半透明背景层在身体之前提交。 */
+ uint32_t field_start=tick();
+ for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive&&kprojectiles[i].skill==KS_INSIDESCOPE){
+  int x=kprojectiles[i].x/KQ-kg.cam_x,y=kprojectiles[i].y/KQ-kg.cam_y;
+  if(x>-96&&x<KVIEW_W+96&&y>-96&&y<KVIEW_H+96){
+   projectile_sprite(fb,&kprojectiles[i]);kit_vis_shots++;calls_copy++;
+  }
+ }
+ cpu_projfx+=tick()-field_start;
  unsigned player_drawn=0;ct=tick();
  unsigned enemy_count_visible=0;
  for(unsigned k=0;k<n;k++){
@@ -659,6 +685,7 @@ cpu_terrain+=tick()-ct;ct=tick();
  if(no_midfence)blit_sample();else blit_fence();cost_enemy+=eng_cycles-start;start=eng_cycles;
  tile_phase(2);ct=tick();
  for(unsigned i=0;i<KP_MAX;i++)if(kprojectiles[i].alive){
+  if(kprojectiles[i].skill==KS_INSIDESCOPE)continue;
   int x=kprojectiles[i].x/KQ-kg.cam_x,y=kprojectiles[i].y/KQ-kg.cam_y;
   if(x>-32&&x<KVIEW_W+32&&y>-32&&y<KVIEW_H+32)kit_vis_shots++;
   projectile_sprite(fb,&kprojectiles[i]);calls_copy++;
@@ -674,6 +701,7 @@ cpu_terrain+=tick()-ct;ct=tick();
  else{f0=tick();blit_batch_end();cpu_fence+=tick()-f0;}
  stage_sample(5);cost_copy+=eng_cycles-start;
  tile_end();
+ render_world_ops=draw_ops_current;
 }
 static void panel(uint32_t fb,int x,int y,int w,int h){rect(fb,x,y,w,h,0xff151b26u);rect(fb,x,y,w,2,0xffb69557u);rect(fb,x,y+h-2,w,2,0xffb69557u);}
 static void label(uint32_t fb,int x,int y,const char *s){draw_text(fb,(unsigned)x,(unsigned)y,s,0xfff2ead9u);}
@@ -691,12 +719,13 @@ __attribute__((section(".text.ddr"))) static void interface(uint32_t fb,unsigned
  char seconds[4]={':',(char)('0'+sec/10%6),(char)('0'+sec%10),0};label(fb,270+(int)digits*8,21,seconds);
  label(fb,121,21,"ENEMY LEVEL");num(fb,189,21,kg.enemy_tier+1);
  if(kg.frame>=kg.endless_start)label(fb,360,21,"ENDLESS");
- label(fb,434,21,"ON SCREEN");num(fb,478,21,elems);
+ label(fb,414,21,"DRAW OPS");num(fb,500,21,elems);
+ if(kit_stress_active&&kg.scene==K_RUN)label(fb,8,25,"X CPU/HW");
  rect(fb,0,40,W,3,0xff283643u);if(kg.xp_need)rect(fb,0,40,(int)((kg.xp<kg.xp_need?kg.xp:kg.xp_need)*W/kg.xp_need),3,0xff65bedau);
  unsigned x=10;for(unsigned i=0;i<9;i++)if(kg.active_level[i]){sprite(fb,kit_attacks[i].icon,(int)x,H-34,0,0);if(kg.evolved[i])rect(fb,(int)x,H-2,32,2,0xffffdf60u);x+=35;}
  x=420;for(unsigned i=0;i<14;i++)if(kg.passive_level[i]){sprite(fb,kit_attributes[i].icon,(int)x,H-34,0,0);x+=35;}
  if(kg.scene==K_MAIN){panel(fb,74,64,492,222);label(fb,232,83,"SURVIVORS ROGUELIKE KIT");label(fb,270,108,"VERSION 1.7");
-  const char *items[]={"START RUN","POWER UPS","SELECT STAGE"};for(unsigned i=0;i<3;i++){int y=147+(int)i*36;if(i==kg.selection)rect(fb,196,y-7,250,26,0xff354356u);label(fb,218,y,items[i]);}
+  const char *items[]={"START RUN","POWER UPS","SELECT STAGE","STRESS TEST"};for(unsigned i=0;i<4;i++){int y=137+(int)i*32;if(i==kg.selection)rect(fb,196,y-7,250,26,0xff354356u);label(fb,218,y,items[i]);}
   label(fb,110,304,"WASD/STICK SELECT   F/A CONFIRM   Q/START BACK TO HUB");
  }else if(kg.scene==K_CHARACTER){panel(fb,28,53,584,251);label(fb,192,67,"SELECT CHARACTER");
   for(unsigned i=0;i<3;i++){int cx=45+(int)i*192;if(i==kg.selection)rect(fb,cx,90,168,194,0xff354356u);sprite(fb,kit_players[i].portrait,cx+52,98,0,0);label(fb,cx+35,205,kit_players[i].name);sprite(fb,kit_attacks[kit_players[i].skill].icon,cx+68,226,0,0);
@@ -728,6 +757,8 @@ void draw_hud(uint32_t fb,uint32_t hf,uint32_t sf,uint32_t mode,uint32_t elems){
  sync_cache();ui_text=1;blit_batch_begin();interface(fb,hf,sf,mode,elems);
  if(kg.scene==K_RUN)for(unsigned i=0;i<KFX_MAX;i++)if(keffects[i].life&&keffects[i].sprite==0xffff){int x=keffects[i].x/KQ-kg.cam_x,y=keffects[i].y/KQ-kg.cam_y-20;if(x>=0&&x<W-36&&y>=40&&y<H-35)num(fb,x,y,keffects[i].value);}
  blit_batch_end();ui_text=0;
+ render_draw_ops=draw_ops_current;
+ render_hud_ops=draw_ops_current-render_world_ops;
 }
 /* Full-frame golden comparison, including every visible object, clipping,
    overlapping alpha and UI. Diagnostic only: simulation is frozen by the caller. */

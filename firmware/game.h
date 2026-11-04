@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "soc.h"
 #include "memory.h"
-#include "trig.h"       /* generated sin/cos table (no libm, RV32IM has no FPU) */
+#include "trig.h"       /* generated sin/cos table for the integer gameplay path */
 #include "kit/runtime.h"
 #include "affine.h"
 
@@ -110,7 +110,7 @@ void blit_sample(void);
 void blit_queue_init(void);
 void blit_batch_begin(void);
 void blit_batch_end(void);
-void ring_toggle(void);          /* runtime A/B: DDR command ring vs per-cmd APB */
+void ring_toggle(void);          /* runtime selection: DDR command ring vs per-command APB */
 
 /* --- render.c --- */
 extern uint32_t gpu_text,lightning_slices,gem_cache;

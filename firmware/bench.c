@@ -2,9 +2,9 @@
 
    Two modes, both reachable from the launcher (menu/START pressed three times):
      scan  - fixed sweeps over the parameters that matter, one machine-readable
-             "BM ..." line per point. scripts/bench_analyze.py turns them into
-             px/cycle, ns/descriptor and the CPU-vs-engine crossover table.
-     live  - split screen A/B. Identical work on both halves, one half done by
+      "BM ..." line per point. Host tooling can turn them into
+      px/cycle, ns/descriptor and the CPU-vs-engine crossover table.
+     live  - split-screen comparison. Identical work on both halves, one half done by
              the CPU into DDR and one by the engine, timed separately, so the
              eye and the counters agree.
 
@@ -19,14 +19,13 @@
      - BM_WARMUP runs are discarded, then BM_REPS are recorded; min/median/max
        are printed so a noisy point is visible instead of averaged away.
 
-   Memory: src textures sit in the 0x4D8000..0x520000 hole (9 x 16 KiB = 144 KiB)
-   and the destination is FB1, which the scanout is not showing while the bench
-   owns the screen. Both are inside the engine's DMA aperture, so nothing here
-   needs a wider window, and the bench uploads nothing that another game keeps. */
+   Memory: nine 16 KiB source textures start at BM_TEX (0x007C2000), immediately
+   below the 0x00800000 application image, and the destination is FB2 while the
+   bench owns the screen. Both are inside the engine's DMA aperture. */
 #include "game.h"
 #include "gc_common.h"
 
-/* hw.c: raw ring slot reservation, exported for the stream sprite feeder. */
+/* hw.c: raw ring slot reservation, exported for the hardware sprite feeder. */
 extern uint32_t *blit_ring_slot_raw(void);
 
 #define BM_REPS     9
@@ -182,7 +181,7 @@ static void bm_hw_affine(uint32_t tex, uint32_t x, uint32_t y) {
    single-shot measurement it is not, and it produced impossible numbers
    (8.5 us to shade 57 600 pixels).
 
-   Blit_dma reports one completion per command for op 1..4 (the op9 sprite path
+   The blit engine reports one completion per command for op 1..4 (the op9 sprite path
    is the only amplifier, and this benchmark does not use it), so waiting for
    the completed counter (0x64) to advance by exactly the number of commands is
    an unambiguous "the engine really finished" condition. */
@@ -355,8 +354,8 @@ static void bm_sweep_looponly(void) {
 }
 
 /* Bookkeeping probe: reproduce what ring_commit() does per descriptor, without
-   the engine or the ring buffer, to see how much of the 2.64 us is the
-   read-modify-write on the ring counters.
+   the engine or the ring buffer, to isolate the cost of the ring-counter
+   read-modify-write.
 
    The counters (r_submitted, r_reclaimed, r_cleaned, r_base) live in on-chip
    .bss, deliberately, so they survive the periodic whole-D-cache flush. That
@@ -373,7 +372,8 @@ static uint32_t bm_book_probe(uint32_t n, int do_counters, int do_publish) {
       if ((bm_bk_a & 63u) == 0u) {             /* publish every 64 */
         if (do_publish) {
           bm_bk_c = bm_bk_a;                   /* r_cleaned = r_submitted */
-          /* the real path also does sync_cache() here; measured separately */
+          /* The real path also calls sync_cache() here; it is timed by the
+             publish probe. */
         }
       }
       bm_bk_b = bm_bk_b;                       /* r_reclaimed touch */
@@ -450,10 +450,10 @@ static void bm_sweep_bookkeeping(void) {
    tick delta. No engine involvement, no ring bookkeeping - this isolates the
    memory system's reaction to the write pattern.
 
-   Purpose: test the cache-aliasing hypothesis. The real ring uses a 4 KiB
-   stride inside a 4 KiB 1-way D-cache, so every slot maps to the same sets.
-   By timing the same writes at several strides we can see whether that
-   pattern is actually paying a miss+writeback per descriptor. */
+   Purpose: measure the cache effect of the ring layout. The real ring uses a
+   4 KiB stride inside a 4 KiB 1-way D-cache, so every slot maps to the same
+   sets. Timing the same writes at several strides exposes the cost of that
+   address pattern. */
 static uint32_t bm_store_probe(uint32_t base, uint32_t stride, uint32_t n, uint32_t phase) {
   uint32_t t0 = tick();
   for (uint32_t i = 0; i < n; i++) {
@@ -655,7 +655,7 @@ static void bm_make_textures(void) {
   barrier();
 }
 
-/* ------------------------------------------------------------- live A/B mode
+/* ---------------------------------------------------- live comparison mode
 
    Screen layout (640x360 buffer):
 
@@ -683,11 +683,10 @@ static void bm_make_textures(void) {
 #define BM_PLAY_H    (H - BM_HUD_H - BM_FOOT_H - BM_STRIP_H)
 #define BM_MAX_BLOCKS 2048
 
-/* One 8-byte record per random block. Four separate uint32 arrays were all
-   4 KiB-aligned, so the 4 KiB/1-way D-cache mapped them to the same set: every
-   descriptor load evicted the previous array's line (measured 6.6 us/descriptor
-   in the 2048-random SUB path). Packing x,y,w,h into one sequential record lets
-   one cache line cover four blocks. */
+/* One 8-byte record per random block. Four separate aligned uint32 arrays map
+   to the same D-cache sets, so descriptor loading can evict the line from the
+   prior access. Packing x,y,w,h into one sequential record lets one cache line
+   cover four blocks. */
 typedef BlitRect BmRect;
 
 typedef struct {
@@ -1266,11 +1265,11 @@ static void bm_live_draw_hud(uint32_t fb) {
   bm_hw_drain(ui_done, blit_cmds - ui_cmds);
 }
 
-/* M8: ring back-pressure. With a shallow software ring the producer must wait
+/* Ring back-pressure. With a shallow software ring the producer must wait
    for the fetcher before every descriptor, so this measures the cost of a slot
    wait that actually happens. Depth and publish are lowered together: if
    publish > depth the tail is never raised for a full round and ring_slot()
-   blocks forever (the deadlock recorded in AGENTS.md). */
+   blocks forever when the publish window exceeds the ring depth. */
 static void bm_probe_backpressure(void) {
   extern uint32_t ring_sw_slots, ring_publish;
   static const uint32_t depths[] = { 4u, 8u, 16u, 64u };
@@ -1330,13 +1329,10 @@ static void bm_probe_backpressure(void) {
   blit_fence();
 }
 
-/* Narrow-width cost: Kit's command histogram (measured, per frame) is
-      <=8:44  9-16:53  17-32:1  33-64:14  65-128:2  >=129:6
-   i.e. 76% of its commands are 16 px wide or narrower. The q_shape/q_rows
-   sweeps only covered widths >= 32, so this probe fills the gap: same sprite
-   size at several widths, enough repetitions that the per-command cost is
-   measured by differencing two counts (n=1 vs n=64) rather than by relying on
-   single-command timing noise. */
+/* Narrow-width cost: Kit's command mix contains many sprites 16 px wide or
+   narrower, while the shape/row sweeps focus on wider rectangles. This probe
+   uses the same sprite size at several widths and differences n=1 against n=64
+   so per-command cost is not derived from a single timing sample. */
 static void bm_probe_narrow(void) {
   static const uint16_t dims[][3] = {
     /* w, h, count */
@@ -1494,10 +1490,10 @@ static void bm_probe_rows(void) {
 }
 
 /* ============================ P-series probes ============================
-   Closes the questions the M-series left open. Each block states the question,
-   the probe that answers it, and what result would falsify the current guess. */
+   Additional submission, engine and memory measurements for comparing the
+   corresponding implementation paths. */
 
-/* P9/P2: zero-command baseline. A batch with no commands still runs
+/* Zero-command baseline. A batch with no commands still runs
    blit_batch_begin/end, so its cost is the floor every measurement contains.
    It also gives the fixed part of ring_commit (the publish check runs even at
    n=0? no - n=0 means no commit calls at all, so this is the pure wrapper). */
@@ -1518,7 +1514,7 @@ static void bm_p_zero(void) {
   uart_service();
 }
 
-/* P2: ring_slot() + the 11 descriptor stores, WITHOUT ring_commit. This reuses
+/* ring_slot() + the 11 descriptor stores, WITHOUT ring_commit. This reuses
    the same slot repeatedly (r_submitted never advances), which is harmless for
    timing and is the only way to separate "reserve + store" from "commit".
    full blit() = 264 cyc/item. If (this) is close to 264, ring_commit is cheap
@@ -1546,8 +1542,8 @@ static void bm_p_emit_nocommit(void) {
   uart_service();
 }
 
-/* P4: sp_flush weak-call cost. ring_slot() calls it unconditionally through a
-   weak reference. The stock build links an empty body, so this measures what an
+/* sp_flush weak-call cost. ring_slot() calls it unconditionally through a
+  weak reference. The default firmware links an empty body, so this measures what an
    unconditional call into DDR code costs on this core. */
 static void bm_p_spflush(void) {
   extern void sp_flush(void) __attribute__((weak));
@@ -1567,7 +1563,7 @@ static void bm_p_spflush(void) {
   uart_service();
 }
 
-/* P1: eng-vs-wall consistency. The M-series printed one case where the engine
+/* Engine-vs-wall consistency. The probe suite printed one case where the engine
    busy total exceeded the wall time for the same batch, which is physically
    impossible. Re-run a single big COPY and print wall min/med/max AND the engine
    delta per repetition, so the two are compared on the same basis.
@@ -1614,7 +1610,7 @@ static void bm_p_engcheck(void) {
   }
 }
 
-/* P3: row-width mechanism. Same pixel count, same descriptor count, only the
+/* Row-width mechanism. Same pixel count, same descriptor count, only the
    row width changes. If the cost is per-row AXI overhead, time must scale with
    the NUMBER OF ROWS; if it scales with pixels alone it does not. The fit below
    is printed raw so the mechanism can be checked arithmetically.
@@ -1685,7 +1681,7 @@ static void bm_p_rowwidth2(void) {
   }
 }
 
-/* P6: does merging small sprites into wide strips actually help? Same total
+/* Does merging small sprites into wide strips actually help? Same total
    pixels (16384), same op, only the decomposition changes:
      64 x 16x16   (a Kit-like enemy pass)
       4 x 64x64
@@ -1759,11 +1755,10 @@ static void bm_p_merge(void) {
   }
 }
 
-/* ============================ M-series probes ============================
-   One probe per open question. Every number printed below is measured on this
-   board; nothing here is derived from a model. */
+/* =========================== Performance probes ==========================
+   Instruction, store, synchronization and descriptor-shape measurements. */
 
-/* M1/M3: instruction-count calibration plus 11-vs-20 store comparison.
+/* Instruction-count calibration plus 11-vs-20 store comparison.
    `k_cpi` runs a fixed, unrolled body of 10 independent adds so the cycles per
    instruction of this core can be established; the store probes are then
    interpretable as "N instructions" rather than "some memory magic". */
@@ -1811,11 +1806,8 @@ static uint32_t bm_store20(uint32_t base, uint32_t stride, uint32_t n, uint32_t 
 
 static void bm_probe_st20(void) {
   uint32_t samples[BM_REPS];
-  /* 64 slots x 1 KiB stays inside the 9 x 16 KiB texture scratch. Using the
-     old 4 KiB stride put slot 63 at BM_TEX+0x3F000 = 0x801000, i.e. four bytes
-     past the DMA window, and overwrote the application image with descriptor
-     data. That surfaced as an illegal-instruction trap the next time the
-     clobbered function ran. */
+  /* 64 slots x 1 KiB stays inside the 9 x 16 KiB texture scratch and below the
+     0x00800000 application image. */
   (void)bm_store20(BM_TEX, 1024u, 64u, 0u);       /* warm */
   for (unsigned r = 0; r < BM_REPS; r++)
     samples[r] = bm_store20(BM_TEX, 1024u, 240u, (uint32_t)r);
@@ -1827,7 +1819,7 @@ static void bm_probe_st20(void) {
   uart_service();
 }
 
-/* M7: whole-D-cache flush cost, standalone. */
+/* Whole-D-cache flush cost, standalone. */
 static void bm_probe_sync(void) {
   uint32_t samples[BM_REPS];
   for (unsigned r = 0; r < BM_REPS; r++) {
@@ -1857,7 +1849,7 @@ static void bm_probe_sync(void) {
   uart_service();
 }
 
-/* M4b: same pixel count, same descriptor count, different row width.
+/* Same pixel count, same descriptor count, different row width.
    8 descriptors x 2048 px each, issued through the normal ring path.
    If engine time tracks bytes-per-row (burst size) rather than pixels, the
    narrow shapes must be slower. */
@@ -1910,7 +1902,7 @@ static void bm_probe_rowwidth(void) {
   }
 }
 
-/* M5: the live scene's picture cost, with the SAME pixel count but a different
+/* The live scene's picture cost, with the SAME pixel count but a different
    number of descriptors. 10 tiles of 64x64 = 40960 px; one 320x128 copy is also
    40960 px. If per-descriptor overhead dominates, the 10-tile form is slower by
    the same margin measured in d_copy; if bandwidth dominates, both are equal. */
@@ -1936,7 +1928,7 @@ static void bm_probe_picture(void) {
       } else {
         uint32_t rh = h / n; if (!rh) rh = 1;
         for (uint32_t s = 0; s < n; s++)
-          /* ss must be >= w*4 (blit_dma CHECK). The source window is just
+          /* ss must be >= w*4 (blit engine CHECK). The source window is just
              scratch for timing, so a per-case stride is fine. */
           blit(OP_COPY, BM_TEX, BM_DST + s * rh * STRIDE, w, rh, w * 4u, STRIDE, 0, 0, 0);
       }
@@ -1955,7 +1947,7 @@ static void bm_probe_picture(void) {
       } else {
         uint32_t rh = h / n; if (!rh) rh = 1;
         for (uint32_t s = 0; s < n; s++)
-          /* ss must be >= w*4 (blit_dma CHECK). The source window is just
+          /* ss must be >= w*4 (blit engine CHECK). The source window is just
              scratch for timing, so a per-case stride is fine. */
           blit(OP_COPY, BM_TEX, BM_DST + s * rh * STRIDE, w, rh, w * 4u, STRIDE, 0, 0, 0);
       }
@@ -2047,8 +2039,8 @@ static void bm_sweep_demo(void) {
     uint32_t fl0 = ring_flushes, st0 = ring_stalls;
     for (unsigned r = 0; r < BM_REPS; r++) {
       blit_fence();   /* untimed: drain the previous repetition */
-      /* Drain outside the timed region: the previous repetition's tail must not
-         be charged to this one (measured: it shifted components by 158us). */
+      /* Drain outside the timed region so the previous repetition's tail is
+         not charged to this one. */
       blit_fence();
       uint32_t done_before = B(0x64);
       uint32_t cmd_before = blit_cmds;

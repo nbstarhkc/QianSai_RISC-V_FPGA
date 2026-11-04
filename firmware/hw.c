@@ -46,25 +46,20 @@ void puts_(const char *s) { while(*s) putc_(*s++); }
 void hex(uint32_t v) { for(int n=28;n>=0;n-=4) putc_("0123456789abcdef"[(v>>n)&15]); }
 void report(const char *s,uint32_t v) { puts_(s); hex(v); puts_("\r\n"); }
 __attribute__((section(".text.ddr"))) void fail(uint32_t code) { tx_async=0; uart_drain(); M(0)=0xdead0000u|code; report("FAIL=",code); for(;;) {} }
-/* PC verification link: 'P' streams the presented frame as 160x120 RGB332.
-   The host reassembles it (scaled x4) into a BMP so the image can be inspected. */
-/* PC verification link: stream the presented framebuffer at NATIVE resolution
+/* Frame-dump link: stream the presented framebuffer at native resolution
    as RGB332, one band of BAND rows per record. The CPU is blocked here for the
    whole transfer, and the engine only ever draws into the other buffer, so the
    front buffer is a stable, tear-free snapshot. Banding keeps a single dropped
    UART byte from costing more than one band (each record carries its own sum):
      "FRM2" W(2) H(2) band(1) nbands(1) band_h(2) <w*band_h bytes> sum(8 hex) CRLF
-   Full 640x360 at 230400 baud is ~10 s; the host stitches the bands. This is a
-   VERIFICATION tool ('P'), not a live view - normal play runs on the HDMI monitor
-   and needs no image uplink at all. */
+   The host stitches the bands. This is a frame-capture feature ('P'), not a
+   live view; normal play uses the HDMI monitor only. */
 #define GRAB_BAND 72u
 __attribute__((section(".text.ddr"))) void send_frame(void) {
  uint32_t front=V(0x10);
- /* CRITICAL: the CPU reads the framebuffer through its D-cache while the engine
-    writes DDR directly, so without this flush the CPU returns STALE cached lines
-    and the dumped frame looks clean even when DDR holds the artifact. A board
-    probe proved it: the CPU kept reading its own earlier value after the engine
-    overwrote the same word. Flush/invalidate before reading DDR. */
+ /* The CPU reads the framebuffer through its D-cache while the engine writes
+    DDR directly. Flush/invalidate before reading DDR so the dump observes
+    engine-written pixels rather than stale cache lines. */
  sync_cache(); barrier();
  /* Audit the SAME frame we are about to stream, before the CPU touches anything
     else, so the reported pixel coordinates and the dumped image agree. */
@@ -107,7 +102,7 @@ uint32_t no_midfence=1;         /* 1: non-blocking phase samples keep the 16-dee
 uint32_t write_pipe2;           /* WRP2: two outstanding non-fill write bursts */
 uint32_t dual_sample;           /* flag13: affine sampler issues two pixels per clock */
 uint32_t bg_eager;             /* flag14: bg read issued at row alloc (eager) */
-static uint32_t cfg_shadow[37] KDDR,cfg_valid[2] KDDR;   /* legacy APB cfg path only; ring DMA bypasses it */
+static uint32_t cfg_shadow[37] KDDR,cfg_valid[2] KDDR;   /* direct APB config shadow; ring DMA bypasses it */
 static uint32_t affine_dirty;
 /* Call after fenced CPU texture uploads. Reloading any affine texture clears
  * every hardware cache tag, including sources reused by another game. */
@@ -116,12 +111,12 @@ __attribute__((section(".text.ddr"))) void blit_textures_changed(void){affine_di
    continuous circular DMA: software programs 0xb0=base once and raises the
    absolute producer tail (0xb4) after cleaning; hardware wraps over SLOTS and
    drains itself with no per-batch kick/join. SLOTS must be a power of two and
-   match RING_SLOTS_HW in blit_queue.v.
-   Sparse layout: each slot occupies a full 4 KiB page (only the first 80 B used)
-   so all 16 slots alias the SAME sets of the 4 KiB 1-way D-cache; the streaming
-   ring then costs just 5 cache lines instead of evicting the game working set.
-   The hardware computes slot addresses as base + slot*4096. */
-/* Depth matches RING_SLOTS_HW in blit_queue.v. 64 sparse slots keep the CPU
+   match RING_SLOTS_HW in the selected RTL queue implementation.
+   Sparse layout: each slot occupies a full 4 KiB page (only the first 80 B used),
+   so all 64 slots alias the same small set of 4 KiB 1-way D-cache lines. The
+   streaming ring stays local instead of evicting the game working set. Hardware
+   computes slot addresses as base + slot*4096. */
+/* Depth matches RING_SLOTS_HW in both queue implementations. 64 sparse slots keep the CPU
    from blocking on the engine during command-heavy scenes (rRootage); the
    array is NOLOAD and lives in the 5 MiB DDR window with the application. */
 #define RING_SLOTS 64u                 /* mask = SLOTS-1; matches RING_SLOTS_HW */
@@ -129,17 +124,15 @@ __attribute__((section(".text.ddr"))) void blit_textures_changed(void){affine_di
    only makes the CPU stall sooner, which is a safe way to measure how much the
    remaining ring wait costs before paying for a deeper ring in RTL. */
 uint32_t ring_sw_slots=RING_SLOTS;
-/* How many commands are batched before the tail is published to the fetcher.
-   This used to equal the ring size (64), which meant the engine stayed idle
-   until the CPU had produced a whole ring - about 2.5 ms of the frame - and it
-   also deadlocked any software limit below the ring size. Publishing every 16
-   commands costs one extra whole-cache flush per batch (~1.3 us measured). */
-uint32_t ring_publish=64u;  /* 1 flush/64 cmds; 16 was 4x more full-cache writebacks on explosion frames */
+/* Maximum commands between tail publications. The default publishes one full
+   64-slot round; lower diagnostic values trade more whole-cache flushes for
+   earlier visibility to the fetcher. Values are clamped to RING_SLOTS. */
+uint32_t ring_publish=64u;  /* one whole-cache publish per 64 commands by default */
 static uint32_t ring_buf[RING_SLOTS][1024]
  __attribute__((section(".ddr_bss"),aligned(4096)));
 /* Ring bookkeeping and the command counter are read-modify-written once per
    submitted command, so they live in on-chip .bss rather than .ddr_bss: the
-   ring publishes a whole-D-cache flush every RING_SLOTS commands, and a dirty
+   ring publishes a whole-D-cache flush every publication batch, and a dirty
    DDR line here was written back and then re-fetched from DDR every round.
    blit_queue_init/ring_toggle set them (nothing relies on a static value). */
 static uint32_t ring_present,ring_on;
@@ -148,12 +141,12 @@ static uint32_t r_reclaimed;  /* abs completed (rel r_base) */
 static uint32_t r_cleaned;    /* abs cleaned+pushed tail */
 static uint32_t r_base;
 static void ring_flush_all(void);     /* forward: used by blit_fence above */
-extern void sp_flush(void) __attribute__((weak));  /* op9 组收口；stock 链接=0 */
+extern void sp_flush(void) __attribute__((weak));  /* op9 组收口；默认固件为空操作 */
 /* Command count only (no per-command timing: mtime reads perturbed the hot
    submit path by several ms). */
 uint32_t blit_cmds;
 /* Diagnostics: how often the ring publishes a whole-D-cache flush, and how
-   often a producer stalls because all 16 slots were still executing. */
+   often a producer stalls because all 64 slots were still executing. */
 uint32_t ring_flushes,ring_stalls;
 uint32_t ring_flush_ticks;   /* CLINT ticks spent in the whole-D-cache publish */
 static void config(unsigned address,uint32_t value){
@@ -206,7 +199,7 @@ __attribute__((section(".text.ddr"))) void blit_queue_init(void) {
  /* Flag13 is ignored by older bitstreams, so enabling it unconditionally is
     backward compatible: a bit without the dual sampler behaves as before. */
  dual_sample=1;
- bg_eager=0;   /* 默认关：竞态已闭环但实测净损 ~1.6%（白读>重叠收益）；数字键 4 实验用 */
+ bg_eager=0;   /* 默认关闭；数字键 4 可切换 eager 背景读进行对比。 */
  row_pipeline=B(0x9c)==0x50495034u;
  affine_present=B(0x4c)==0x41464631u;affine_dirty=1;cfg_valid[0]=cfg_valid[1]=0;
  queue_present=B(0x50)==0x51424c31u;
@@ -237,9 +230,8 @@ void blit_batch_end(void){blit_fence();queue_batch=0;}
 
 /* ============================ DDR command ring ============================
    The Sapphire CPU exposes the blit engine over a single non-bursting APB slave,
-   so the old path paid ~10 register stores plus a doorbell (and a status read)
-   per command - roughly 1432 cycles just to submit one, which on its own capped
-   the frame rate near 34 FPS while the engine can sustain ~53. When the hardware
+   so issuing every descriptor through that path needs many register stores plus
+   a doorbell and status read. When the hardware
    exposes a command FETCH unit (signature "FET1" at 0xbc), the firmware instead
    lays each 20-word (80-byte) descriptor contiguously in cached DDR, then sends
    one doorbell per batch; a dedicated 128-bit AXI read master bursts them into
@@ -251,10 +243,9 @@ void blit_batch_end(void){blit_fence();queue_batch=0;}
 /* This core only implements the whole-D-cache flush custom instruction
    (0x500f with rs1=0); the addressed-line variant is NOT decoded in the netlist,
    so there is no cheap per-descriptor clean. The sparse ring makes the whole-cache
-   flush cheap anyway: the descriptors alias 5 cache lines and the game working set
-   owns the other ~96%, so writeback/invalidate touches little ring data and the
-   hot state is reloaded from a small, non-conflicting set of lines. */
-/* Reserve the next slot, applying back-pressure against the 16-slot ring. A slot
+   flush cheap anyway: descriptors alias a small cache-line set, so the
+   publication flush mainly touches the small ring working set. */
+/* Reserve the next slot, applying back-pressure against the 64-slot ring. A slot
    is reusable only once the engine has completed the command, so a descriptor is
    never overwritten while in flight. This wait overlaps engine execution. */
 __attribute__((section(".text.ddr")))
@@ -265,11 +256,9 @@ static uint32_t* ring_slot(void){
  if(r_submitted-r_reclaimed >= limit){
   uint32_t t=tick();
   ring_stalls++;
-  /* The readable progress counter is the only value that must be polled
-     tightly; a peripheral read costs ~16 cycles idle but becomes very
-     expensive while the engine is saturating DDR (measured on rRootage:
-     two reader accesses plus a timer read per spin dominated the stall).
-     Keep the fault and timeout checks, but sample them every 8th spin. */
+  /* Poll the progress counter tightly. Fault and timeout reads are relatively
+     expensive while the engine is saturating DDR, so sample them every eighth
+     spin. */
   uint32_t spins=0;
   while(r_submitted-r_reclaimed >= limit){
    uint32_t done=B(0xb8);
@@ -283,9 +272,9 @@ static uint32_t* ring_slot(void){
  }
  return &ring_buf[r_submitted & (RING_SLOTS-1u)][0];
 }
-/* Finish one descriptor. Once a full round of 16 is built, write D-cache back to
-   DDR (the sparse slots alias only 5 lines) and publish the absolute tail; the
-   continuous fetcher drains those 16 while the CPU builds the next round. */
+/* Finish one descriptor. Once the configured publication batch is built, write
+   D-cache back to DDR (sparse slots alias a small line set) and publish the
+   absolute tail; the fetcher drains that batch while the CPU builds the next. */
 #ifdef RR_FRAME_TRACE
 uint32_t rr_trace_first,rr_trace_last,rr_trace_done,rr_trace_present;
 #endif
@@ -309,7 +298,7 @@ static void ring_commit(void){
 uint32_t* blit_ring_slot_raw(void){ return ring_slot(); }
 void blit_ring_commit_raw(void){ ring_commit(); }
 /* Frame fence: the tail is already current; wait for the engine to finish every
-   command produced this frame (matches the legacy APB blit_fence ordering). */
+   command produced this frame, preserving direct-APB completion ordering. */
 __attribute__((section(".text.ddr")))
 static void ring_flush_all(void){
  if(sp_flush)sp_flush();
@@ -322,10 +311,9 @@ static void ring_flush_all(void){
  if(!rr_trace_last)rr_trace_last=tick();
 #endif
  uint32_t target=r_base+r_submitted,t=tick();
- /* Queue-idle is NOT completion: the DDR fetcher can still have the tail in
-    flight. Wait for the completion counter too, otherwise present() may flip a
-    buffer while its last descriptors are still being written (measured: 92/60
-    frames on launch, 4/1380 in combat before this fix). */
+  /* Queue-idle is NOT completion: the DDR fetcher can still have the tail in
+     flight. Wait for the completion counter too, otherwise present() may flip a
+     buffer while its last descriptors are still being written. */
  while((B(0x58)&0x11fu) || (int32_t)(B(0x64)-target)<0){
   if(B(0x58)&0x200u) fail(0x200u|B(0x68));
   if(tick()-t>200000000u){
@@ -345,9 +333,9 @@ static void ring_flush_all(void){
 __attribute__((section(".text.ddr")))
 /* Fill/copy/blend descriptors only differ from affine ones in the first eleven
    words: words 11..19 land in the DMA's 0x70..0x90 registers (texture size, u/v,
-   du/dv, ru/rv, tint, add), and blit_dma reads those only when cfg_op==4. Leaving
-   stale values there is harmless for op 1..3, so writing the nine words is pure
-   submit cost (measured -7.1% for a 240-command batch). */
+   du/dv, ru/rv, tint, add), and blit_engine reads those only when cfg_op==4. Leaving
+   stale values there is harmless for op 1..3, so non-affine descriptors omit
+   those nine words to reduce submit cost. */
 static void ring_emit_blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
                            uint32_t ss,uint32_t ds,uint32_t color,uint32_t key,uint32_t flags){
  uint32_t* s=ring_slot();
@@ -424,7 +412,7 @@ void blit(uint32_t op,uint32_t src,uint32_t dst,uint32_t w,uint32_t h,
  }
  eng_cycles+=B(0x2c);
 }
-/* Tile blits go through render.c's draw_tile, which crops to each tile's measured
+/* Tile blits go through render.c's draw_tile, which crops to each tile's
    ink box, so there is no "draw a whole tile" helper left to expose here. */
 void fill_rect(uint32_t fb,uint32_t x,uint32_t y,uint32_t w,uint32_t h,uint32_t c) {
  blit(OP_FILL,TILES,fb+y*STRIDE+x*4,w,h,4,STRIDE,c,0,0);

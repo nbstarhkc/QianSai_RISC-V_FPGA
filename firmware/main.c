@@ -4,7 +4,7 @@
    engine/UART services in hw.c.
 
    The CPU only runs the game logic and posts commands; every visible pixel is moved
-   by the engine. Pressing 's' switches to a pure-software renderer for a live FPS
+   by the engine. Pressing 't' switches to a pure-software renderer for a live FPS
    compare, and 'P' (host tool) dumps the presented frame over UART for inspection. */
 #include "game.h"
 #include "tile.h"
@@ -24,9 +24,9 @@ extern uint32_t diag_enemy_marker_us,diag_enemy_render_us,diag_enemy_visible_sum
 extern uint32_t kit_probe_cycles[8];
 extern uint32_t kit_hit_calls,kit_hit_cells,kit_hit_checks;
 extern uint32_t vector_accel;
-extern unsigned kit_siege_kills,kit_siege_spawns,kit_siege_refill_off;
+extern uint32_t render_draw_ops,render_world_ops,render_hud_ops;
 
-/* stock 链接的 sp_flush 弱兜底（无喂入器=空操作；SOA 强定义覆盖） */
+/* 弱兜底：没有精灵喂入器时为空操作，可由可选喂入器提供强定义覆盖。 */
 void sp_flush(void) __attribute__((weak));
 __attribute__((weak)) void sp_flush(void) {}
 /* Boot + engine self-test + asset upload. Returns the first back buffer the
@@ -70,11 +70,10 @@ static uint32_t boot_init(void) {
     CPU can verify, and dumps the first words so a lane placement error is
     visible rather than merely "bad". */
  {
-  /* Scratch MUST live clear of the tile atlas. The atlas ends at 0x00312000 (the
-     64x64 boss is the last entry: TILE_BOSS 0x30E000 + 16 KiB), so the old
-     0x310000/0x311000 pair sat INSIDE the boss tile and the self-test overwrote the
-     boss's lower half at every boot. 0x320000/0x330000 are past the atlas and still
-     inside the engine's DMA window (0x100000..0x3FFFFF). */
+  /* Scratch MUST live clear of the tile atlas. The atlas ends at 0x00312000
+     (the 64x64 boss is the last entry: TILE_BOSS 0x30E000 + 16 KiB).
+     0x320000/0x330000 are past the atlas and inside the engine's DMA window
+     (0x100000..0x7FFFFF). */
   #define ST_SRC 0x00320000u
   #define ST_DST 0x00321000u
   for(uint32_t i=0;i<24u;i++) REG(ST_SRC+i*4u)=0xff000000u|(i<<16)|(i<<8)|i;
@@ -98,18 +97,11 @@ static uint32_t boot_init(void) {
   bad=0; for(uint32_t i=0;i<24u;i++) if(REG(ST_DST+i*4u)!=0xff112233u) bad++;
   report("ST fill24 bad=",bad);
 
-  /* CACHE-COHERENCE PROBE. Every UART-based diagnosis in this project reads the
-     framebuffer with the CPU, and the CPU reads through its D-cache while the engine
-     writes DDR directly, so a cached line hides the engine's write. The probe reads
-     the SAME address twice on purpose, bracketing the engine's write:
-       stale  = read with no flush after the engine wrote. This line is already in the
-                D-cache from the read above, so it keeps returning the CPU's old value -
-                measured on board as ff112233 where DDR holds ff445566. This is the
-                hazard, reproduced.
-       fresh  = the same read again, after sync_cache(). Now it sees ff445566, which is
-                what proves the engine's write landed in DDR and that a flush is what
-                makes a CPU read truthful. send_frame() does exactly this before every
-                dump, and without it every "the framebuffer is clean" result was junk. */
+  /* Cache-coherence self-test. The CPU reads through its D-cache while the
+     engine writes DDR directly, so a cached line can hide the engine's write.
+     Read the same address before and after sync_cache(): the first value may
+     come from cache, while the second must observe the engine-written DDR
+     value. send_frame() performs the same flush before every dump. */
   {
    volatile uint32_t *p=(volatile uint32_t *)(uintptr_t)(FB0+400u*STRIDE+400u*4u);
    *p=0xff112233u; sync_cache(); barrier();
@@ -124,8 +116,8 @@ static uint32_t boot_init(void) {
    report("ST cache_fresh=",fresh);     /* ff445566 = reads reach DDR after a flush */
   }
 
-  /* Right-edge test for the reported "black vertical bar beside a sprite".
-     Draw a 32x32 solid block at four x offsets (one per byte lane) and verify
+  /* Right-edge test. Draw a 32x32 solid block at four x offsets (one per byte
+     lane) and verify
      BOTH that all 1024 pixels took the colour AND that the column immediately to
      the right was left untouched. An extra-column or lane slip shows up here even
      though it would stay invisible in the word-aligned copy test above. */
@@ -147,9 +139,9 @@ static uint32_t boot_init(void) {
    report("ST edge worst=",worst);          /* want 0 */
    report("ST edge extra=",extra);          /* want 0: nothing right of the block */
 
-   /* Same sweep for the BLEND path, which is what the enemies use and which the
-      photo shows misbehaving: blend reads the destination background first, so a
-      background-read or lane error can surface here even when fill/copy are clean. */
+   /* Same sweep for the BLEND path used by enemies. Blend reads the destination
+      background first, so a background-read or lane error can surface here even
+      when fill/copy are clean. */
    uint32_t bw=0, be=0;
    for(uint32_t t=0;t<4u;t++) {
     uint32_t ox=200u+t, oy=200u;
@@ -219,18 +211,18 @@ static uint32_t boot_init(void) {
  fill_rect(FB0,0,0,W,H,BGCOL); fill_rect(FB1,0,0,W,H,BGCOL);
  puts_("GAME CENTER: A/D select, F launch, Q back\r\n");
  report("elements=",(uint32_t)(MAX_ENEMY+MAX_BULLET+MAX_XP+1u));
- /* Autonomous USB gamepad host: report whether the receiver interface answers
-    so a missing/old FPGA or an unplugged receiver is visible in the boot log. */
+ /* Autonomous USB gamepad host: report whether the receiver interface answers,
+    making a missing bitstream feature or unplugged receiver visible in the log. */
  report("usb_pad=",usb_gamepad_present()?1u:0u);
  return V(0x10)==FB0?FB1:FB0;
 }
 
 /* The Kit game, launched from the game center. Returns to the launcher when the
-   player presses Q (or ESC) while the Kit's own main menu is on screen, which is
-   the only screen where those keys were previously inert. */
+   player presses Q (or ESC) on the Kit's own main menu. */
 void gc_run_kit(uint32_t *fbin) {
  uint32_t back=*fbin, hw_fps=0, sw_fps=0, frames=0, phase=0, last=tick();
  Realtime realtime;
+ FrameRate rate;frame_rate_reset(&rate,100000000u,last,0);
  uint32_t logic_last=tick();
  realtime_reset(&realtime,FRAME_CYCLES,MAX_LOGIC_STEPS);
  sw_mode=0u;
@@ -252,7 +244,10 @@ void gc_run_kit(uint32_t *fbin) {
   uint8_t scene_before_input=kg.scene;
   uint32_t frame_before_input=kg.frame;
   handle_input();
-  if(gc_hold_request){gc_hold_request=0;gc_hold_for_capture(back);logic_last=tick();realtime.remainder=0;}
+  unsigned measure_reset=frame_rate_select(&rate,tick(),sw_mode);
+  if(kg.scene!=scene_before_input)measure_reset=1;
+  if(gc_hold_request){gc_hold_request=0;gc_hold_for_capture(back);logic_last=tick();realtime.remainder=0;measure_reset=1;frame_rate_rebase(&rate,tick());}
+  if(measure_reset)work_start=tick();
   if(kit_return_hub){ *fbin=back; gc_uart_report("exit","kit"); return; }
   uint32_t logic_now=tick();
   uint32_t elapsed=logic_now-logic_last;
@@ -263,6 +258,14 @@ void gc_run_kit(uint32_t *fbin) {
   }
   uint8_t logic_steps=realtime_add(&realtime,elapsed);
   logic_clamps+=realtime.clamped_frames;realtime.clamped_frames=0;
+  /* The showcase advances once per rendered frame. Spending the full catch-up
+     budget here multiplies a slow simulation step and collapses the display
+     rate; normal gameplay retains the bounded multi-step scheduler. */
+  if(kit_stress_active&&logic_steps>1u){
+   logic_clamps+=logic_steps-1u;
+   logic_steps=1;
+   realtime.remainder=0;
+  }
   logic_last=logic_now;
   /* Autopilot is OFF by default so the operator drives; 'O' turns it back on for an
      unattended booth, where it is the only thing keeping the player alive. */
@@ -271,12 +274,13 @@ void gc_run_kit(uint32_t *fbin) {
    uint8_t scene=kg.scene;
    step_game();
    logic_ticks++;
-   if(kg.scene!=scene){realtime.remainder=0;break;}
+   if(kg.scene!=scene){realtime.remainder=0;measure_reset=1;frame_rate_rebase(&rate,tick());break;}
   }
+  if(measure_reset){hw_fps=rate.fps[0];sw_fps=rate.fps[1];}
   uint32_t stage=tick();sim_ticks+=stage-work_start;
   if(sw_mode) draw_world(back,1); else draw_world(back,0);
   uint32_t end=tick();world_ticks+=end-stage;stage=end;
-  draw_hud(back,hw_fps,sw_fps,sw_mode,live_count());
+  draw_hud(back,hw_fps,sw_fps,sw_mode,render_draw_ops);
   end=tick();hud_ticks+=end-stage;stage=end;
   { /* Engine-busy cycles for THIS frame, for the cost report. */
    uint32_t used=eng_cycles-eng_mark; eng_mark=eng_cycles;
@@ -291,6 +295,7 @@ void gc_run_kit(uint32_t *fbin) {
    if(work>work_peak) work_peak=work; else work_peak=(work_peak*7u+work)/8u;
   }
   stage=tick();back=present(back);wait_ticks+=tick()-stage;
+  frame_rate_present(&rate,tick());hw_fps=rate.fps[0];sw_fps=rate.fps[1];
   /* Count all missed VBlanks, including telemetry overhead. No excluded frame. */
   { uint32_t sc=V(0x14), d=sc-scan_prev; scan_prev=sc;
     if(d>1u && d<1000u) drops+=d-1u; }
@@ -303,20 +308,19 @@ void gc_run_kit(uint32_t *fbin) {
    sync_cache(); barrier();
    send_frame();
    /* A diagnostic capture deliberately freezes the simulation. */
-   logic_last=tick();realtime.remainder=0;
+   logic_last=tick();realtime.remainder=0;measure_reset=1;frame_rate_rebase(&rate,tick());
   }
 
   if(phase>=PHASE_FRAMES && telemetry_begin()) {
    if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=0;
    uint32_t now=tick();
    uint32_t cpf=(now-last)/PHASE_FRAMES;
-   uint32_t fps=cpf?100000000u/cpf:999u;
+   uint32_t fps=rate.fps[sw_mode?1:0];
    if(fps>999u) fps=999u;
    if(sw_mode) {
-    sw_fps=fps; puts_("SW fps="); hex(fps); puts_("\r\n");
-
+    puts_("SW fps="); hex(fps); puts_("\r\n");
    } else {
-    hw_fps=fps; puts_("HW fps="); hex(fps); puts_("\r\n");
+    puts_("HW fps="); hex(fps); puts_("\r\n");
     report(" eng=",eng_cycles/PHASE_FRAMES);
    }
    report(" cpf=",cpf);
@@ -337,7 +341,7 @@ void gc_run_kit(uint32_t *fbin) {
    report(" wterr=",cpu_terrain/phase);report(" wsort=",cpu_sort/phase);report(" scull=",sort_cull/phase);report(" sp0=",sort_p0/phase);report(" sp1=",sort_p1/phase);report(" ce=",cull_e/phase);report(" cd=",cull_d/phase);
    report(" wshad=",cpu_shadow/phase);report(" wbody=",cpu_body/phase);
    report(" diag_enemy_marker=",diag_enemy_marker_us/phase);report(" diag_enemy_render=",diag_enemy_render_us/phase);report(" diag_nen_visible=",diag_frames?diag_enemy_visible_sum/diag_frames:0);
-   report(" siege_kills=",kit_siege_kills/phase);report(" siege_spawns=",kit_siege_spawns/phase);report(" siege_refill_off=",kit_siege_refill_off);
+   report(" draw_ops=",render_draw_ops);report(" world_ops=",render_world_ops);report(" hud_ops=",render_hud_ops);
    report(" wproj=",cpu_projfx/phase);report(" wfence=",cpu_fence/phase);
    report(" wmake=",make_ticks/phase);report(" wsub=",submit_ticks/phase);
    for(unsigned i=0;i<7;i++){puts_(" se");putc_((char)('0'+(int)i));putc_('=');hex(stage_eng[i]/phase);puts_("\r\n");stage_eng[i]=0;}
@@ -428,7 +432,6 @@ void gc_run_kit(uint32_t *fbin) {
    diag_enemy_marker_us=diag_enemy_render_us=diag_enemy_visible_sum=diag_frames=0;
    for(unsigned i=0;i<8;i++)kit_probe_cycles[i]=0;
    kit_hit_calls=kit_hit_cells=kit_hit_checks=0;
-   kit_siege_kills=kit_siege_spawns=0;
    if(perf_available)REG(IO_APB_SLAVE_0_INPUT+0x204u)=1;
   }
   M(0)=0x600dc0deu; M(4)=frames; M(8)=hw_fps; M(12)=sw_fps;

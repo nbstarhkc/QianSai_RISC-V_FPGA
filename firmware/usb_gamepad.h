@@ -4,9 +4,9 @@
 #include <stdint.h>
 
 /* Autonomous receiver APB window in the Sapphire core clock domain.
-   The standalone USB experiment used page 8'h02 (0xF8100200); in the shared
+   The standalone USB host design used page 8'h02 (0xF8100200); in the shared
    SoC that page is the PER1 performance monitor, so this build decodes the
-   gamepad on page 8'h04. Keep this in step with rtl/ddr3_example_top.v. */
+   gamepad on page 8'h04. Keep this in step with rtl/riscv_hdmi_top_template.v. */
 #define USB_GAMEPAD_BASE       0xf8100400u
 /* Five words, not seven: the device runs at 100% of its logic cells and the
    mailbox costs two flip-flops per bit. The left stick travels as its top byte
@@ -79,9 +79,8 @@
 /* The right-axis word carries a single 16-bit axis, so only X has a macro. */
 #define USB_GAMEPAD_AXIS_X(v)   ((int16_t)((v) & 0xffffu))
 
-/* Use the platform's register accessor when one is already in scope (the
-   firmware and its host test models both define REG): on the board it is the
-   same volatile load, and in the host model it maps the APB page into RAM. */
+/* Use the platform's register accessor when one is already in scope. On the
+   board this is a volatile load; software models can map the APB page to RAM. */
 #ifdef REG
 static inline uint32_t usb_gamepad_read(uint32_t address) { return REG(address); }
 #else

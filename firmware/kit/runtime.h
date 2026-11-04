@@ -2,7 +2,9 @@
 #ifndef KIT_RUNTIME_H
 #define KIT_RUNTIME_H
 #include "data.h"
-#define KE_MAX 384
+#define KE_MAX 512
+#define KIT_GAMEPLAY_ENEMY_CAP 384u
+#define KIT_STRESS_TARGET 500u
 /* Player weapons and enemy spells share the rendering/data structures, but use
    separate slot ranges.  A heavy enemy barrage must not starve active weapons. */
 #define KP_PLAYER_MAX 192
@@ -29,17 +31,19 @@
 #endif
 enum {K_MAIN,K_CHARACTER,K_STAGE,K_POWER,K_RUN,K_DRAFT,K_CHEST,K_PAUSE,K_DEAD,K_WIN,K_QUIT};
 typedef struct {
- int32_t x,y;uint64_t hp;int16_t vx,vy;uint16_t age,cd;
+ int32_t x,y;int16_t vx,vy;uint16_t age,cd;
  uint8_t burn,slow,freeze,hit;
- /* Scratch link for the visible-enemy grid. Keeping this inside the enemy
-    record turns a DDR-linked traversal into an on-chip traversal; no other
-    state needs it between grid_build() and the collision phase. */
+ /* Scratch link for the visible-enemy grid. It is rebuilt before collision
+    work and has no meaning outside that interval. */
  int16_t next;uint8_t alive,type;
 } KEnemy;
-_Static_assert(sizeof(KEnemy)==32,"Enemy state must remain 12 KiB in OCR");
+_Static_assert(sizeof(KEnemy)==24,"Enemy state must remain 24 bytes");
 typedef struct {
  int32_t x,y;uint32_t damage;int16_t vx,vy,target;uint16_t life,age,radius,angle,speed,sprite;
- uint8_t alive,skill,hops,buff,evolved,inside_any;uint16_t visual_scale;uint32_t inside[(KE_MAX+31)/32];
+ uint8_t alive,skill,hops,buff,evolved;uint16_t visual_scale;
+ /* One contiguous segment in this frame's contact arena. The segment stores
+    enemy-slot generations, so recycling a slot cannot suppress a hit. */
+ uint32_t contact_start;uint16_t contact_count;
 } KProjectile;
 typedef struct {int32_t x,y;uint32_t value;uint8_t alive,type,pull;} KDrop;
 typedef struct {int32_t x,y;uint16_t life,sprite;uint32_t value;} KEffect;
@@ -63,6 +67,9 @@ typedef struct {
 extern KState kg;
 extern KSave ksave;
 extern KEnemy kenemies[KE_MAX];
+extern uint64_t kenemy_hp[KE_MAX];
+extern uint16_t kenemy_active[KE_MAX],kenemy_active_pos[KE_MAX];
+extern uint16_t kenemy_active_count;
 extern KProjectile kprojectiles[KP_MAX];
 extern KDrop kdrops[KD_MAX];
 extern KEffect keffects[KFX_MAX];
@@ -72,6 +79,8 @@ extern KProp kprops[KPROP_MAX];
 extern uint32_t kit_cpu_cycles[8];
 void kit_init(uint32_t seed);
 void kit_start(uint8_t character,uint8_t stage);
+void kit_stress_begin_showcase(unsigned target);
+extern uint8_t kit_stress_active;
 void kit_step(void);
 void kit_input(char key);
 void kit_set_keys(uint8_t mask);
@@ -81,6 +90,7 @@ void kit_open_draft(void);
 void kit_open_chest(void);
 void kit_collect(unsigned i);
 int kit_spawn(unsigned type,int32_t x,int32_t y);
+void kit_enemy_activate(unsigned i);
 void kit_enemy_release(unsigned i);
 int kit_in_view(int32_t x,int32_t y);
 uint64_t kit_enemy_health(unsigned type,uint32_t frame);
@@ -94,5 +104,5 @@ uint16_t kit_offer_icon(unsigned id);
 int32_t kit_curve(const KitWave *wave,int32_t t);
 unsigned kit_nearest(int32_t x,int32_t y,unsigned exclude,unsigned max_distance);
 unsigned kit_live_count(void);
-unsigned kit_live_count_scan(void);   /* O(n) reference, used to verify the cached count */
+unsigned kit_live_count_scan(void);   /* O(n) reference for checking the cached count */
 #endif

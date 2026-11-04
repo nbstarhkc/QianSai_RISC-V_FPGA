@@ -77,7 +77,7 @@ int32_t kit_trail_width(unsigned skill,unsigned scale,unsigned age){
 __attribute__((section(".text.hot"))) void kit_visual_step(void){
  for(unsigned i=0;i<KDEATH_MAX;i++)if(kdeaths[i].life)kdeaths[i].life--;
  for(unsigned i=0;i<KPROP_MAX;i++)if(kprops[i].fade)kprops[i].fade--;
- for(unsigned i=0;i<KE_MAX;i++)if(kenemies[i].alive){
+ for(unsigned ai=0;ai<kenemy_active_count;ai++){unsigned i=kenemy_active[ai];
   /* Keep the last meaningful facing when nearly stationary. */
   if(kenemies[i].vx< -16)kenemy_facing[i]=1;else if(kenemies[i].vx>16)kenemy_facing[i]=0;
   if(!kenemies[i].freeze){unsigned rate=kit_enemy_visuals[kenemies[i].type].rate;if(kenemies[i].slow)rate/=2;kenemy_phase[i]=(uint16_t)(kenemy_phase[i]+rate);}

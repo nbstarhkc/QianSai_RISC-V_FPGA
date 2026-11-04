@@ -8,7 +8,7 @@ MEMORY {
  /* CPU-only working memory. The affine engine can only read DDR inside
     0x00800000..0x00d00000 (the five megabytes the application image occupies),
     so scratch that the engine never samples lives far above it instead of
-    crowding that window out. Verified on the board by scripts/ddr_hi_probe.py. */
+    crowding that window out. The layout was verified by board DDR access. */
  gchram (rw) : ORIGIN = 0x02000000, LENGTH = 24M
  fonts (rw) : ORIGIN = 0x005A0000, LENGTH = 384K
 }
@@ -22,7 +22,7 @@ SECTIONS {
   *hw.o(.text .text.*)
   *render.o(.text.transformed .text.visual_identity .text.sprite*
             .text.entity_y .text.player_sprite .text.world_sprite*)
-  /* Shared command submission and sprite helpers stay in the 32 KiB OCR.
+  /* Shared command submission and sprite helpers stay in the 12 KiB hot region.
      Game simulation/world traversal execute from DDR through the I-cache. */
   *(.text.hot .text.hot.*)
   . = ALIGN(4); __hot_end = .;
@@ -56,7 +56,7 @@ SECTIONS {
   . = ALIGN(64); __gcram_bss_start = .;
   *game_ecs_branch.o(.bss .bss.* .sbss .sbss.* COMMON)
   *game_shmup_branch.o(.bss .bss.* .sbss .sbss.* COMMON)
-  /* quantum-burst: the branch's own sources (qb_*.o) keep their entity pools,
+  /* quantum-burst: its sources (qb_*.o) keep their entity pools,
      the 96 KiB actor heap and the stage index plane here, far above the affine
      window and out of the 12 KiB OCR region. */
   *qb_*.o(.bss .bss.* .sbss .sbss.* COMMON)

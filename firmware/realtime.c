@@ -21,3 +21,35 @@ uint8_t realtime_add(Realtime *clock,uint32_t elapsed){
  clock->remainder=(uint32_t)total;
  return steps;
 }
+
+void frame_rate_rebase(FrameRate *rate,uint32_t now){
+ rate->start=now;
+ rate->frames=0;
+ rate->fps[rate->mode]=0;
+}
+
+void frame_rate_reset(FrameRate *rate,uint32_t hz,uint32_t now,unsigned mode){
+ rate->hz=hz;
+ rate->mode=(uint8_t)(mode!=0);
+ rate->fps[0]=rate->fps[1]=0;
+ frame_rate_rebase(rate,now);
+}
+
+uint8_t frame_rate_select(FrameRate *rate,uint32_t now,unsigned mode){
+ mode=mode!=0;
+ if(mode==rate->mode)return 0;
+ rate->mode=(uint8_t)mode;
+ frame_rate_rebase(rate,now);
+ return 1;
+}
+
+void frame_rate_present(FrameRate *rate,uint32_t now){
+ if(!rate->hz)return;
+ rate->frames++;
+ uint32_t elapsed=now-rate->start;
+ if(elapsed>=rate->hz){
+  rate->fps[rate->mode]=(uint32_t)((uint64_t)rate->frames*rate->hz/elapsed);
+  rate->start=now;
+  rate->frames=0;
+ }
+}

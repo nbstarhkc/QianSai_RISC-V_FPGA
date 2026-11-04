@@ -1,4 +1,4 @@
-/* Generated from Kit 1.7 by scripts/export_kit.py. See art/kit/LICENSE. */
+/* Generated from Kit 1.7 assets. See art/kit/LICENSE. */
 #ifndef KIT_DATA_H
 #define KIT_DATA_H
 #include <stdint.h>

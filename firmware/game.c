@@ -4,7 +4,6 @@
 #include "kit/save.h"
 #include "kit/demo.h"
 #include "gc_common.h"
-extern unsigned kit_siege_refill_off;
 extern uint32_t vector_accel;
 uint32_t score,level,kills,xp,xp_need,health,game_over,menu_open;
 int32_t player_x,player_y,cam_x,cam_y;
@@ -17,7 +16,7 @@ uint32_t load_avg,load_peak,eng_mark;
 uint32_t kit_return_hub __attribute__((section(".ddr_bss")));
 /* Raised by '%' in handle_input() and polled by gc_run_kit(); the hub and the
    ported games call gc_hold_for_capture() straight from gc_poll(). Defined here
-   rather than in gc_common.c so the host input test can link game.c on its own. */
+   rather than in gc_common.c so game.c remains linkable on its own. */
 uint32_t gc_hold_request __attribute__((section(".gcram")));
 /* Held direction mask = PC controller packets OR the live gamepad. They are
    kept apart because a packet only arrives every 100 ms: if the gamepad's bits
@@ -38,7 +37,13 @@ static void snapshot(void){
  player_x=kg.x/KQ;player_y=kg.y/KQ;cam_x=kg.cam_x;cam_y=kg.cam_y;
 }
 void reset_game(void){kit_init(0x17853921);report("save_load=",(uint32_t)kit_save_load());report("save_gold=",ksave.gold);report("save_characters=",ksave.unlocked);snapshot();}
-void step_game(void){kg.invincible=(uint8_t)god_mode;kg.autopilot=(uint8_t)auto_dodge_on;kit_set_keys(mask|pending_pulse);pending_pulse=0;if(kit_demo_mode)kit_demo_step();else kit_step();snapshot();}
+void step_game(void){
+ kg.invincible=(uint8_t)(god_mode||kit_stress_active);
+ kg.autopilot=(uint8_t)auto_dodge_on;
+ kit_set_keys(mask|pending_pulse);pending_pulse=0;
+ if(kit_demo_mode)kit_demo_step();else kit_step();
+ snapshot();
+}
 void auto_dodge(void){} /* Applied once by kit_step(). */
 uint32_t live_count(void){return kit_live_count();}
 uint32_t count_enemies(void){return kg.alive_enemies;}
@@ -68,13 +73,8 @@ void handle_input(void){
   if(ch=='k'){blit_fence();gem_cache^=1;continue;}
   if(ch=='e'){blit_fence();lightning_slices^=1;continue;}
   if(ch=='n'){kit_demo_begin(3);continue;}
-  /* '9' = siege benchmark: 300 mixed enemies kept alive around an invincible,
-     fully maxed player. Every freed slot is refilled, so the load never decays.
-     Digits are otherwise unused, so this cannot collide with gameplay input. */
+  /* '9' opens the same 500-enemy display scene as the menu item. */
   if(ch=='9'){kit_demo_begin(6);mask=pending_pulse=0;logic_rebase=1;continue;}
-  /* '8' stops the siege refill without changing anything else, so the cost of the
-     replacement spawns can be separated from the cost of the 300 live enemies. */
-  if(ch=='8'){if(kit_demo_mode==6)kit_siege_refill_off^=1;continue;}
   if(ch=='('){blit_fence();if(B(0x300)==0x56454331u)vector_accel^=1;continue;}
   if(ch=='m'){kit_benchmark();mask=pending_pulse=0;logic_rebase=1;continue;}
   if(ch=='['){blit_fence();tile_enabled^=1;continue;}
@@ -99,7 +99,7 @@ void handle_input(void){
   /* '%' is the game center's cooperative JTAG-capture hold; the Kit needs its
      own hook because it reads keys through kit_input() instead of gc_poll(). */
   if(ch=='%'){gc_hold_request=1;continue;}
-  if(ch=='t'){sw_mode=!sw_mode;continue;}
+  if(ch=='t'){blit_fence();sw_mode=!sw_mode;report(" renderer_cpu=",sw_mode);continue;}
   if(ch=='o'){auto_dodge_on=!auto_dodge_on;continue;}
   if(ch=='g'){god_mode=!god_mode;continue;}
   if(ch=='c'){burst_cap=burst_cap==32?128:(burst_cap==128?256:32);B(0x48)=burst_cap;report(" cap=",burst_cap);continue;}
@@ -120,16 +120,19 @@ void handle_input(void){
    if(gp.rise&(GC_LEFT|GC_UP))kit_input('a');
    if(gp.rise&(GC_RIGHT|GC_DOWN))kit_input('d');
  }
- if(gp.rise&GC_A)kit_input('f');
- /* Gamepad X: the same action as the 't' key - switch between the CPU
-    software renderer and the BitBlt engine mid-game.  The HUD already shows
-    which backend is live and the last measured fps for each. */
- if(gp.rise&GC_X){ sw_mode=!sw_mode; report(" sw=",sw_mode); }
- /* The Kit only hands the display back to the launcher from its own main menu,
-    and that path is the Q key handler, not kit_input(): kit_input('q') in
-    K_MAIN is a no-op, which is why the gamepad could never leave the Kit. */
+ /* A and Y share confirm/fire; B is the secondary/pause action. This keeps all
+    four face buttons functional in the stress display. */
+ if(gp.rise&(GC_A|GC_Y))kit_input('f');
+ if(gp.rise&GC_B)kit_input('q');
+ /* X changes renderer only inside the controlled load, where the scene and
+    player state stay fixed for a meaningful CPU/hardware comparison. */
+ if((gp.rise&GC_X)&&kit_stress_active){blit_fence();sw_mode^=1u;report(" renderer_cpu=",sw_mode);}
+  /* The Kit returns to the launcher from its own main menu. That path is the
+    Q-key handler rather than kit_input(), because kit_input('q') is a no-op
+    while K_MAIN is active. */
  if(gp.back){ if(kg.scene==K_MAIN)kit_return_hub=1; else kit_input('q'); }
  if(kg.scene!=K_RUN)pending_pulse=0;
- int saved_result=kit_save_poll();if(saved_result<0){kg.notice="SAVE FAILED";kg.notice_timer=150;}
+ int saved_result=kit_save_poll();
+ if(saved_result<0&&!kit_stress_active){kg.notice="SAVE FAILED";kg.notice_timer=150;}
  snapshot();
 }

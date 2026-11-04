@@ -23,10 +23,10 @@ static TileReference references[REFERENCES] GCRAM;
 static uint16_t heads[BANDS],tails[BANDS];
 static uint32_t framebuffer,count,used,current_phase;
 static uint32_t record_start;
-/* Default off: four same-board B(384) A/B runs all lost (10.55/11.25/15.58/18.07
-   FPS vs ~34.7 with it off; best aligned-memcpy variant still -48.0%). The scalar
-   CPU record+per-band replay costs more than the DDR short-read latency it removes.
-   Kept as a gated experiment behind TIL1 and the '[' diagnostic toggle. */
+/* Default off: board measurements showed 10.55/11.25/15.58/18.07 FPS versus
+   about 34.7 without it; the best aligned-memcpy variant was still 48.0% slower.
+   Scalar CPU recording and per-band replay cost more than the short DDR reads
+   they remove. It remains available behind TIL1 and the '[' toggle. */
 uint32_t tile_present,tile_enabled=0,tile_recording;
 uint32_t tile_commands,tile_references,tile_fallbacks;
 uint32_t tile_build_ticks,tile_play_ticks;
