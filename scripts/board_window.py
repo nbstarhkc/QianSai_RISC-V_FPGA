@@ -1,31 +1,31 @@
-# Keyboard window for Survivors Roguelike Kit on the board - INPUT ONLY, no image uplink.
+# Keyboard control window for the board.
 #
-# The game is watched on the HDMI monitor; this window's only job is to make the
-# keyboard work like a game controller. It polls the real held key state and streams
-# it to the firmware as a direction mask, so movement is smooth (the OS key-repeat
-# gives one step then a pause, which felt bad in the terminal).
+# The game is watched on the HDMI monitor. This window polls the held key state
+# and streams it to the firmware as a direction mask, avoiding OS key-repeat
+# pauses during continuous movement.
 #
-# Key state is polled only while THIS window has focus, so the window doubles as the
-# focus gate: clicks and typing inside the window drive the game and cannot leak to
-# the terminal.
+# Key state is polled only while this window has focus, so unrelated typing does
+# not reach the game.
 #
 # Usage:
 #   python scripts/board_window.py                # or just double-click Play.bat
-#   python scripts/board_window.py --load         # JTAG-load the bitstream first
+#   python scripts/board_window.py --load         # program FPGA and load the DDR app first
 #
 # Keys:
 #   W A S D / arrows   move (held)
-#   F or SPACE         confirm the level-up draft
-#   R                  restart the run
-#   T                  toggle HW / SW rendering (the on-screen fps comparison)
-#   O                  toggle autopilot (default OFF - you drive)
-#   C                  cycle engine burst cap (32/64/128/256)
-#   P                  request a full-res dump + audit on the board (verification)
-#   ESC                quit
+#   F / SPACE / J      confirm or attack (held)
+#   K / X              secondary action
+#   Q                  pause or return to hub
+#   R                  restart the current run
+#   T                  toggle hardware/software rendering
+#   O                  toggle autopilot (default off)
+#   1..5               launch a game from the hub
+#   C                  cycle the engine burst cap
+#   P                  request a full-resolution frame dump and pixel audit
+#   ESC                close the control window
 import argparse
 import ctypes
 import os
-import re
 import subprocess
 import threading
 import time
@@ -33,16 +33,17 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 os.chdir(root)
-efinity_home = os.environ.get('EFINITY_HOME')
-
 ap = argparse.ArgumentParser(description=__doc__,
                              formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument('--port', default='COM22')
+ap.add_argument('--port', default=os.environ.get('RISCV_HDMI_PORT'))
 ap.add_argument('--baud', type=int, default=230400)
-ap.add_argument('--load', action='store_true', help='JTAG-program outflow/riscv_hdmi.bit first')
+ap.add_argument('--load', action='store_true',
+                help='program the FPGA and load the DDR application before opening the window')
 args = ap.parse_args()
 
 import serial
+if not args.port:
+    raise SystemExit('请设置 RISCV_HDMI_PORT 或使用 --port 指定串口。')
 
 try:
     import tkinter as tk
@@ -51,25 +52,8 @@ except ImportError:
 
 
 def jtag_load():
-    if not efinity_home:
-        raise SystemExit('尚未设置 EFINITY_HOME 环境变量。')
-    bit = root / 'outflow' / 'riscv_hdmi.bit'
-    if not bit.exists():
-        raise SystemExit('找不到 FPGA 配置文件：' + str(bit))
-    pgm = os.path.normpath(str(Path(efinity_home) / 'pgm' / 'bin' / 'ftdi_pgm.bat'))
-    targets = subprocess.run(['cmd', '/d', '/c', pgm, '--list_usb'],
-                             capture_output=True, text=True).stdout
-    urls = re.findall(r'url\[1\]:\s*(ftdi://0x0403:0x6011:[^\s]+/2)', targets)
-    if len(urls) != 1:
-        raise SystemExit('需要一个 FT4232H JTAG 通道，当前检测到：%r' % urls)
-    print('正在加载 FPGA 配置：', bit, flush=True)
-    out = subprocess.run(['cmd', '/d', '/c', pgm, str(bit), '-m', 'jtag', '--url', urls[0],
-                          '--board_profile', 'Generic Board Profile Using FT4232H',
-                          '--jtag_clock_freq', '6000000'],
-                         capture_output=True, text=True).stdout
-    if 'finished with JTAG programming' not in out:
-        raise SystemExit('JTAG 加载失败：\n' + out)
-    print('FPGA 配置加载完成。', flush=True)
+    subprocess.run([sys.executable, str(root / 'scripts' / 'deploy_board.py')],
+                   cwd=root, check=True)
 
 
 class Link:
@@ -149,9 +133,7 @@ class Window:
         self.last_down = {}
         self.status = '正在连接'
         self.sent = 0
-        # Win32 bindings. The restypes MUST be declared: HWND is a pointer, so the
-        # default c_int return truncates it on 64-bit and no comparison would ever
-        # match. This was one of the two reasons the window always said "not focused".
+        # Win32 bindings: restypes must be exact on 64-bit Windows.
         self.u = ctypes.windll.user32
         self.k = ctypes.windll.kernel32
         self.u.GetForegroundWindow.restype = ctypes.c_void_p
@@ -191,15 +173,12 @@ class Window:
                       'O                           切换自动移动\n'
                       'ESC                       关闭控制窗口').pack(anchor='w')
 
-        # The direction readout uses ARROWS, never letters. It once said "U"/"R" for
-        # up/right, which reads as if the key had been swapped (R is also the firmware's
-        # restart key), so it looked like pressing D was turning into R.
+        # Direction feedback uses arrows to avoid confusion with letter hotkeys.
         self.dir = tk.Label(self.inner, text='', bg='#0b1218', fg='#80c0ff',
                             font=('Consolas', 13, 'bold'))
         self.dir.pack(anchor='w', pady=(10, 0))
         self.dbg = tk.Label(self.inner, text='', bg='#0b1218', fg='#608078',
                             font=('Consolas', 8))
-        # Raw window handles are kept for diagnosis, outside the play UI.
         self.log = tk.Label(self.inner, text='', bg='#0b1218', fg='#78a890',
                             font=('Consolas', 8), wraplength=430, justify='left')
         # UART diagnostics are drained in the background.
@@ -219,8 +198,7 @@ class Window:
         self.taps = [(0x52, b'r'), (0x54, b't'),
                      (0x4F, b'o'), (0x43, b'c'), (0x50, b'P'), (0x51, b'q')]
         self.taps += [(0x30 + n, str(n).encode('ascii')) for n in range(1, 6)]
-        # Bring ourselves to the front once the window is mapped, so a double-click
-        # on Play.bat lands ready to play instead of "not focused until you click".
+        # Bring the window to the foreground once mapped so keyboard input is active.
         self.root.after(120, self.steal_focus)
         self._tick()
 
@@ -282,8 +260,6 @@ class Window:
                              else '请点击此窗口启用键盘控制',
                         fg='#7fe0a0' if live else '#ff8080')
         self.frame.config(bg='#3aa060' if live else '#4a3030')
-        # expose the raw numbers, so a future "it says not focused" report can be
-        # settled from the window itself instead of a separate probe script
         self.dbg.config(text='fgPID=%d myPID=%d  winfo=0x%x root=0x%x fg=0x%x'
                              % (self._fg_pid(), self.pid, self.root.winfo_id(),
                                 self.root_hwnd(), self._fg()))
@@ -291,8 +267,7 @@ class Window:
         mask = 0
         names = []
         if live:
-            # Show the KEY that is down and an arrow for the direction it drives, so
-            # the readout cannot be mistaken for "my key became another key".
+            # Show the pressed key and the direction it drives.
             for (vks, bit), label in zip(self.masks, self.mask_labels):
                 if any(u.GetAsyncKeyState(vk) & 0x8000 for vk in vks):
                     mask |= bit

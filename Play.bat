@@ -11,7 +11,7 @@ rem  Finds a Python that has BOTH tkinter and pyserial, trying in order:
 rem    C:\Python314\python.exe, python, py, then Efinity's bundled python311.
 rem  If none works it says exactly what to install.
 rem
-rem  Pass --load to also JTAG-program the bitstream first, e.g.:
+rem  Pass --load to program the FPGA and load the DDR application first, e.g.:
 rem      Play.bat --load
 rem ============================================================================
 setlocal

@@ -43,12 +43,17 @@ def execute(script, log_path, timeout=120):
         raise RuntimeError('JTAG operation failed:\n'+log[-3000:])
     return log
 
-def load_ddr(image=BUILD/'blit.bin', base=APP_BASE, log_path=ROOT/'logs/fwload.log'):
+def load_ddr(image=BUILD/'blit.bin', base=APP_BASE, log_path=ROOT/'logs/fwload.log',
+             trampoline=None):
     image=Path(image).resolve()
     if base!=APP_BASE: raise ValueError('Application is linked at 0x00800000; load address must match')
     if not 0<image.stat().st_size<=APP_MAX: raise ValueError('Application size outside reserved DDR image region')
-    trampoline=BUILD/'reload.bin'
-    if not trampoline.exists(): raise RuntimeError('Build firmware first (reload.bin missing)')
+    if trampoline is None:
+        built=BUILD/'reload.bin'
+        trampoline=built if built.exists() else ROOT/'prebuilt/reload.bin'
+    trampoline=Path(trampoline).resolve()
+    if not trampoline.exists():
+        raise RuntimeError('reload.bin missing from both firmware/build and prebuilt')
     script='''
 proc reload_video {stage} {
  set uf [lindex [read_memory 0xf8100118 32 1] 0]

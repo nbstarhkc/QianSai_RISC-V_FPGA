@@ -1,9 +1,4 @@
-# ============================================================
-# riscv_hdmi — Efinity / RISC-V 工程
-# 只跟踪源码、约束、脚本、官方 BSP 与 IP；忽略构建与运行产物。
-# ============================================================
-
-# --- Efinity 构建输出 ---
+# Efinity outputs
 /outflow/
 /work_syn/
 /work_pnr/
@@ -11,87 +6,33 @@
 /work_pt/
 /ooc/
 
-# --- xsim (Vivado) 仿真工作目录与产物 ---
-/tests/xsim_work/
-# scratch xsim directories created while iterating on a testbench
-/tests/x*/
-*.jou
-*.pbw
+# Firmware build products
+/firmware/build/
 
-# --- ModelSim 仿真工作目录与产物 ---
-/tests/work/
+# Runtime and verification products
+/logs/
+*.log
 *.ppm
 *.vcd
 *.wlf
+*.wdb
+*.pb
 *.qdb
 *.qtl
 *.qpg
 *.vstf
+*.jou
+*.pbw
 transcript
-vsim.wlf
 
-# --- local perf scratch (board logs, ModelSim work) ---
-/work_msim/
-/tmp/
-
-# --- 固件编译产物（由 build_firmware.ps1 生成）---
-/firmware/build/
-
-# --- RTL 回归输出与 USB 仿真的 ModelSim 工作库 ---
-/rtl_results_*/
-/work_usb/
-
-# --- 板上运行日志（由 run_on_board.py 生成）---
-/logs/
-
-# --- 第三方开源游戏参考源码（仅学习用，不入库）---
-/reference/
-
-# --- 编辑器 / 操作系统杂项 ---
+# Python and editor caches
+__pycache__/
+*.py[cod]
+.DS_Store
 Thumbs.db
 desktop.ini
-.DS_Store
 *.swp
 *.bak
 *.tmp
 *~
-
-# --- Efinity 工程运行时锁 ---
 .lock
-
-# --- Python caches and additional simulator scratch directories ---
-__pycache__/
-*.py[cod]
-**/xsim.dir/
-*.wdb
-*.pb
-/xelab.log
-/tests/bp/
-/tests/bs2/
-/tests/bsyn/
-/tests/bwr/
-/tests/integ/
-/tests/mx/
-/tests/pc/
-/tests/sc/
-/tests/sc7/
-/tests/schk/
-/tests/v720/
-/tests/vfix/
-
-# --- stream 工程构建产物与根目录杂散生成物 ---
-/stream/build/
-/riscv_hdmi_w2.peri.xml
-/exp_latency.peri.xml
-/rtlnb/
-/logsrr_*.uart.log
-/work_pnr_w2/
-/work_syn_w2/
-/work_syn_exp/
-
-stream/work_syn_w2/
-stream/work_syn_exp/
-stream/work_pnr_w2/
-
-# --- Plan C run lock (per-host, not part of the repo) ---
-docs/plan-c/.lock

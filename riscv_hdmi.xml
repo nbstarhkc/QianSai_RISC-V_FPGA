@@ -1,15 +1,17 @@
-<efx:project xmlns:efx="http://www.efinixinc.com/enf_proj" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="riscv_hdmi" description="" sw_version="2026.1.132.4.5" xsi:schemaLocation="http://www.efinixinc.com/enf_proj enf_proj.xsd">
+<efx:project xmlns:efx="http://www.efinixinc.com/enf_proj" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="riscv_hdmi" description="riscv_hdmi 64-bit pair write" sw_version="2026.1.132.4.5" xsi:schemaLocation="http://www.efinixinc.com/enf_proj enf_proj.xsd">
     <efx:device_info>
         <efx:family name="Titanium" />
         <efx:device name="Ti60F225" />
         <efx:timing_model name="I3" />
     </efx:device_info>
     <efx:design_info def_veri_version="verilog_2k" def_vhdl_version="vhdl_2008" unified_flow="false" partition_interface_allowed_off_perimeter="true">
-        <efx:top_module name="ddr3_example_top" />
-        <efx:design_file name="rtl/blit_dma.v" version="default" library="default" />
-        <efx:design_file name="rtl/blit_queue.v" version="default" library="default" />
-        <efx:design_file name="rtl/pixel_operator.v" version="default" library="default" />
-        <efx:design_file name="rtl/ddr3_example_top.v" version="default" library="default" />
+        <efx:top_module name="riscv_hdmi_top" />
+        <efx:design_file name="rtl/blit_command_ring.v" version="default" library="default" />
+        <efx:design_file name="rtl/blit_axi_bridge.v" version="default" library="default" />
+        <efx:design_file name="rtl/sprite_batch.v" version="default" library="default" />
+        <efx:design_file name="rtl/sp_cfu.v" version="default" library="default" />
+        <efx:design_file name="rtl/d2_trig_rom.v" version="default" library="default" />
+        <efx:design_file name="rtl/riscv_hdmi_top.v" version="default" library="default" />
         <efx:design_file name="rtl/math_accel.v" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_parameter.vh" version="default" library="default" />
         <efx:design_file name="rtl/ddr3_controller/ddr3_top.v" version="default" library="default" />
@@ -28,7 +30,6 @@
         <efx:design_file name="rtl/ddr3_controller/lb2_axi_clk.v" version="default" library="default" />
         <efx:design_file name="rtl/video_scanout.v" version="default" library="default" />
         <efx:design_file name="rtl/axi_read_mux.v" version="default" library="default" />
-        <efx:design_file name="rtl/axi_bridge_128.v" version="default" library="default" />
         <efx:design_file name="rtl/hdmi/dvi_encoder.v" version="default" library="default" />
         <efx:design_file name="rtl/hdmi/encode.v" version="default" library="default" />
         <efx:design_file name="rtl/usb_gamepad_host.v" version="default" library="default" />
@@ -82,7 +83,8 @@
         <efx:param name="min-ce-fanout" value="0" value_type="e_integer" />
         <efx:param name="mult-decomp-retime" value="0" value_type="e_option" />
         <efx:param name="mode" value="speed" value_type="e_option" />
-        <efx:param name="operator-sharing" value="0" value_type="e_option" />
+        <efx:param name="operator-sharing" value="1" value_type="e_option" />
+        <efx:param name="max_mult" value="-1" value_type="e_integer" />
         <efx:param name="optimize-adder-tree" value="0" value_type="e_option" />
         <efx:param name="optimize-zero-init-rom" value="1" value_type="e_option" />
         <efx:param name="retiming" value="1" value_type="e_option" />
@@ -113,6 +115,7 @@
         <efx:param name="verbose" value="off" value_type="e_bool" />
         <efx:param name="seed" value="1" value_type="e_integer" />
         <efx:param name="placer_effort_level" value="2" value_type="e_option" />
+        <efx:param name="optimization_level" value="CONGESTION_2" value_type="e_string" />
         <efx:param name="max_threads" value="-1" value_type="e_integer" />
         <efx:param name="beneficial_skew" value="on" value_type="e_option" />
         <efx:param name="print_critical_path" value="10" value_type="e_integer" />

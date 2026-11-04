@@ -23,7 +23,7 @@ OCR_BYTES = 32768
 def run(args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
-def build(init=False, rr_prof=False):
+def build(init=False):
     toolchain = os.environ.get('EFINITY_RISCV_TOOLCHAIN')
     if not toolchain:
         raise RuntimeError('EFINITY_RISCV_TOOLCHAIN is not set')
@@ -34,40 +34,19 @@ def build(init=False, rr_prof=False):
     settings=json.loads((ROOT/'ip/soc/settings.json').read_text())
     if int(settings['conf']['OCRSize'])!=OCR_BYTES:
         raise RuntimeError('Generate the 32 KiB SoC IP to match firmware/link.ld first')
-    fpu=settings['conf']['FPU']=="1'b1"
-    double=fpu and settings['conf']['FPEXT']=="1'b1"
-    isa='rv32im'+('fd' if double else 'f' if fpu else '')+'_zicsr_zifencei'
-    abi='ilp32d' if double else 'ilp32f' if fpu else 'ilp32'
-    # RR_SOFTFLOAT=1：强制 rv32im + ilp32（无 FPU）的"去浮点验收构建"。
-    # 用来让编译器/链接器把每一处残留浮点都暴露成软浮点符号。
-    if os.environ.get('RR_SOFTFLOAT'):
-        isa='rv32im_zicsr_zifencei'; abi='ilp32'
+    if settings['conf']['FPU']!="1'b0" or settings['conf']['FPEXT']!="1'b0":
+        raise RuntimeError('The shipping project requires the no-FPU SoC configuration')
+    isa='rv32im_zicsr_zifencei'
+    abi='ilp32'
     base = ['-march='+isa,'-mabi='+abi,'-Oz','-ffreestanding',
             '-fno-builtin','-fno-pic','-msmall-data-limit=0','-ffunction-sections',
             '-fdata-sections','-finput-charset=UTF-8','-fexec-charset=UTF-8','-Wall','-Wextra','-Werror']
-    if os.environ.get('RR_BOSS_PROJECT_FAST'):
-        base += ['-DRR_BOSS_PROJECT_FAST']
-    if os.environ.get('RR_EVENT_SLEEP_BASELINE'):
-        base += ['-DRR_EVENT_SLEEP_BASELINE']
-    if os.environ.get('RR_BML_OPERAND_INDEX'):
-        base += ['-DRR_BML_OPERAND_INDEX']
-    if os.environ.get('RR_BML_INDEX_BASELINE'):
-        base += ['-DRR_BML_INDEX_BASELINE']
-    if os.environ.get('RR_RECIPE_PROFILE'):
-        base += ['-DRR_RECIPE_PROFILE']
-    if os.environ.get('RR_SPAWN_BASELINE'):
-        base += ['-DRR_SPAWN_BASELINE']
-    if os.environ.get('RR_FRAME_TRACE'):
-        base += ['-DRR_FRAME_TRACE']
-    if os.environ.get('RR_SCAN_BASELINE'):
-        base += ['-DRR_SCAN_BASELINE']
     opts = [*base,'-I','firmware','-I','game_center/firmware',
             '-I','embedded_sw/soc/bsp/efinix/EfxSapphireSoc/include']
     # The quantum-burst HAL is compiled like firmware code (firmware/game.h first)
     # but needs the generated QB headers as well.
     qb_hal_opts = [*opts,'-I','game_center/firmware/qb','-I','game_center/firmware/qb/gen']
-    # The ported game sources are the branch's originals: their include names
-    # ("game.h", "sprites.h") must resolve to the QB headers, not to the Kit's.
+    # The ported game sources use the QB-specific game/sprites headers.
     qb_game_opts = [*base,
                     '-I','game_center/firmware/qb',
                     '-I','game_center/firmware/qb/src',
@@ -77,13 +56,13 @@ def build(init=False, rr_prof=False):
                     '-Wno-unused-variable','-Wno-sign-compare',
                     '-Wno-unused-but-set-variable']
     sources = ['start.S','hw.c','render.c','game.c','main.c','bench.c','realtime.c','tile.c','memory.c','affine.c','kit/visual.c','kit/demo.c','kit/benchmark.c','kit/runtime.c','kit/math.c','kit/save.c','kit/data.c','kit/atlas.S','kit/ground.S','kit/player_frames.S','kit/effects.c','kit/effects_pixels.S','locale/font_zh.c','locale/font_big.c','locale/gc_previews.c']
-    # Boot game center: launcher + the games ported from the other branches. They
-    # are ordinary application objects (DDR text), linked into the same image.
+    # Boot game center: launcher + the ported games. They are ordinary
+    # application objects (DDR text), linked into the same image.
     game_center_sources = [('game_center/firmware/gc_common.c',opts,'gc_common.o'),
                            ('game_center/firmware/hub.c',opts,'hub.o'),
                            ('game_center/firmware/game_shmup_branch.c',opts,'game_shmup_branch.o'),
                            ('game_center/firmware/game_ecs_branch.c',opts,'game_ecs_branch.o')]
-    # quantum-burst: the branch's own qb/src (MIT) + the game-center HAL.
+    # quantum-burst: upstream qb/src (MIT) + the game-center HAL.
     qb_sources = ['game_center/firmware/qb/src/actor.c',
                   'game_center/firmware/qb/src/assert.c',
                   'game_center/firmware/qb/src/camera.c',
@@ -106,57 +85,15 @@ def build(init=False, rr_prof=False):
     game_center_sources += [('game_center/firmware/qb/qb_hal.c',qb_hal_opts,'qb_hal.o'),
                             ('game_center/firmware/qb/qb_entry.c',qb_hal_opts,'qb_entry.o')]
     rr = 'game_center/firmware/rrootage'
-    # 热文件用 -O2，其余保持 base 的 -Oz。base 在 0663f42 从 -Os 换成 -Oz（为
-    # DDR 窗口省体积），而这里原来只把 '-Os' 换成 '-O2' —— 于是 rrootage 整套
-    # 代码被静默降到 -Oz，每颗弹/每条线的循环都变慢。全部改 -O2 会超出 5 MiB
-    # 的 DDR 窗口 15.6 KB，所以只抬每帧/每颗弹都在跑的这三个文件。
+    # rRootage keeps the shared -Oz setting so the complete application remains
+    # inside the 5 MiB DDR image window.
     rr_opts = [*base, '-DRR_BOARD', '-DRR_GAME_CENTER', '-Dscore=rr_score',
                '-ffp-contract=off', '-I', rr, '-include', rr+'/rr_board.h',
                '-Wno-unused-parameter', '-Wno-unused-function', '-Wno-unused-variable',
                '-Wno-unused-but-set-variable', '-Wno-misleading-indentation']
-    rr_hot = [('-O2' if o in ('-Os', '-Oz') else o) for o in rr_opts]
-    RR_HOT = ()   # 打开就是 -O2 热文件；当前会超出 DDR 窗口 3.3 KB（见 STATE）
-    # Diagnostic build: per-primitive CLINT-timed counters inside the rRootage
-    # draw path. Never used for the shipped image (each timed call costs two
-    # peripheral reads).
-    rr_prof_opts = (['-DRR_BOSS_PROF', '-DRR_BULLET_PROF', '-DRR_FRAG_PROF', '-DRR_WIDE_PROF']
-                    if rr_prof else [])
-    # Diagnostic only: keep the fragment loop but skip the line drawing, to split
-    # an explosion frame's CPU cost into loop/data reads vs line geometry.
-    if os.environ.get('RR_FRAG_NOOP'):
-        rr_prof_opts += ['-DRR_FRAG_NOOP']
-    if os.environ.get('RR_FRAG_SAMPLE'):
-        rr_prof_opts += ['-DRR_FRAG_SAMPLE']
-    # A/B the line math implementation (integer libgcc vs hardware double).
-    if os.environ.get('RR_LEGACY_LINEMATH'):
-        rr_prof_opts += ['-DRR_LEGACY_LINEMATH']
-    if os.environ.get('RR_LINE_SPLIT'):
-        rr_prof_opts += ['-DRR_LINE_SPLIT']
-    # Diagnostic only: dump the 32 PER1 engine/shared-port event counters from
-    # the rRootage telemetry so the engine bottleneck can be attributed on board
-    # (sampler vs write beats vs DDR read/write stalls).
-    if os.environ.get('RR_ENGINE_PROF'):
-        rr_prof_opts += ['-DRR_ENGINE_PROF']
-    # A/B the load-time BulletML constant fold (see bml_fold_pool in bml_vm.c):
-    # set RR_NO_FOLD=1 to build the "fold off" arm for a same-conditions board
-    # comparison. The two arms must produce identical desc_hash on host.
-    if os.environ.get('RR_NO_FOLD'):
-        rr_prof_opts += ['-DRR_NO_FOLD']
-    # A/B the QMTH APB leaf on the same bitstream: RR_NO_QMTH=1 compiles the
-    # leaf out so bml_f_mul/bml_f_div take the bit-identical software path.
-    if os.environ.get('RR_NO_QMTH'):
-        rr_prof_opts += ['-DRR_NO_QMTH']
-    # Fixed-length perf replay: records per-frame phase timings into perf_rows[]
-    # and prints the RR_WIDE_PROF / *PROF counters (g_p_lin, g_rw_mul, ...) that
-    # are otherwise unreachable -- frame_sim.c gates every one of those prints on
-    # RR_PERF_REPLAY, and nothing in this repo ever defined it. Set RR_PERF=1 to
-    # build the instrumented image used to attribute per-frame cost on board.
-    if os.environ.get('RR_PERF'):
-        rr_prof_opts += ['-DRR_PERF_REPLAY']
-    rr_opts += rr_prof_opts
     for n in ['bml_vm','foe_sim','player_sim','shot_sim','frag_sim','draw2_sim','letter_sim','frame_sim','rr_format','rr_bench']:
-        game_center_sources.append((rr+'/'+n+'.c', rr_hot if n in RR_HOT else rr_opts, 'rr_'+n+'.o'))
-    game_center_sources.append((rr+'/rr_port.c', [*opts,'-I',rr,*rr_prof_opts], 'rr_port.o'))
+        game_center_sources.append((rr+'/'+n+'.c', rr_opts, 'rr_'+n+'.o'))
+    game_center_sources.append((rr+'/rr_port.c', [*opts,'-I',rr], 'rr_port.o'))
     objs=[]
     for source in ['firmware/'+s for s in sources]:
         obj=BUILD/(Path(source).stem+'.o')
@@ -165,8 +102,8 @@ def build(init=False, rr_prof=False):
         obj=BUILD/name
         run([gcc,*copts,'-c',source,'-o',obj]); objs.append(obj)
     # Thunder Shmup sprite atlas, packed by game_center/scripts/make_shmup_assets.py.
-    # --rename-section keeps 90 KiB of art out of OCR: link.ld sends a plain .data
-    # to the 44 KiB hot region, while .rodata.* stays in DDR with the application.
+    # --rename-section keeps 90 KiB of art out of OCR: a plain .data object would
+    # target the 12 KiB hot region, while .rodata.* stays in DDR with the application.
     def add_blob(src, dst, section):
         if not src.exists(): raise RuntimeError(f'missing {src}')
         out=BUILD/dst
@@ -229,7 +166,5 @@ def build(init=False, rr_prof=False):
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--init',action='store_true')
-    ap.add_argument('--rr-prof',action='store_true',
-                    help='add rRootage per-primitive timers (diagnostic only)')
-    args=ap.parse_args();t=time.monotonic();n=build(args.init,args.rr_prof)
+    args=ap.parse_args();t=time.monotonic();n=build(args.init)
     print(f'Built {n} application bytes in {time.monotonic()-t:.1f}s; no synthesis invoked.')

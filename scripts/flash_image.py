@@ -33,7 +33,7 @@ def validate_programmer_result(returncode, output, required=None):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--image', type=str, default=str(BUILD/'app.flash.bin'), help='path to app.flash.bin')
+    ap.add_argument('--image', type=str, default=None, help='path to app.flash.bin')
     ap.add_argument('--configuration',action='store_true',help='also store FPGA+OCR bootloader at Flash address zero')
     ap.add_argument('--jtag-clock',type=int,choices=(1000000,3000000,6000000),default=6000000,
                     help='JTAG clock in Hz; use 3000000 for a slower programming retry')
@@ -50,8 +50,17 @@ def main():
     args=ap.parse_args()
     ef=Path(os.environ['EFINITY_HOME']);pgm=ef/'pgm/bin/ftdi_pgm.bat'
     setup_bat=ef/'bin/setup.bat'
-    bit=ROOT/'outflow/riscv_hdmi.bit';config=ROOT/'outflow/riscv_hdmi.hex'
-    app=Path(args.image).read_bytes();validate_app(app)
+    image=Path(args.image) if args.image else BUILD/'app.flash.bin'
+    if args.image is None and not image.exists():
+        image=ROOT/'prebuilt/app.flash.bin'
+    app=image.read_bytes();validate_app(app)
+    bit=ROOT/'outflow/riscv_hdmi.bit'
+    config=ROOT/'outflow/riscv_hdmi.hex'
+    if not bit.exists() or not config.exists():
+        bit=ROOT/'prebuilt/riscv_hdmi.bit'
+        config=ROOT/'prebuilt/riscv_hdmi.hex'
+    if not bit.exists() or not config.exists():
+        raise FileNotFoundError('FPGA configuration missing from outflow and prebuilt')
     config_data=decode_hex(config)
     if len(config_data)>FLASH_OFFSET:raise ValueError('FPGA configuration overlaps application slot')
     if FLASH_OFFSET+len(app)>8*1024*1024:raise ValueError('Application exceeds physical 8 MiB Flash')
