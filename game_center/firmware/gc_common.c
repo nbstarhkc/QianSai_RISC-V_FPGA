@@ -1,5 +1,5 @@
 /* Game-center shared services: unified input, pacing, math and frame dump.
-   All of it talks to the main-branch RTL through firmware/hw.c (via game.h),
+   All of it talks to the platform RTL through firmware/hw.c (via game.h),
    so ordering, cache flushing and DDR bounds are handled by the proven driver
    instead of a second, divergent HAL. */
 #include "game.h"
@@ -46,14 +46,11 @@ static uint16_t gc_rum_frames GC_DDR, gc_rum_release GC_DDR;
 
 /* {type, length, request, left, right, 0, 0, 0} - the same shape the receiver's
    own input reports use, so the length field sits where the wire expects it. */
-/* Which endpoint and PID this receiver accepts is not documented. The wired 360
-   pad uses an OUT token on endpoint 2 with DATA0; a different guess is an
-   application reflash, not a bitstream rebuild. */
+/* Receiver-specific rumble PID. The wired 360 pad uses endpoint 2 with DATA0;
+   this receiver uses the PID/endpoint pair below. */
 #define GC_RUMBLE_PID   0xe1u
-/* The receiver's configuration descriptor (read on the PC through the hub, the
-   same way USBView does) shows one FF/5D/01 interface with an IN endpoint at
-   0x81 and an OUT endpoint at 0x05 - not the wired pad's endpoint 2, which is
-   why the first sweep found nothing. */
+/* The receiver's configuration descriptor shows one FF/5D/01 interface with an
+   IN endpoint at 0x81 and an OUT endpoint at 0x05, not the wired pad's endpoint 2. */
 #define GC_RUMBLE_EP    5u
 #define GC_RUMBLE_DATA1 0u
 static void gc_rumble_send(uint8_t left,uint8_t right) {
@@ -188,11 +185,11 @@ int gc_motion_decode(const uint8_t in[GC_MOTION_TAIL]) {
   return 1;
 }
 
-/* One APB snapshot read per rendered frame. Maps the receiver onto the same
+/* Use the current APB snapshot once per rendered frame. Maps the receiver onto the same
    bit language the keyboard uses:
      A            -> GC_A  (confirm / fire)
      B            -> GC_B  (secondary / pause / mode)
-     X            -> GC_X  (SURVIVOR render-backend toggle)
+     X            -> GC_X  (SURVIVOR stress render-backend toggle)
      Start, Back  -> back  (the Q / ESC action, rising edge only)
    A missing or disconnected receiver reports nothing, which also clears held
    direction state in the caller. The A counter is dropped while the link is
@@ -233,11 +230,8 @@ GcPad gc_gamepad(void) {
      digital direction bits; the vector needs its own dead zone so a resting
      stick cannot creep. LY is positive upwards, screen y grows downwards. */
   {
-    /* The wire carries the top byte of each 16-bit axis: that is Q7 (+-128), not
-       Q8. Shipping it unscaled halved every analogue speed downstream (the stick
-       still moved and the dead zone still felt right, so only the feel showed
-       it). Scale by two here so ax/ay stay in the Q8 units the consumers were
-       written against. */
+    /* The wire carries the top byte of each 16-bit axis: Q7 (+-128), not Q8.
+       Scale by two so ax/ay stay in the Q8 units the consumers expect. */
     int32_t lx=USB_GAMEPAD_LX8(axes), ly=USB_GAMEPAD_LY8(axes);
     if(lx>-GC_STICK_DEADZONE8&&lx<GC_STICK_DEADZONE8)lx=0;
     if(ly>-GC_STICK_DEADZONE8&&ly<GC_STICK_DEADZONE8)ly=0;
@@ -250,8 +244,7 @@ GcPad gc_gamepad(void) {
     {
       /* RX shares its word with the transfer counters, so RY rides in the low
          half of the left-axis word instead (see the four-word map in
-         rtl/usb_gamepad_host.v). Reading RY from the right-axis word - which is
-         where it used to live - silently yields the counters, i.e. zero. */
+         rtl/usb_gamepad_host.v). */
       uint32_t raxes=usb_gamepad_read(USB_GAMEPAD_RIGHT_AXIS);
       gc_pad_rx=(int16_t)(raxes&0xffffu);
       gc_pad_ry=(int16_t)(axes&0xffffu);
@@ -307,7 +300,7 @@ void gc_reset_input(void) {
 GcInput gc_poll(void) {
   GcInput in;
   uint8_t pad=0; char ch=0;
-  in.ch=0; in.back=0; in.grab=0; in.hold=0; in.quit=0; in.ax=0; in.ay=0; in.mx=0; in.my=0;
+  in.ch=0; in.back=0; in.grab=0; in.hold=0; in.ax=0; in.ay=0; in.mx=0; in.my=0;
   in.rt=0; in.lt=0;
 
   while((U(4)>>24)!=0u) {
@@ -432,8 +425,8 @@ void gc_uart_report(const char *tag,const char *game) {
 
 /* Cooperative JTAG capture hold.
 
-   scripts/capture_frame_jtag.py halts the CPU and reads 921,600 bytes of DDR
-   over the debug bridge. Doing that mid-frame is a hazard: the blit engine is
+   The JTAG debugger halts the CPU and reads 921,600 bytes of DDR over the
+   debug bridge. Doing that mid-frame is a hazard: the blit engine is
    still issuing AXI traffic, the two masters contend for DDR, and a lost
    response wedges the engine until the ring-slot wait times out (fail(8)).
 
@@ -579,7 +572,7 @@ int gc_inflate(const uint8_t *src,uint32_t nsrc,void *dst,uint32_t total,const u
 }
 
 /* Stream the presented frame as RGB332 bands, byte-identical to hw.c's
-   send_frame() format so scripts/dev.py --grab can decode it. The audit line
+   send_frame() format so a host capture tool can decode it. The audit line
    is optional: the hub prints its own, the games dump without one. */
 #define GC_GRAB_BAND 72u
 void gc_capture(uint32_t fb) {

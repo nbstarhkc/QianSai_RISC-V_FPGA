@@ -3,7 +3,7 @@
 gc_inflate(), and emit the matching sizes for the firmware.
 
 Raw atlases are kept on disk for editors, but only these streams are linked
-into the DDR application. This is what keeps the launcher plus three branch
+into the DDR application. This is what keeps the launcher plus three game
 ports inside the existing five-megabyte application window.
 """
 import zlib

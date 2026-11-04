@@ -1,5 +1,5 @@
 /* Shared services for the boot game center (launcher + ported games).
-   Everything here runs on the main-branch RTL through firmware/hw.c, so the
+   Everything here runs on the platform RTL through firmware/hw.c, so the
    games reuse the proven boot path, DDR command ring, cache flush and present
    protocol that the Kit game uses. */
 #ifndef GC_COMMON_H
@@ -9,7 +9,7 @@
 #define GC_NGAMES 5
 enum { GC_KIT=0, GC_SHMUP=1, GC_QB=2, GC_ECS=3, GC_RROOTAGE=4 };
 
-/* New globals must never land in the 64 KiB OCR hot region (a plain .bss goes
+/* New globals must never land in the 12 KiB OCR hot region (a plain .bss goes
    to `hot`, where under 1 KiB is free), and they must not crowd the 5 MiB window
    the affine engine reads. They are CPU-only, so they live in the high DDR
    scratch region defined by link.ld (.gcram at 0x02000000). */
@@ -25,11 +25,11 @@ enum { GC_KIT=0, GC_SHMUP=1, GC_QB=2, GC_ECS=3, GC_RROOTAGE=4 };
 #define GC_DOWN  8u
 #define GC_A     16u  /* confirm / fire */
 #define GC_B     32u  /* secondary / skill */
-/* 演示模式切换（rRootage 用）：手柄 Y。硬件掩码本来就有 BTN_Y(bit15)，
-   以前没往游戏层传；走和其它键同一条 held/rise 通路，边沿自动生成。 */
+/* 演示模式切换（rRootage 用）：手柄 Y。硬件掩码提供 BTN_Y(bit15)，
+   它和其它键走同一条 held/rise 通路，边沿自动生成。 */
 #define GC_Y     64u
-/* 渲染后端切换（SURVIVOR 的软件/硬件对比）：手柄 X。以前 X 和 B 合并成
-   GC_B，现在拆开单独走 rise，游戏内按一下就切 sw_mode。 */
+/* 渲染后端切换（SURVIVOR 压力展示的软件/硬件对比）：手柄 X。X 独立走
+   rise，避免长按重复切换；普通游戏流程不改变渲染后端。 */
 #define GC_X     128u
 
 /* Analogue stick dead zone in raw 16-bit units (~18%): the hardware's own
@@ -48,7 +48,6 @@ typedef struct {
   uint8_t back;       /* Q / ESC: leave the current game */
   uint8_t grab;       /* P: host asked for a frame dump */
   uint8_t hold;       /* %: host wants a JTAG grab; drain the engine and idle */
-  uint8_t quit;       /* board-level quit request (unused, reserved) */
   /* Analogue triggers, 0..255, straight from the wire. rRootage fires on RT,
      because a trigger is where a shmup player's finger already is. */
   uint8_t rt, lt;
@@ -148,8 +147,8 @@ static inline int32_t gc_motion_shape(int32_t raw,int32_t dz,int32_t gain,int32_
 
 /* Rumble. The receiver takes the classic 360 output report: eight bytes whose
    fourth and fifth carry the two motors. This is the only host-to-device path
-   the SoC has, and the endpoint/pid/payload sit in one place so a wrong guess
-   costs an application reflash rather than a bitstream rebuild. A pulse is
+   the SoC has, and the endpoint/pid/payload sit in one place so an incorrect
+   report layout requires an application reflash rather than a bitstream rebuild. A pulse is
    frame-timed (gc_rumble_poll runs inside gc_poll) and stops explicitly, because
    the pad latches whatever the last report said. */
 /* Level for the launcher's test key. Nothing on this board asks for more:

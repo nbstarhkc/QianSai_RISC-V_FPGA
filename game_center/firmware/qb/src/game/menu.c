@@ -22,8 +22,8 @@
 
 #include <genesis.h>
 
-#include "game.h"
-#include "sprites.h"
+#include "qb_game.h"
+#include "qb_sprites.h"
 #include "utilities.h"
 
 // constants

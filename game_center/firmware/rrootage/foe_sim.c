@@ -296,8 +296,7 @@ Foe* foes;
 Foe foes[FOE_MAX];
 #endif
 int nowait = 0;
-int g_foe_pipe = 0; /* 0 = software (default); 1 = HW mover. Auto-probe off: A/B
-                     * showed APB bulk copy makes p50 worse and barely helps peaks. */
+int g_foe_pipe = 0; /* 0 = software mover (default); 1 = hardware mover. */
 #ifndef REG
 #define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #endif
@@ -361,39 +360,6 @@ int foe_index_of(const Foe* fe) { return (int)(fe - foes); }
    lines), so only the slots that really hold something touch the records.
    Every write to spc goes through foe_mark() to keep the two in step. */
 uint8_t foe_live_flag[FOE_MAX];
-#ifdef RR_SOA
-/* Dense list order is observable by draw/diagnostics. Keep swap-last removal,
- * but find its position in O(1); reset count makes stale positions harmless. */
-static int16_t foe_live_idx[FOE_MAX];
-static uint16_t foe_live_pos[FOE_MAX];
-static int16_t foe_n_live;
-#ifndef RR_LIVE_LINEAR
-#define RR_LIVE_LINEAR 0
-#endif
-static inline void foe_live_push(int i)
-{
-    if (i >= 0 && i < FOE_MAX && foe_n_live < FOE_MAX) {
-        foe_live_pos[i] = (uint16_t)foe_n_live;
-        foe_live_idx[foe_n_live++] = (int16_t)i;
-    }
-}
-static inline void foe_live_drop(int i)
-{
-    int k, n, tail;
-    if (i < 0 || i >= FOE_MAX) return;
-    n = foe_n_live;
-    if (RR_LIVE_LINEAR) {
-        for (k = 0; k < n; k++) if (foe_live_idx[k] == i) break;
-    } else {
-        k = foe_live_pos[i];
-    }
-    if (k >= n || foe_live_idx[k] != i) return;
-    tail = foe_live_idx[n - 1];
-    foe_live_idx[k] = (int16_t)tail;
-    foe_live_pos[tail] = (uint16_t)k;
-    foe_n_live = (int16_t)(n - 1);
-}
-#endif
 #ifndef RR_SPAWN_BASELINE
 /* Allocation observes marks immediately; returning a slot does not reserve it. */
 static uint32_t foe_free_bits[FOE_MAX / 32];
@@ -693,9 +659,8 @@ static void add_foe_normal(Foe* parent, int d, int spd, int color)
         fe->morphCnt--;
         fe->morphRank = bml_f_mul(fe->morphRank, (fix_t)(0.77 * 281474976710656.0));
         idx = fe->morphCnt & (MORPH_PATTERN_MAX - 1);
-        /* 关键：morph 换的就是"这个子弹的弹幕"，barrage 索引必须跟着换 ——
-         * 否则它后续 createBullet 出来的子子弹会拿 node 索引去查另一个 parser 的树
-         * （索引跨 parser 越界，实测在 tick ~1006 段错误）。 */
+        /* morph 会替换该子弹使用的弹幕，barrage 索引必须同步更新；否则后续
+         * createBullet 产生的子子弹会用 node 索引访问另一个 parser 的数据。 */
         fe->barrage = fe->morphBarrage[idx];
         mp = foe_barrage(fe->barrage);
         if (!mp) { foe_mark(fe, BULLET); fe->shapeType = 2; foe_sync_appearance(fe); return; }
@@ -800,19 +765,9 @@ int foe_count_alive(void)
 }
 
 uint32_t g_foe_t_bml, g_foe_t_mv;
-/* Profiling clock. NEVER call blit2_hal_tick on the host oracle.
- *
- * ROOT CAUSE (desc_hash 81b3d2084fa82a52 -> 43c25cd942d1989f):
- *   tests/gc_host.h:  uint32_t tick(void) { return ++host_time; }
- *   rr_port.c:        blit2_hal_tick() -> tick()
- *   test_rrootage.py compiles with **both** -DRR_BOARD and -DRR_HOST_TEST.
- *   Timing foe_move_all therefore incremented the *simulated* CLINT on every
- *   probe. rr_loop's `delta = now - previous` grew => more logic steps per
- *   display frame => different bullet trajectory => command stream changed
- *   from stage 3 (first stage with live BML/morph).
- *   On the real board blit2_hal_tick *reads* mtime and is side-effect free.
- *   Gate on !RR_HOST_TEST — RR_BOARD alone is not enough.
- */
+/* Profiling clock. The board implementation reads CLINT mtime and has no side
+ * effects. Host builds provide a monotonic clock that does not advance game
+ * simulation time. */
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)
 #define FOE_PROF_TICK() blit2_hal_tick()
 #else
@@ -853,16 +808,10 @@ void foe_clear_zako(void)
 int foe_move_all(int tick)
 {
     int i, nf = 0;
-    /* HW mover left disabled on purpose -- see A/B in HANDOFF. Re-enable only
-     * after a design that does not bulk-copy foes[] over APB every frame. */
+    /* HW mover is disabled because the current design bulk-copies foes[] over
+     * APB every frame. Re-enable it only after removing that transfer cost. */
     g_last_tick = tick;
     { extern int g_bml_turn; g_bml_turn = tick; }
-#if defined(RR_SOA) && !defined(RR_PERF_SCAN_BASELINE)
-    /* PERF suppresses all BML batteries. Preserve turn/interval publication;
-       any unexpected live foe takes the original full ordered update. */
-    { extern int g_perf_mode; extern int foe_live_count(void);
-      if(g_perf_mode && foe_live_count()==0 && g_foe_pipe!=1) { interval=16; return 0; } }
-#endif
     for (i = 0; i < FOE_MAX; i++) {
         Foe* fe = &foes[i];
         if (!foe_live_flag[i]) continue;
@@ -919,8 +868,7 @@ int foe_move_all(int tick)
                  * exactly: the product is a multiple of 2^48, so the rounding
                  * never engages (the x1/x0 early-outs give the same values too).
                  * A native 32x64 multiply is therefore bit-identical, and skips
-                 * two QMTH APB round trips (82 cycles each, measured) per bullet;
-                 * these two calls were ~90% of all Q16.48 muls at stage 34. */
+                 * two QMTH APB round trips per bullet for this common rank. */
                 fix_t mxq = (fix_t)(mx0 + fe->vx) * fe->speedRank;
                 fix_t myq = (fix_t)(my0 + fe->vy) * fe->speedRank;
                 mx = (int)(mxq / FIX_ONE);

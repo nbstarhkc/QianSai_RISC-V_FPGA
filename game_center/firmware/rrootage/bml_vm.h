@@ -7,14 +7,13 @@
  * 数值约定：
  *   fix_t = int64_t，Q16.48（16 位整数 + 48 位小数）。为什么不是 Q16.16：
  *   $rand 的 Q16.16 表示误差 ~1.5e-5，被公式放大（如 `10+$rand*30`）后会让
- *   (int) 截断在整数边界翻转 —— 实测 68 个 barrage 里有若干会因此时序错位，
- *   且这种翻转率无法接受。Q16.48 的表示误差 ~3.6e-15，翻转概率降到 ~1e-10，
+ *   (int) 截断可能在整数边界翻转。Q16.48 的表示误差约 3.6e-15，
  *   同时对 360/term 等大值仍有足够的整数范围（±32768）。
  *   转换到整数一律用 (x / FIX_ONE)（向零截断），不用 >>（对负数是向 -inf）。
  *   乘除用 __int128 中间值 + 向零截断（见 bml_f_mul/bml_f_div）。
  *
- * 内存：全部静态容量（实测 68 个 barrages 的上限：36 节点 / 40 公式 /
- *   3 个 param / 2 个 top action）。
+ * 内存：全部静态容量（当前内容的上限：36 节点 / 40 公式 / 3 个 param /
+ *   2 个 top action）。
  *
  * 布局（D$ 4 KiB/1-way，每逻辑步逐颗子弹扫）：
  *   BmlImpl  只放 idle/move 每步必碰的热字段 + 命令游走小数组，压进 1–2 条
@@ -68,15 +67,15 @@ typedef struct BmlParser {
     const BmlFNode*  fpool;
     const uint8_t*   blob;
     int              length;
-    /* O(1) sibling walk (filled by bml_parse). 64 nodes is enough for every
-       baked barrage (measured max 36). */
+    /* O(1) sibling walk (filled by bml_parse). 64 nodes cover the baked
+       barrage set. */
     uint32_t*        next_sib;
 } BmlParser;
 /* Current game tick; foe_move_all publishes it so bml_impl_run need not
    bounce through a function pointer every impl every frame. */
 extern int g_bml_turn;
 
-/* Experimental fixed-child operands: opt in with RR_BML_OPERAND_INDEX.
+/* Optional fixed-child operands: enable with RR_BML_OPERAND_INDEX.
  * RR_BML_INDEX_BASELINE builds the same parse-time index but executes the old
  * name scans. No extra parser/impl storage; parse rebuilds nodes' reserved _r0.
  * Only child-list positions are cached, never parent/next or evaluated values. */

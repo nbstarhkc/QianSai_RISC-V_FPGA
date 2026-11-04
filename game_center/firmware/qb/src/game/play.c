@@ -27,10 +27,10 @@
 #include "actors/enemies/mine.h"
 #include "actors/player.h"
 #include "camera.h"
-#include "game.h"
+#include "qb_game.h"
 #include "managed_actor.h"
 #include "maps.h"
-#include "sprites.h"
+#include "qb_sprites.h"
 #include "stage.h"
 #include "utilities.h"
 

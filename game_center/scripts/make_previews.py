@@ -1,7 +1,7 @@
 """Turn the captured gameplay frames into the launcher preview tables.
 
-Input : game_center/assets/previews/{kit,shmup,qb,ecs}.bmp  (640x360 RGB, from
-        scripts/capture_frame_jtag.py - full colour, no UART posterising)
+Input : game_center/assets/previews/{kit,shmup,qb,ecs,rrootage}.bmp
+        (640x360 RGB)
 Output: firmware/locale/gc_previews.c/.h - one 320x180 preview per game, stored
         as a 256-entry ARGB palette plus a compressed plane of 8-bit indices.
 
@@ -18,7 +18,7 @@ because the linker's 5 MiB DDR window - the only region the affine engine and
 blitter can read - has barely 60 KiB of headroom: the tables cost ~24 KiB this
 way instead of 230 KiB raw.
 
-Run after re-capturing:  python game_center/scripts/make_previews.py
+Run after replacing a preview BMP:  python game_center/scripts/make_previews.py
 """
 import zlib
 from pathlib import Path

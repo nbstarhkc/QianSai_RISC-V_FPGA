@@ -8,9 +8,8 @@
    Two things are worth knowing before editing this file:
 
    - Headings use draw_text_big(), i.e. the 32x32 Chinese font at 1x/2x. The
-     16x16 font is never magnified: that is what made complex characters look
-     merged and out of proportion in the previous launcher.
-   - Everything is drawn through the main firmwareXs proven two-pass protocol
+      16x16 font is never magnified, which keeps complex characters legible.
+   - Everything is drawn through the firmware's two-pass protocol
      (ui_geom_begin -> ui_text_begin -> present). Geometry commands are queued
      first, glyphs follow in command order, and the CPU never writes text while
      a DMA fill is still in flight over the same pixels. */
@@ -23,6 +22,10 @@
 
 #define HEADER_H 68
 #define HDR_X    (W-236)          /* left edge of the right-hand status block */
+#define PAD_X    286              /* 64px title ends at x=276; leave a 10px gutter */
+#define PAD_DIR_X PAD_X
+#define PAD_BTN_X 348
+#define PAD_CELL_W 12
 #define LIST_X   8
 #define LIST_W   244
 #define LIST_Y   74
@@ -38,7 +41,7 @@
 #define IMG_STRIDE ((uint32_t)GC_PREVIEW_W*4u)
 
 /* ARGB scratch for the selected preview. It has to live inside the engine DMA
-   window 0x00100000..0x004FFFFF; this hole sits between the Kit sprite atlas
+   window 0x00100000..0x007FFFFF; this hole sits between the Kit sprite atlas
    (0x00300000..0x00362B00) and the Kit ground atlas (0x003A0000..0x003E0000),
    so it is free while the launcher owns the screen and every game re-uploads
    its own art when it starts. */
@@ -126,7 +129,7 @@ static int num_w(uint32_t v) {
    Decode the selected table (palette indices, fixed-block deflate) straight
    into the DMA scratch as ARGB, so the panel costs one COPY per frame.
    gc_inflate() lives in gc_common.c; the hub only owns the address, because a
-   COPY source has to sit inside 0x00100000..0x004FFFFF. */
+   COPY source has to sit inside 0x00100000..0x007FFFFF. */
 #define PV_TOTAL ((uint32_t)GC_PREVIEW_W*(uint32_t)GC_PREVIEW_H)
 
 /* Called only when the selection changes, and once when the launcher starts
@@ -251,8 +254,7 @@ static void chips_text(uint32_t fb) {
 
    The page owns the whole frame. It has to: this firmware draws geometry first
    and glyphs second, so a background painted in the geometry pass still sits
-   *under* the launcher's own labels - which is exactly how the first version of
-   this page ended up with two sets of text overlapping. Skipping the launcher
+   under the launcher's own labels. Skipping the launcher
    entirely (see hub_body/hub_body_text) is the only layout that is guaranteed
    to have nothing on top. */
 #define MP_W 520
@@ -428,15 +430,14 @@ static void hub_body_text(uint32_t fb) {
     static const uint16_t bits[4]={USB_GAMEPAD_BTN_B,USB_GAMEPAD_BTN_X,
                                    USB_GAMEPAD_BTN_START,USB_GAMEPAD_BTN_BACK};
     static const char *const btns[4]={"B","X","S","T"};
-    ui_label(fb,244,8,"PAD",0xff64748bu);
+    ui_label(fb,PAD_X,8,"PAD",0xff64748bu);
     /* Test the documented macros, not raw bit0: bit0 of the state word is the
-       report counter's LSB, so a hardcoded mask made this label flicker in
-       step with the receiver's reports. */
-    ui_label(fb,280,8,(st&USB_GAMEPAD_VALID)?"LIVE":"NO LINK",(st&USB_GAMEPAD_VALID)?0xff22c55eu:0xfff87171u);
+       report counter's LSB and changes with every receiver report. */
+    ui_label(fb,PAD_X+32,8,(st&USB_GAMEPAD_VALID)?"LIVE":"NO LINK",(st&USB_GAMEPAD_VALID)?0xff22c55eu:0xfff87171u);
     for(int i=0;i<5;i++)
-      ui_label(fb,244+i*17,26,dirs[i],(st&(USB_GAMEPAD_LEFT<<i))?0xff4ade80u:0xff334155u);
+      ui_label(fb,PAD_DIR_X+i*PAD_CELL_W,26,dirs[i],(st&(USB_GAMEPAD_LEFT<<i))?0xff4ade80u:0xff334155u);
     for(int i=0;i<4;i++)
-      ui_label(fb,335+i*17,26,btns[i],(bt&bits[i])?0xff4ade80u:0xff334155u);
+      ui_label(fb,PAD_BTN_X+i*PAD_CELL_W,26,btns[i],(bt&bits[i])?0xff4ade80u:0xff334155u);
   }
   chips_text(fb);
 
@@ -452,6 +453,10 @@ static void hub_body_text(uint32_t fb) {
   ui_label(fb,IMG_X+2,IMG_Y+(int)GC_PREVIEW_H+22,g->l1,0xff94a3b8u);
 
   /* footer */
+  /* Measured footer budgets at 1x: line 1 is 403 px left + 81 px right;
+     line 2 has at most 371 px for game keys, 117 px for the bench hint at
+     x=404, and 64 px for LINK at x=552; line 3 is 270 px left and 261 px for
+     the right-aligned stick telemetry at x=355. */
   ui_label(fb,12,H-52,"A D/STICK SELECT  F/A LAUNCH  1-5 QUICK  Q/START BACK",0xffcbd5e1u);
   {
     int nw=num_w(hub_plays[hub_sel]);
@@ -459,13 +464,14 @@ static void hub_body_text(uint32_t fb) {
     ui_label(fb,W-24-nw-8-text_w("PLAYS"),H-52,"PLAYS",0xff94a3b8u);
   }
   ui_label(fb,12,H-36,g->keys,0xff86efacu);
+  ui_label(fb,404,H-36,"STARTx3 BENCH",0xff4a566du);
   {
     uint32_t uf=V(0x18), ax=V(0x1c);
     const char *s=(uf||ax)?"LINK ERR":"LINK OK";
     uint32_t c=(uf||ax)?0xfff87171u:0xff22c55eu;
     ui_label(fb,W-24-text_w(s),H-36,s,c);
   }
-  ui_label(fb,12,H-20,"STICK A FIRE B SECOND START BACK  Y MOTION  STARTx3 BENCH",0xff4a566du);
+  ui_label(fb,12,H-20,"PAD A FIRE  B SECOND  Y MOTION",0xff4a566du);
   /* Live stick vectors (Q8) so an unreported axis is visible immediately.
      RX/RY is the motion channel: a Flydigi pad fuses its six-axis and drives
      the right stick on the Xbox wire, so after the pad is configured for
@@ -578,9 +584,8 @@ int gc_run_hub(uint32_t *fbin) {
       } else {
         /* Up/down picks a row inside the current column, left/right adjusts it
            (values wrap at both ends), and A moves between the X and Y columns.
-           Stepping by two used to keep the column pinned - the previous version
-           could not reach the Y column at all - and left/right cannot carry the
-           column switch because it is already the value adjuster. */
+           Left/right cannot also switch columns because it already adjusts the
+           selected value. */
         if(in.rise&GC_UP)    hub_mot_cell=(hub_mot_cell+6)%8;
         if(in.rise&GC_DOWN)  hub_mot_cell=(hub_mot_cell+2)%8;
         if(in.rise&GC_LEFT)  gc_motion_adjust(mot_row(),mot_axis(),-1),hub_mot_dirty=1;

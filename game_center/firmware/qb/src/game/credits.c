@@ -22,7 +22,7 @@
 
 #include <genesis.h>
 
-#include "game.h"
+#include "qb_game.h"
 #include "utilities.h"
 
 // private functions

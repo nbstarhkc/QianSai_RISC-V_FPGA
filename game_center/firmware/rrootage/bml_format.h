@@ -1,4 +1,4 @@
-/* bml_format.h — BulletML 二进制 token 流（BMLB）格式，由 tools/bmlc.py 生成。
+/* bml_format.h — BulletML 二进制 token 流（BMLB）格式。
  *
  * 目标：PC 端一次性编译，运行时零 XML/零字符串解析、零动态分配（RISC-V 侧可直接搬进 DDR）。
  * 所有整数小端。浮点已全部编译成 Q16.16 定点常量。

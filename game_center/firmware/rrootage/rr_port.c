@@ -1,19 +1,18 @@
-/* Main-engine adapter; no branch MMIO, frame scheduler or CPU pixel renderer. */
+/* Shared-engine adapter; no private MMIO, frame scheduler or CPU pixel renderer. */
 #include "game.h"
 #include "gc_common.h"
 #include "rr_board.h"
 #include "rr_bench.h"
 #include "atlas_table.h"
 #include "barrage_table.h"
-#include "rr_fastmath.h"   /* 诊断：量 fsqrt.d 与整数开方的实际周期 */
+#include "rr_fastmath.h"   /* 线段和三角形的宽整数除法/开方 */
 #include "letter_sim.h"    /* 演示模式叠加：FPS/DEMO 点阵字 */
 #include <string.h>
 
 /* 演示模式：手柄 Y 或串口 'i' 切换。开着时 rr_loop 每帧钉自机无敌、把
    nowait 置 1（关掉"活弹 >180 就把逻辑间隔爬向 32ms"的原版降速），
    并在屏幕右上角叠加 FPS/DEMO。默认 0，不动正常玩法。 */
-#ifndef RR_SOA
-/* AoS/宿主构建没有 SoA 的逐颗探针：给诊断键提供占位定义，保证标准构建可链接。 */
+/* Diagnostic counters shared by the descriptor and draw paths. */
 int g_probe_noang, g_probe_seq, g_probe_draw, g_probe_noread, g_probe_nostore;
 int g_probe_nodiv1, g_probe_nodiv2;
 int g_probe_samecell;
@@ -21,15 +20,15 @@ uint32_t g_probe_t_fill, g_probe_t_emit, g_probe_t_deg, g_probe_t_degn, g_probe_
 uint32_t g_probe_nfill, g_probe_nfall;
 uint32_t g_probe_t_commit, g_probe_t_commitn, g_probe_t_slot, g_probe_t_slotn;
 uint32_t g_probe_t_store, g_probe_t_n;
-#endif
 uint32_t g_demo = 0u;
 uint32_t g_hud_show = 1u;      /* 右带性能面板（h 键切换，所有关卡显示） */
 uint32_t g_hud_fps_x10 = 600u; /* 3 帧平滑后的 fps*10 */
-/* dump 调试：g_frame_no 每帧自增（确定性，用于两条构建按帧号对齐）；'z' 置 g_dump_req 让下一次绘制打印全部弹的字段 */
+/* dump 调试：g_frame_no 每帧自增，用于诊断记录按帧号对齐；
+   'z' 置 g_dump_req 让下一次绘制打印全部弹的字段。 */
 uint32_t g_frame_no = 0u; uint32_t g_dump_req = 0u;uint32_t g_agg_n = 0u; int32_t g_agg[8] = {0,0,0,0,0,0,0,0};
 uint32_t g_logic_no = 0u;
-/* 归因探针（临时）：把 boss / HUD 的绘制整段跳过，用来把"真工作量"与
-   "帧末等引擎"分开。段计时谁在帧末提交换谁就大，不分离就会误判。 */
+/* 诊断开关：跳过 boss / HUD 绘制，将"实际绘制工作量"与"帧末等待引擎"
+   分开统计，避免两类成本互相污染。 */
 int g_rr_skip_boss = 0, g_rr_skip_hud = 0;
 
 
@@ -52,8 +51,9 @@ int rr_diag_stage;
 int rr_diag_nomap;   /* diag: skip the 640x480->480x360 map (measurement only) */
 static uint32_t ladder_desc[16][20]
     __attribute__((section(".ddr_bss"),aligned(64)));
-/* Paired A/B: alternate the diagnostic mode every rendered frame and keep two
-   independent section accumulators, so slow game phases cannot bias one arm. */
+/* Paired measurement: alternate the diagnostic mode every rendered frame and
+   keep two independent section accumulators, so slow game phases cannot bias
+   either side. */
 int rr_diag_ab=-1;
 static const uint8_t ab_pairs[][2]={{0,1},{0,2},{0,3},{0,5}};
 static const char* const ab_names[]={"real/map","real/stores","real/probe","real/nosplit"};
@@ -137,14 +137,14 @@ static void rr_membench(void){
 }
 
 /* 'n' drop every descriptor, 'm' submit probe, 'j' cost-ladder step,
-   'o' one segment per line, 'b' cycle the paired A/B pair. */
+   'o' one segment per line, 'b' cycle the paired measurement set. */
 static void rr_pushbench(void);
 void rr_diag_key(char c){
     switch(c){
     case 'c': rr_membench(); break;
     case 'v': rr_pushbench(); break;
-    /* 'g' cycles the software ring depth: 64 -> 32 -> 16 -> 8 -> 64. Safe A/B
-       for how much the remaining ring back-pressure actually costs.
+    /* 'g' cycles the software ring depth: 64 -> 32 -> 16 -> 8 -> 64. This
+       compares how much the remaining ring back-pressure costs.
        NOTE: diagnostic keys must avoid gc_poll's mapped characters
        (a d w s f j k x space q p %), otherwise the key also acts as game input. */
     case 'g':
@@ -160,14 +160,14 @@ void rr_diag_key(char c){
         break;
     case 'n': rr_diag_nopush^=1; rr_printf("[rr] nopush=%d\n",rr_diag_nopush); break;
     case 'm': rr_diag_prof^=1;   rr_printf("[rr] submitprobe=%d\n",rr_diag_prof); break;
-    /* '9' 精灵缩放探针（面积 1/4）；'0' 抽画探针（只画 1/4 的弹）。 */
-    /* '7' 探针 C：只提交不读数组，判别分散读还是提交。 */
-    /* '6' 跳过 65536/sc；'5' 跳过 size/nominal。只用于测量。 */
+    /* '9' 精灵缩放测试（面积 1/4）；'0' 抽画测试（只画 1/4 的弹）。 */
+    /* '7' 只提交不读数组，用于区分散射读与提交成本。 */
+    /* '6' 跳过 65536/sc；'5' 跳过 size/nominal。 */
     /* '3' 跳过环 store。 */
     /* '4' 打印环写(4 store)累计拍数：判定 DDR 写是不是罪魁。 */
     /* '1' 打印环槽获取耗时（判定 CPU 是否在等引擎）。 */
     /* '8' 打印环提交耗时（判定引擎背压）。 */
-    /* '2' 探针 E：角度改 0（跳过 get_deg）；'p' 打印 get_deg 耗时。 */
+    /* '2' 角度改 0（跳过 get_deg）；'p' 打印 get_deg 耗时。 */
     case '2': { extern int g_probe_noang; g_probe_noang ^= 1;
                 rr_printf("[rr] probe_noang=%d\n", g_probe_noang); } break;
     /* 'w' 打印逐颗取数块耗时（含 get_deg；扣掉 'p' 的数即纯取数）。 */
@@ -201,7 +201,7 @@ void rr_diag_key(char c){
                 rr_printf("[rr] probe_noread=%d\n", g_probe_noread); } break;
     case '0': { extern int g_probe_draw; g_probe_draw = (g_probe_draw == 1) ? 4 : 1;
                 rr_printf("[rr] probe_draw=%d\n", g_probe_draw); } break;
-    /* 'u' 探针：所有弹强制同一 cell/尺寸（纹理取数归因）。 */
+    /* 'u' 所有弹强制同一 cell/尺寸，用于比较纹理取数成本。 */
     case 'u': { extern int g_probe_samecell; g_probe_samecell ^= 1;
                 rr_printf("[rr] samecell=%d\n", g_probe_samecell); } break;
     case 'j': rr_diag_stage=(rr_diag_stage+1)%3; rr_printf("[rr] stage=%d\n",rr_diag_stage); break;
@@ -209,18 +209,16 @@ void rr_diag_key(char c){
     case 'l': { extern int bench_nbat; bench_nbat = bench_nbat>=12 ? 1 : bench_nbat+1;
                 rr_printf("[rr] bench_nbat=%d\n",bench_nbat); } break;
     case 'o': rr_diag_nosplit^=1; rr_printf("[rr] nosplit=%d\n",rr_diag_nosplit); break;
-    /* 't' A/Bs the RTL dual sampler (flag13) inside one boot. */
+    /* 't' toggles the RTL dual sampler (flag13) inside one boot. */
     case 't': dual_sample^=1u; rr_printf("[rr] dual_sample=%u\n",dual_sample); break;
     /* 'i' 演示模式（和手柄 Y 同一个开关；串口入口便于无手柄时切换与自测）。 */
     case 'i': g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); break;
     case 'h': g_hud_show ^= 1u; rr_printf("[rr] hud=%u\n", g_hud_show); break;
     case 'z': { extern uint32_t g_dump_req; g_dump_req=1u; } break;   /* dump 本帧所有已绘制弹 */
-    /* 归因：';' 跳过 boss 绘制、'.' 跳过 HUD 绘制（只用于 A/B） */
+    /* ';' 跳过 boss 绘制，'.' 跳过 HUD 绘制。 */
     case ';': g_rr_skip_boss ^= 1; rr_printf("[rr] skip_boss=%d\n", g_rr_skip_boss); break;
     case '.': g_rr_skip_hud ^= 1; rr_printf("[rr] skip_hud=%d\n", g_rr_skip_hud); break;
     case 'y': rr_bench_stop(); break;
-#ifdef RR_SOA
-#endif
     case 'b':
         rr_diag_ab++;
         if(rr_diag_ab>=(int)(sizeof(ab_pairs)/sizeof(ab_pairs[0])))rr_diag_ab=-1;
@@ -236,8 +234,8 @@ int* __errno(void){static int value;return &value;}
 #ifdef RR_HOST_TEST
 /* host 链不链 gc_common.o：震动是板端副作用，这里给空实现。 */
 void gc_rumble(unsigned char l,unsigned char r){(void)l;(void)r;}
-/* 't' 键的 A/B 开关。板端定义在 firmware/hw.c（它会把它并进 cfg_flags 的
- * flag13），宿主测试不链接那个文件，所以这里补一个定义：宿主侧没有 RTL，
+/* 't' 键的诊断开关。板端定义在 firmware/hw.c（它会把它并进 cfg_flags 的
+ * flag13），宿主模型不链接那个文件，所以这里补一个定义：宿主侧没有 RTL，
  * 这个值只被 rr_diag_key 存取，不影响仿真出的命令流。 */
 uint32_t dual_sample = 1u;
 #endif
@@ -286,13 +284,10 @@ int foe_load_barrage(const char* path){
 
 /* Pixel boundaries use one rational scale for both axes. No vertical crop,
  * no stretching: 640x480 -> 480x360 centred in the 640x360 scanout. */
-/* Exact signed n/3 for a 32-bit numerator. GCC could not strength-reduce the
-   64-bit `/3` in this adapter, so every affine command made six calls into
-   libgcc's __divdi3 (a 32-iteration software loop): the pushbench measured
-   2 311 ticks/command for the matrix adaptation alone. The products here
-   (s16.16 coefficient x pixel delta) stay inside int32, and the range check
-   keeps the 64-bit path for anything unexpected. Verified exact against C
-   truncating division over 200 000 random 32-bit values. */
+/* Exact signed n/3 for a 32-bit numerator. The quick path uses a 32-bit
+   multiply/shift so it does not call libgcc's __divdi3. The products here
+   (s16.16 coefficient x pixel delta) stay inside int32; the range check keeps
+   the 64-bit path for anything outside that contract. */
 static inline __attribute__((always_inline)) int32_t rr_div3(int64_t n){
     if(n>=(int64_t)-2147483647-1&&n<=(int64_t)2147483647){
         int32_t q=(int32_t)(((int64_t)(int32_t)n*0x55555556ll)>>32);
@@ -411,7 +406,6 @@ static void rr_pushbench(void){
        不含引擎提交）。同时给出只算几何（stage=1）的对照。 */
     {
         extern void d2_frag_q(int32_t,int32_t,int32_t,int32_t,int,int,int,int,int);
-        extern uint32_t g_n_qd;
         uint32_t t0,t1;int nop=rr_diag_nopush;
         rr_diag_nopush=1;
         t0=tick();
@@ -435,7 +429,6 @@ static void rr_pushbench(void){
         t1=tick();
         rr_printf("[rr] bench d2_frag(maponly) %u ticks/op\n",(t1-t0)/2000u);
         rr_diag_stage=0;rr_diag_nopush=nop;
-        (void)g_n_qd;
     }
     rr_diag_stage=0;
     {
@@ -497,8 +490,7 @@ int rr_submit_affine(uint32_t src,uint32_t dst,uint32_t w,uint32_t h,uint32_t ss
     uint32_t off;
     int vx,vy,x,y,x1,y1,mw,mh;
     if(rr_diag_stage==3)return 0;
-    /* 与旧 push_cmd 相同的顺序：先判 nopush 再做映射。这样 'n' 诊断的口径
-       （丢弃描述符时不做 map）保持不变。 */
+    /* 先判断 nopush，再做地址映射；丢弃描述符时不执行映射。 */
     if(rr_diag_nopush){g_nopush_cmds++;return 0;}
     off=dst-rr_fb;
     if(dst<rr_fb||off>=FB_BYTES||ss!=FB_STRIDE)rr_exit(3);
@@ -543,7 +535,7 @@ void rr_frame_begin(void){
         for(int i=0;i<16;i++)ab_prev[i]=g_sec[i];
     }
     rr_engine_start=eng_cycles;rr_ring_start=stage_eng[0];
-    /* Grid colors are baked by the branch's d2_bg_tile_make. */
+    /* Grid colors are baked by d2_bg_tile_make. */
     static int grids_ready;
     if(!grids_ready){
         extern void rr_grid_colors(uint32_t* colors);
@@ -597,10 +589,8 @@ RrInput rr_poll(void){
     rr_nfrag0=g_n_fragdraw2;
     GcInput in=gc_poll();RrInput r={in.pad,in.rise,in.back,0,in.ch,in.mx,in.my,in.rt,in.lt};
     /* 演示模式切换：手柄 Y（硬件掩码 bit15，gc_common 已映射成 GC_Y）。
-       注意别和 gc_poll 的映射字符冲突——手柄位不走 ASCII 通路，安全。
-       PERF 模式里 Y 改作 T0~T4 档位切换，不再动演示模式。 */
-    { extern int g_perf_mode;
-      if(in.rise&GC_Y && !g_perf_mode){ g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); } }
+       手柄位不走 ASCII 通路，不会与键盘字符冲突。 */
+    if(in.rise&GC_Y){ g_demo^=1u; rr_printf("[rr] demo=%u\n",g_demo); }
     if(in.hold){gc_hold_for_capture(rr_fb);r.rebase=1;}
     /* The host reads the framebuffer after we return; flush first, or it can
        see dirty lines the CPU has not written back yet. Every other screen
@@ -611,7 +601,7 @@ RrInput rr_poll(void){
 void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
                   int x,int y,int shield,int laser,int bullets){
     static uint32_t previous_time,previous_frame;
-    static uint32_t prev_ec,prev_sq,prev_line,prev_box,prev_qd,prev_flush,prev_stall,prev_nopush;
+    static uint32_t prev_ec,prev_sq,prev_line,prev_box,prev_flush,prev_stall,prev_nopush;
     static uint32_t prev_submit,prev_flusht;
     /* The report is queued into the shared async TX ring. Writing it byte by
        byte straight to the UART cost ~43 us per character, i.e. ~28 ms of
@@ -624,34 +614,22 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
     unsigned fps=previous_frame&&elapsed?(unsigned)((uint64_t)(frame-previous_frame)*100000000u/elapsed):0;
     unsigned count=frame-previous_frame;
     unsigned nf=count?count:1u;
-    extern uint32_t g_n_ec,g_n_sq,g_n_line,g_n_box,g_n_qd;
+    extern uint32_t g_n_ec,g_n_sq,g_n_line,g_n_box;
     uint32_t flush=ring_flushes,stall=ring_stalls,nopush=g_nopush_cmds;
     uint32_t submit=g_t_submit,flusht=ring_flush_ticks;
     previous_frame=frame;previous_time=now;
     rr_printf("RR frame=%u logic=%u status=%d stage=%d mode=%d x=%d y=%d shield=%d laser=%d bullets=%d\n",
               frame,logic,status,stage,mode,x,y,shield,laser,bullets);
-#ifdef RR_SOA
-    /* Element-scene telemetry for the N/size/FPS curve (auto count ramp). */
-    { extern int g_perf_mode;
-      extern int elem_live_count(void), elem_target_count(void);
-      extern int elem_display_px(void), elem_pattern_get(void);
-      if (g_perf_mode)
-          rr_printf("RRE n=%d target=%d size=%d pat=%d fps=%u\n",
-                    elem_live_count(), elem_target_count(), elem_display_px(),
-                    elem_pattern_get(), fps);
-      if(g_perf_mode){extern int g_perf_inplace;extern uint32_t g_perf_inplace_steps,g_perf_inplace_births,g_perf_inplace_deaths;
-        rr_printf("RRI inplace=%d steps=%u births=%u deaths=%u%c",g_perf_inplace,g_perf_inplace_steps,g_perf_inplace_births,g_perf_inplace_deaths,10);}}
-#endif
     /* Per-frame averages; cmds is the last completed frame's descriptor count. */
-    rr_printf("RRD cmds=%u bbox=%u ec=%u sq=%u line=%u box=%u qd=%u flush=%u stall=%u nopush=%u"
+    rr_printf("RRD cmds=%u bbox=%u ec=%u sq=%u line=%u box=%u flush=%u stall=%u nopush=%u"
               " submit_us=%u flush_us=%u\n",
               d2_cmd_count(),
               (unsigned)d2_bbox_pixels(),
               (g_n_ec-prev_ec)/nf,(g_n_sq-prev_sq)/nf,(g_n_line-prev_line)/nf,
-              (g_n_box-prev_box)/nf,(g_n_qd-prev_qd)/nf,
+              (g_n_box-prev_box)/nf,
               (flush-prev_flush)/nf,(stall-prev_stall)/nf,(nopush-prev_nopush)/nf,
               (submit-prev_submit)/(100u*nf),(flusht-prev_flusht)/(100u*nf));
-    prev_ec=g_n_ec;prev_sq=g_n_sq;prev_line=g_n_line;prev_box=g_n_box;prev_qd=g_n_qd;
+    prev_ec=g_n_ec;prev_sq=g_n_sq;prev_line=g_n_line;prev_box=g_n_box;
     prev_flush=flush;prev_stall=stall;prev_nopush=nopush;
     prev_submit=submit;prev_flusht=flusht;
 #ifdef RR_BOSS_PROF
@@ -745,14 +723,6 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
         g_sec[4]/(100u*count),g_sec[5]/(100u*count),g_sec[6]/(100u*count),g_sec[7]/(100u*count),
         g_sec[8]/(100u*count),g_sec[9]/(100u*count),g_sec[10]/(100u*count),g_sec[11]/(100u*count),
         g_sec[12]/(100u*count),g_sec[13]/(100u*count),g_sec[14]/(100u*count),g_sec[15]/(100u*count));
-#ifdef RR_SOA
-    { extern uint32_t g_bg_ev[14]; extern uint32_t g_bg_fr; extern void rr_bg_perf_reset(void);
-      unsigned nf2 = g_bg_fr ? g_bg_fr : 1u;
-      rr_printf("RRB bg busy=%u samp=%u cache=%u rwait=%u rdat=%u arb=%u wblk=%u wbeat=%u waitb=%u awb=%u wpend=%u sfeed=%u frames=%u\n",
-        g_bg_ev[0]/nf2,g_bg_ev[1]/nf2,g_bg_ev[2]/nf2,g_bg_ev[3]/nf2,g_bg_ev[4]/nf2,g_bg_ev[5]/nf2,
-        g_bg_ev[6]/nf2,g_bg_ev[7]/nf2,g_bg_ev[8]/nf2,g_bg_ev[9]/nf2,g_bg_ev[10]/nf2,g_bg_ev[11]/nf2,g_bg_fr);
-      rr_bg_perf_reset(); }
-#endif
     /* Same split, but only the part of each section spent blocked on the ring. */
     rr_printf("RRS us/frame bg=%u boss=%u laser=%u frag=%u ship=%u bullet=%u hud=%u"
               " menu=%u player=%u bossup=%u foe=%u fragup=%u\n",
@@ -779,7 +749,7 @@ void rr_telemetry(unsigned frame,unsigned logic,int status,int stage,int mode,
     g_n_cmd_max=0;g_n_frag_max=0;
 #ifdef RR_ENGINE_PROF
     /* PER1 event counters, stopped for a coherent snapshot. p00..p13 come from
-       blit_dma (busy/sample/cache/read/write), p16..p31 from the SoC shared
+       blit engine (busy/sample/cache/read/write), p16..p31 from the SoC shared
        DDR master port. Reading 32 APB registers once per report is noise. */
     {
         static int perf_ok=-1;
@@ -827,7 +797,7 @@ void gc_run_rrootage(uint32_t* fb){
 /* 演示模式叠加：画在**游戏画面之外**的右侧黑边里（游戏坐标 x 512..636 → 屏幕
    464..557，即场地裁剪带 [128,512) 之外、640 映射范围之内），所以不占任何游戏
    元素、也不压 boss 计时器。
-   写法：先临时解除场地裁剪（不解除就画不出去），用黑底把上一帧的字擦掉（这块
+   写法：先解除场地裁剪（不解除就画不出去），用黑底把上一帧的字擦掉（这块
    本来就是背景黑边），再写两行字，最后恢复裁剪。
    两行都是纯白：上行 "FPS nn"，下行 "DEMO"（仅演示模式）。帧率自己算（0.5 s 窗口），
    与 rr_fps 同口径（1e8 ticks/s）。字形用游戏自己的 letter_draw（d=0 时字形在锚点

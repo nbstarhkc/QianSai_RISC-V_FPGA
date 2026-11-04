@@ -149,7 +149,7 @@ void rr_bench_start(void)
 /* PERF 测试模式：把 Boss 的电池强制到定制 BML 程序上。
  *
  * 程序 68..70 是 PC 端编译、追加进 barrage.bin 的 perf 目录 BML
- * （game_center/scripts/add_perf_barrages.py）。Boss 的结构、rank、电池布局、
+ * （仓库内已生成的压力测试弹幕资源）。Boss 的结构、rank、电池布局、
  * 移动、HUD 全部保持正常关卡那一套，只有 setFoeBattery 选中的弹幕程序被替换。
  *
  * T1/T3 的“颜色循环 / 形状尺寸交替”在绘制时按弹的池序分配（g_perf_look），

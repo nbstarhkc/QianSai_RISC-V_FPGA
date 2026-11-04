@@ -8,12 +8,12 @@
 //   * the player, ghosts and daggers as the game's own 16x16 textures at
 //     scale 3 (48 px), circle colliders r=24 (dagger r=18).
 // This port mirrors that 1:1 on the blit engine. The engine's command
-// validator (rtl/blit_dma.v) caps one command at 2048x2048 pixels, strides at
-// 65532 B and DMA windows at DDR 0x1000000, so the 6144x3072 backdrop cannot
+// validator (rtl/blit_engine.v) caps one command at 2048x2048 pixels and strides at
+// 65532 B, with DMA addresses in 0x00100000..0x007FFFFF, so the 6144x3072 backdrop cannot
 // live as one prerendered image; instead the world is kept as the game's own
 // data (MAP_TILES cell table) and painted the way Tiled draws it: a camera
-// move repaints the visible window tile by tile (~154 x 48 px colour-key
-// blits, ~13 us each measured), and a stationary frame only re-blits the
+// move repaints the visible window tile by tile with 48 px colour-key blits,
+// and a stationary frame only re-blits the
 // 1-4 tiles under each entity's old rectangle. Movement uses the upstream
 // constants (player 300 px/s, ghost 25, dagger 150, damage 2, ghost hp 10 /
 // 2 XP, spawner interval by level). The RISC-V core never writes a pixel.
@@ -26,10 +26,10 @@
 #include <string.h>
 
 /* ---- game-center memory map -------------------------------------------------
-   Main's RTL already keeps FB0/FB1/FB2 at 0x100000/0x200000/0x400000 and the
-   Kit tile atlas at 0x300000.  The branch ECS map windows therefore move to
-   the free 0x600000..0x800000 span below the application image.  The RTL DMA
-   aperture is widened to 0x00800000 by this branch so COPY/BLEND can use them.
+   The shared RTL keeps FB0/FB1/FB2 at 0x100000/0x200000/0x400000 and the
+   Kit tile atlas at 0x300000. The ECS map windows therefore use the free
+   0x600000..0x800000 span below the application image. The DMA aperture ends
+   at 0x00800000 so COPY/BLEND can access both windows.
    The ECS tile and sprite atlases are copied into the same aperture at start. */
 #define ECS_GC_DDR __attribute__((section(".gcram")))
 #define GPIO_IN REG(SYSTEM_GPIO_0_IO_CTRL)
@@ -46,7 +46,7 @@
 #define TILE_ASTRIDE (TILE_ATLAS_COLS * TILE_PX * 4u)
 
 #define MAPWIN0 0x00600000u
-#define MAPWIN1 0x006e1000u              /* 640x360x4 = 0xE1000 later */
+#define MAPWIN1 0x006e1000u              /* MAPWIN0 + 640x360x4 */
 #undef TILE_ATLAS_ADDR
 #define TILE_ATLAS_ADDR 0x00520000u
 #define ECS_ATLAS_ADDR  0x00560000u
@@ -106,10 +106,6 @@ static uint32_t g_eng5, g_eng6, g_eng7;  // ... split by batch op (5=key,6=copy,
 static uint32_t g_p1, g_p2, g_p3, g_p4;   // update() phase cycles: enemies/separation/shots/rest
 static uint32_t vdrop;                    // presents the scanout refused (pending / bad base)
 static uint32_t g_n5, g_n6, g_n7;        // entries submitted per op
-static uint32_t bench_wall_blit, bench_eng_blit, bench_wall_fill, bench_eng_fill,
-                bench_wall_band, bench_eng_band;   // startup cost breakdown
-static uint32_t bench_wall_blit_live, bench_eng_blit_live, bench_wall_fill_live,
-                bench_eng_fill_live, bench_wall_band_live, bench_eng_band_live;
 static int opts[6];
 
 // ---------------------------------------------------------------- low level
@@ -119,7 +115,6 @@ static void barrier_(void) { barrier(); }
 // and the TX FIFO never frees. A diagnostic print must never hang the game, so
 // drop the byte after a short spin instead of blocking forever.
 
-static int err_n __attribute__((unused));                       // rejected-command counter
 static int show_stats;                  // our counters: hidden by default (serial 'I' toggles)
 // Hand the finished buffer to the scanout. The base/present mailboxes refuse a
 // write while the previous present is still pending, so wait (bounded) for the
@@ -127,32 +122,17 @@ static int show_stats;                  // our counters: hidden by default (seri
 // frame on screen, which is exactly the flicker the triple buffering must avoid.
 static int ecs_exit, ecs_grab, ecs_hold;
 
-/* Main's present() owns the flip mailbox and the present_active bookkeeping,
+/* present() owns the flip mailbox and the present_active bookkeeping,
    and it keeps the three-buffer rotation this file drives (it hands back the
    buffer that is neither displayed nor just presented). Writing V(8)/V(12)
-   directly left that state stale, so the next present_wait() - going back to the
-   launcher, or a JTAG hold - failed with FAIL=5 after every ECS session. */
+   directly would leave that state stale and break the next present_wait(). */
 static uint32_t ecs_present(uint32_t base) {
   return present(base);            /* returns the buffer to draw into next */
 }
 
-static void cmd_ds(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
-                   uint32_t ss, uint32_t ds, uint32_t color, uint32_t key, uint32_t alpha) {
-  (void)alpha;
-  if (op == 1u)      blit(OP_FILL, 0u, dst, w, h, 4u, ds, color, 0u, 0u);
-  else if (op == 2u) blit(OP_COPY, src, dst, w, h, ss, ds, 0u, key, 0u);
-  else if (op == 3u) blit(OP_COPY, src, dst, w, h, ss, ds, 0u, key, 1u);
-  else               blit(OP_BLEND, src, dst, w, h, ss, ds, color, key, 0u);
-  g_cmds++;
-}
-static void cmd(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
-                uint32_t ss, uint32_t color, uint32_t key, uint32_t alpha) {
-  cmd_ds(op, src, dst, w, h, ss, STRIDE, color, key, alpha);
-}
-
-/* The branch's op=5/6/7 batch engine is replaced by the same recorded display
-   list submitted through main's DESC ring. This preserves command order while
-   using the RTL that is already in the main branch. */
+/* The source port's op=5/6/7 batch engine is replaced by the same recorded
+   display list submitted through the shared descriptor ring. This preserves
+   command order while using the platform's existing RTL. */
 #define DL_MAX 1200
 static uint32_t dl_src[DL_MAX] ECS_GC_DDR, dl_dst[DL_MAX] ECS_GC_DDR;
 static uint32_t dl_w[DL_MAX] ECS_GC_DDR, dl_h[DL_MAX] ECS_GC_DDR;
@@ -415,7 +395,7 @@ static void move_actor(ent_t* e, int dx, int dy, int r) {
 
 // 0 -> stamp the text on the bare map; otherwise fill the text's own 8-px band
 // with that colour first. Text drawn over a panel/box must not show the world
-// through the glyph gaps (the "letters on a map patch" bug).
+// through gaps between glyph pixels.
 static uint32_t hud_bg;
 static void hud_text(int x, int y, const char* t) {
   int n = 0;
@@ -572,7 +552,7 @@ static int32_t isqrt32(int32_t v) {                 // integer sqrt, v >= 0
   return x;
 }
 // nearest of 16 flight directions: the one with the largest dot product, which
-// is exactly the closest angle (used to pick the pre-rotated dagger sprite)
+// is exactly the closest angle (for selecting the pre-rotated dagger sprite)
 static int dir_bucket(int32_t vx, int32_t vy) {
   static const int16_t DX[16] = {0, 383, 707, 924, 1000, 924, 707, 383, 0, -383, -707, -924, -1000, -924, -707, -383};
   static const int16_t DY[16] = {-1000, -924, -707, -383, 0, 383, 707, 924, 1000, 924, 707, 383, 0, -383, -707, -924};
@@ -741,9 +721,8 @@ static void player_hit(int dmg) {
 }
 
 // ---------------------------------------------------------------- input
-// Input is the PC keyboard, the Play.bat controller and the wireless gamepad
-// (A/B dash). Until any input arrives an attract-mode AI plays by itself (and is the way this build is
-// measured without a human at the board).
+// Input is the PC keyboard, the Play.bat controller and the wireless gamepad.
+// Until any input arrives, an attract-mode AI controls the player.
 static void ai_think(void) {
   int bx = 0, by = 0, nearest = 1 << 30;
   for (int i = 0; i < ECS_MAX_ENEMY; i++) if (enemies[i].act) {
@@ -769,18 +748,6 @@ static void ai_think(void) {
   }
   if (state == 2) in_dash = ((++ai_t % 90) < 4);   // hard pause: pick after 1.5 s
 }
-// Screenshot: dump the displayed frame (2x downsampled, BGR bytes) over UART.
-static void __attribute__((unused)) screenshot(void) {
-  const volatile uint8_t* fb = (const volatile uint8_t*)(uintptr_t)g_front;
-  puts_("\nSHOT\n");
-  for (uint32_t y = 0; y < 240; y++)
-    for (uint32_t x = 0; x < 320; x++) {
-      uint32_t i = (y * 2) * STRIDE + (x * 2) * 4;
-      putc_(fb[i]); putc_(fb[i + 1]); putc_(fb[i + 2]);
-    }
-  puts_("\nENDS\n");
-}
-
 static void read_input(void) {
   GcInput in = gc_poll();
   ecs_exit = in.back != 0;
@@ -805,9 +772,9 @@ static void read_input(void) {
 
 // ---------------------------------------------------------------- update
 // Pack the live pools to the front of their arrays. The D-cache is 4 KB and one
-// ent_t is ~40 B, so striding over 220 slots made the O(n^2) ghost separation
-// and the dagger-vs-ghost scan cache-miss bound (measured 4.4 ms/frame at 16
-// ghosts, ~74 cycles per pair test). Indices a dagger stored in its Pierce/Chain
+// ent_t is ~40 B, so compacting keeps the O(n^2) ghost separation and the
+// dagger-vs-ghost scan within a small working set. Indices a dagger stored in
+// its Pierce/Chain
 // hit set are remapped so it keeps tracking the ghosts it already hit.
 static void compact_pools(void) {
   uint8_t map[ECS_MAX_ENEMY];
@@ -892,7 +859,7 @@ static void update(void) {
   ecs_cam_y = (camfy >> 8) - VIEW_H / 2;
 
   // spawn pressure ramps well past the kill rate so the horde saturates at
-  // ENEMY_CAP - that ceiling is the number this demo exists to measure
+  // ENEMY_CAP.
   // upstream spawner: one enemy per spawn tick just outside the view, re-rolled
   // while the point lands inside a collider; the interval shrinks per level:
   // interval = max(0.0167s, BASE - 2*level/100) with BASE = 1 s
@@ -1143,38 +1110,6 @@ static void ecs_upload_assets(void) {
   report("ecs_tiles=", 262144u);
 }
 
-static void __attribute__((unused)) run_bench(int live) {
-  // live=0: before the first present (display idle); live=1: mid-game, so the
-  // scanout is reading the framebuffer at the same time. The difference is the
-  // cost of sharing DDR with the display.
-  const ecs_sprite_t* sp = &ECS_SPRITES[ECS_GHOST];
-  uint32_t b0, b1;
-  b0 = tick_();
-  for (int i = 0; i < 200; i++)
-    cmd(3, ATLAS + (uint32_t)sp->y * ECS_ATLAS_W * 4u,
-        g_back + (uint32_t)(100 + (i & 15)) * STRIDE + 64u,
-        sp->w, sp->h, ECS_ATLAS_W * 4u, 0, 0, 255);
-  b1 = tick_();
-  uint32_t wall = (b1 - b0) / 200u / 67u, eng = B(0x2c);
-  if (live) { bench_wall_blit_live = wall; bench_eng_blit_live = eng; }
-  else      { bench_wall_blit = wall; bench_eng_blit = eng; }
-  b0 = tick_();
-  for (int i = 0; i < 50; i++)
-    cmd(2, ECS_TILES + 64u, g_back + 100u * STRIDE + 64u,
-        256u, 16, TILE_ASTRIDE, 0, 0, 255);   // 256*4 <= the tile atlas stride (engine rule)
-  b1 = tick_();
-  wall = (b1 - b0) / 50u / 67u; eng = B(0x2c);
-  if (live) { bench_wall_band_live = wall; bench_eng_band_live = eng; }
-  else      { bench_wall_band = wall; bench_eng_band = eng; }
-  b0 = tick_();
-  for (int i = 0; i < 200; i++)
-    cmd(1, 0, g_back + 100u * STRIDE + 64u, 1, 1, 4, 0xff00ff00u, 0, 255);
-  b1 = tick_();
-  wall = (b1 - b0) / 200u / 67u; eng = B(0x2c);
-  if (live) { bench_wall_fill_live = wall; bench_eng_fill_live = eng; }
-  else      { bench_wall_fill = wall; bench_eng_fill = eng; }
-}
-
 void gc_run_ecs(uint32_t *fbin) {
   blit_fence();
   present_wait();
@@ -1193,8 +1128,8 @@ void gc_run_ecs(uint32_t *fbin) {
   autoplay = ai_t = show_stats = 0;
   ecs_exit = ecs_grab = ecs_hold = 0;
   gc_reset_input();
-  /* Same launch banner the other ported games print, so host tools (and the
-     preview capture script) can tell when the ECS session really started. */
+  /* Same launch banner the other ported games print, so host tools can tell
+     when the ECS session really started. */
   gc_uart_report("play", "ecs");
   enter_title();
   next_frame = tick_();
@@ -1219,7 +1154,7 @@ void gc_run_ecs(uint32_t *fbin) {
     uint32_t drawn = g_back;
     g_back = ecs_present(drawn);
     g_front = drawn;
-    /* main's CLINT runs at 100 MHz; do not carry the branch's 66.67 MHz
+    /* The CLINT runs at 100 MHz; do not carry the source port's 66.67 MHz
        calibration across to this bitstream. */
     next_frame += FRAME_CYCLES;
     if ((int32_t)(next_frame - tick_()) > 0) {

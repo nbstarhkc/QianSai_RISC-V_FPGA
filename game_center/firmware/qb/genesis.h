@@ -180,7 +180,7 @@ u32 getApproximatedDistance(s32 dx, s32 dy);
 // regains control without a reset.
 bool qbShouldExit(void);
 
-// The branch's entry point, renamed so the launcher can call it as a function.
+// The game's entry point, renamed so the launcher can call it as a function.
 // Returns to the caller once qbShouldExit() is TRUE.
 int qbGameMain(bool _hardReset);
 

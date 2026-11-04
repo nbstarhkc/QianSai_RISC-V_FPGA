@@ -1,19 +1,19 @@
-/* blit2_sim.h — PC 端「板子环境」：blit_dma_v2 + pixel_operator_v2 的功能模型。
+/* blit2_sim.h — blit_engine + pixel_operator 的共享功能模型。
  *
- * 目的：让 rRootage 的渲染真正走我们的引擎（而不是 Python numpy 合成），
- * 从而在没有板子的情况下验证命令流/描述符/带宽预算。
+ * rRootage 的游戏逻辑和命令生成共用这一套描述符语义。
  *
- * 忠实度依据（逐条对齐 RTL，不是"照着文档猜"）：
- *   - pixel_operator_v2.v 的 div255/mix/mix_add/mix_mod（含 16 位上下文回绕）
- *   - pixel_operator_v2.v 的写选通：SOLID/COPY 恒写；KEY 判 src!=key；
+ * 模型与 RTL 的对应关系：
+ *   - pixel_operator.v 的 div255/mix/mix_add/mix_mod（含 16 位上下文回绕）
+ *   - pixel_operator.v 的写选通：SOLID/COPY 恒写；KEY 判 src!=key；
  *     ALPHA 判 src.a!=0 && ga!=0；ADD 判 a!=0；MOD 判 src.a!=0
- *   - blit_dma_v2.v 的 op 映射：rect op1..6 -> operator 0..5；affine 直接用 cfg_afop(3..5)
- *   - blit_dma_v2.v 的 affine 整数步进（与 tests/tb_blit_dma_v2.sv 的 aff_check 同式）：
+ *   - blit_engine.v 的 op 映射：rect op1..6 -> operator 0..5；affine 直接用 cfg_afop(3..5)
+ *   - blit_engine.v 的 affine 整数步进（与 RTL 的 affine 步进定义同式）：
  *       u_s = u0 + m00*x + m01*y ; v_s = v0 + m10*x + m11*y ; uu = u_s>>>16 ; vv = v_s>>>16
  *       越界像素喂 alpha=0（由算子的 alpha 门自己丢弃）
  *   - 参数校验条件（*_ok）与 RTL 一致
- *   - DDR 布局取自板端：FB0=0x00100000 / FB1=0x00230000，640x480 ARGB8888，
- *     stride=640*4；DMA 窗口 0x00100000..0x00FFFFFF
+ *   - 独立模型的 DDR 布局：FB0=0x00100000 / FB1=0x00230000，640x480 ARGB8888，
+ *     stride=640*4；模型地址上限为 0x01000000。集成固件的 DMA 窗口是
+ *     0x00100000..0x007FFFFF。
  */
 #ifndef BLIT2_SIM_H
 #define BLIT2_SIM_H
@@ -30,7 +30,7 @@
 #define FB_STRIDE   (FB_W * 4)
 #define FB_BYTES    (FB_STRIDE * FB_H)
 
-/* DMA 地址窗口（RTL: 0x00100000..0x00FFFFFF） */
+/* 独立模型的地址上限；集成 RTL 的有效窗口见 DMA_END。 */
 #define DMA_LO      0x00100000u
 #define DMA_HI      0x01000000u
 
@@ -93,7 +93,7 @@ int blit2_affine_f(uint32_t src, uint32_t dst, int bw, int bh, int sw, int sh, i
                    int32_t m00, int32_t m01, int32_t m10, int32_t m11,
                    int32_t u0, int32_t v0, int afop, int alpha, uint32_t flags);
 
-/* 自检：把 tests/tb_blit_dma_v2.sv 的 T4/T5/T6/T7 在模型上重跑，返回错误数 */
+/* 自检：重跑仿射变换与边界条件，返回错误数 */
 int blit2_selftest(void);
 
 /* 把像素写进描述符队列（构建期或每帧用） */

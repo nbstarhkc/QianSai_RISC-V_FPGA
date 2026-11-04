@@ -16,8 +16,7 @@
 
 #include <stdint.h>
 
-/* floor(sqrt(x))，x 为 64 位无符号。两端共用（线段长度等整数几何）。 */
-/* floor(sqrt(x))，x 为 64 位无符号 */
+/* floor(sqrt(x))，x 为 64 位无符号；两端共用。 */
 static inline uint64_t rr_isqrt64(uint64_t x)
 {
     uint64_t r = 0, bit = (uint64_t)1 << 62;
@@ -37,7 +36,7 @@ typedef double rr_uwide;
 typedef struct { uint64_t hi, lo; } rr_u128v;
 
 #ifdef RR_WIDE_PROF
-/* 性能归因：板端每帧打印这些计数（单位=次/帧），用来看定点数学的调用量 */
+/* 性能计数：板端每帧打印这些计数（单位=次/帧），显示定点数学的调用量。 */
 extern uint32_t g_rw_mul, g_rw_div, g_rw_udiv, g_rw_isqrt, g_rw_grad;
 #define RW_CNT(x) do { g_rw_##x++; } while (0)
 #else
@@ -207,14 +206,13 @@ static inline int64_t rr_grad_q112(int64_t dy, int64_t dx)
 
 /* caller 侧计数器（rr_grad_q112 在 gap 里被调） */
 
-/* ---- QMTH APB leaf (rtl/qmath.v) : optional accel for bml_f_mul/div ----
+/* ---- QMTH APB leaf (rtl/qmath_accel.v) : optional accel for bml_f_mul/div ----
  *
- * 宿主测试（tests/test_rrootage.c）也定义 RR_BOARD —— 它要的是板端的定点语义，
- * 但进程里没有 APB，读下面这段 MMIO 会直接 SEGV，所以 RR_HOST_TEST 下整个叶子
- * 退化成"不存在"：bml_f_mul/bml_f_div 于是走软件实现，那正是宿主测试要验的
- * 参考路径（QMTH 与它逐位一致，由板端 qmth_selftest 负责证）。
+ * 宿主模型也定义 RR_BOARD，以获得与板端相同的定点语义，但进程里没有 APB；
+ * 因此 RR_HOST_TEST 下整个叶子退化成"不存在"，bml_f_mul/bml_f_div 走软件
+ * 参考路径。QMTH 与软件路径逐位一致，由板端 qmth_selftest 验证。
  * RR_NO_QMTH（build_firmware 的同名环境变量）同样把叶子编掉：同一个 bit 下
- * 做 QMTH 开/关的 A/B，结果逐位相同，只差速度。 */
+ * 比较 QMTH 开关前后的结果，两者逐位相同，只差速度。 */
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST) && !defined(RR_NO_QMTH)
 #define RR_QMTH_LEAF 1
 #endif
@@ -245,7 +243,7 @@ static inline int64_t rr_qmth_op(int64_t a, int64_t b, uint32_t op)
     }
 }
 
-#else  /* 宿主测试：没有 APB */
+#else  /* 宿主模型：没有 APB */
 
 static inline int rr_qmth_present(void) { return 0; }
 static inline int64_t rr_qmth_op(int64_t a, int64_t b, uint32_t op)

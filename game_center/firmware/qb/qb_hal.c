@@ -1,21 +1,21 @@
 /* Platform layer for quantum-burst (MIT, (c) Devon Powell) inside the boot
    game center.
 
-   The game sources under qb/src and qb/inc are the branch's originals (two
+   The game sources under qb/src and qb/inc are unchanged (except for two
    clearly marked porting edits: an A button also starts the menu, and the
    credits screen restarts play because it needs a text/fade path we do not
    implement). Everything below maps the SGDK surface they use onto the
-   main-branch RTL:
+   platform RTL:
 
      stage background : ONE op=2 COPY of the 320x224 window out of a 576-column
                         ARGB ring that mirrors the game's own 1664x384 art
      sprite / text    : ONE op=3 alpha BLEND per sprite or glyph
      VDP_resetScreen  : ONE op=1 FILL
-     frame flip       : main's blocking two-buffer present() (FB2 stays off the
+     frame flip       : the shared blocking two-buffer present() (FB2 stays off the
                         scanout so the stage ring can live there)
 
-   The branch ran this game on its own RTL with a 640x480 output; here the
-   320x224 Genesis screen is centred on main's 640x360 frame at (160,68). */
+   The original game used a 640x480 output; here the 320x224 Genesis screen is
+   centred on the platform's 640x360 frame at (160,68). */
 #include "game.h"
 #include "gc_common.h"
 #include "qb_mem.h"
@@ -47,7 +47,7 @@ extern const unsigned char _binary_qb_font_z_bin_end[];
 #define QB_BLOB_LEN(a) ((uint32_t)((a##_end) - (a##_start)))
 
 /* Column-major 8-bit stage art + palette: CPU-only, far above the affine
-   window, and 639 KiB so it must not sit in the 44 KiB OCR region. */
+   window, and 639 KiB so it must not sit in the 12 KiB hot region. */
 static uint8_t  qb_stage_idx[QB_MAP_W * QB_MAP_H] GC_DDR;
 static uint32_t qb_stage_pal[256]                 GC_DDR;
 static uint32_t qb_ring_filled                    GC_DDR;
@@ -278,7 +278,7 @@ void JOY_readAnalog(s16 *ax, s16 *ay) { *ax = g_joyAx; *ay = g_joyAy; }
 void JOY_setEventHandler(void (*handler)(u16 joy, u16 changed, u16 state)) { g_joyHandler = handler; }
 
 /* The launcher's unified input carries the PC keyboard, the Play.bat
-   controller and the wireless gamepad: A is confirm/fire, B or X is START
+   controller and the wireless gamepad: A is confirm/fire, B is START
    (pause), and Start/Back on the pad is the Q action handled below. */
 static void qbPollInput(GcInput *in) {
   u16 state = 0;

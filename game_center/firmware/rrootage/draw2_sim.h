@@ -2,13 +2,13 @@
  *
  * 这是"把他们的渲染引擎移植到我们的引擎系统"的落点：几何语义、调用顺序、混合模式
  * 都按 screen.c / background.c 的原函数，**改动只在输出端** —— 原来 glBegin/glVertex
- * 直接画，现在改成往 blit_dma_v2 的描述符队列里压命令（op7 affine 贴图集 cell、
+ * 直接画，现在改成往 blit_engine 的描述符队列里压命令（op7 affine 贴图集 cell、
  * op5 add 混合、op1 solid 填色）。
  *
  * 坐标约定与 screen.c 一致：传进来的 (x,y,z) 是世界单位、y 向上；内部做
  *   m = 15/(15-z)（gluPerspective(45)+zoom=15 的透视放大），
  *   sx = 320 + x*PX*m , sy = 240 - y*PX*m
- * 与 tools/render_sim.py（Python 合成器）完全同式，便于两条路径逐像素对拍。
+ * 命令计算与参考实现采用同一套整数公式，便于逐像素核对。
  */
 #ifndef DRAW2_SIM_H
 #define DRAW2_SIM_H
@@ -46,13 +46,10 @@ const D2Cell* d2_cell(const char* name);
 void d2_begin_frame(uint32_t fb_base);
 void d2_clear(int r, int g, int b);   /* 原版 glClear：整屏一条 SOLID（PC/工具用）*/
 void d2_set_clear_color(int r, int g, int b);   /* 只设底色不发命令（板端走背景整屏覆盖）*/
-void d2_bg_cells_bake(int r, int g, int b, int a);   /* 预烘轴对齐背景线 cell */
-int  d2_bg_line_axis(float x1, float y1, float x2, float y2, int r, int g, int b, int a);
 /* 烘平铺背景 tile；cellname!=NULL 取图集 cell 的线色/alpha，否则用 (lr,lg,lb) 与 a */
 /* 每帧各绘制路径的调用次数（板端性能诊断用；d2_begin_frame 清零） */
 extern uint32_t g_n_ec, g_n_sq, g_n_line, g_n_box;
 extern uint32_t g_n_fragcall;
-extern uint32_t g_b_det, g_b_clip, g_b_nan, g_b_big;
 uint32_t d2_bg_tile_make(const char* cellname, int a, int lr, int lg, int lb,
                          int cr, int cg, int cb);
 void d2_bg_plane_tile_q(uint32_t tile, int ang, int32_t phxq, int32_t phyq,
@@ -101,8 +98,6 @@ void d2_box_i(int x, int y, int half_w, int half_h, int r, int g, int b);  /* �
 void d2_flush_boxes(void);
 #endif
 void d2_title_logo(int x0, int y0, int x1, int y1);   /* 标题 logo（原版 drawTitleBoard） */
-void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r, int g, int b, int a);
-
 /* 统计（给预算报告用） */
 typedef struct {
     int cmds, cmds_affine, cmds_rect;

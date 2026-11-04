@@ -1,8 +1,7 @@
-/* frame_sim.c — 整帧路径：游戏逻辑 → draw2（他们的渲染）→ blit2（我们的引擎）→ framebuffer。
+/* frame_sim.c — 整帧路径：游戏逻辑 → draw2 → blit2 命令流 → framebuffer。
  *
- * 这就是"在 PC 上模拟板子环境"跑完整游戏：游戏侧（BulletML 定点 VM / boss / foe / 自机 /
- * 碎片）一行不改，只是把渲染从 Python 合成器换成经过 blit_dma_v2 命令流的路径，
- * 于是能回答两个只能上板回答的问题：一帧要发多少条命令、引擎吞吐够不够。
+ * 帧控制器运行 BulletML 定点 VM、boss、foe、自机和碎片逻辑，并通过
+ * Blit 命令流提交渲染。命令行模式可用于统计每帧命令数和引擎工作量。
  *
  * 用法：
  *   frame_sim <barrage_root> <frames> [stage] [mode] [--ppm-dir DIR] [--stride N] [--quiet]
@@ -25,17 +24,6 @@ static inline uint32_t bp_tick(void) { return 0u; }
 #endif
 #include <math.h>
 #endif
-/* PERF mode state. The element-table scene keeps the normal boss/stage/HUD;
-   only the barrage content comes from elem_step()/elem_draw(). */
-int g_perf_mode;
-#ifdef RR_SOA
-/* PERF element scene (stream firmware only). The boss/stage/HUD are the normal
-   ones; these drive the simplified-logic barrage. */
-void elem_reset(void); void elem_set_target(int); void elem_add_target(int);
-void elem_add_size(int); int elem_display_px(void); void elem_bench_restart(void);
-void elem_step(int,int); void elem_set_pattern(int); void elem_next_pattern(void);
-int elem_live_count(void); void elem_draw(void);
-#endif
 #include "boss_sim.c"
 
 #include "draw2_sim.h"
@@ -52,8 +40,8 @@ static BgPlane g_bg[BG_PLANES] = {
     { 8, 16, 3 << 16, 2 << 16, -(10 << 16), -2621, 3277,  992, "line_bg1",  50 },
 };
 static int32_t g_bg_ox[BG_PLANES], g_bg_oy[BG_PLANES];
-/* 平铺背景（1 层 1 条 COPY 命令）。实测：ADD 版 8.1M cycles（要读 dst），
- * COPY + 预乘清屏色版 ~1.0M；视觉相同的前提是背景紧跟整屏清屏之后画。 */
+/* 平铺背景（1 层 1 条 COPY 命令）。COPY 不读取目标像素；背景必须紧跟在
+ * 整屏清屏之后绘制，以保持与加法合成相同的视觉结果。 */
 static uint32_t g_bg_tiles[3];
 void rr_grid_colors(uint32_t* colors){
     for(int p=0;p<3;p++)colors[p]=*(const uint32_t*)(uintptr_t)g_bg_tiles[p];
@@ -61,7 +49,6 @@ void rr_grid_colors(uint32_t* colors){
 
 
 
-uint32_t g_n_qd;   /* 兼容遥测字段：QD 已随绘制整数化删除，恒 0 */
 
 /* ---- 关卡参数（attractmanager.c: initStageState）---- */
 #define STAGE_NUM 40
@@ -190,8 +177,8 @@ static void draw_background(void)
     }
 }
 
-/* ---------------- boss（对应 render_sim.draw_boss） ---------------- */
-extern int g_rr_skip_boss, g_rr_skip_hud;   /* 归因探针（rr_port.c） */
+/* ---------------- boss 渲染 ---------------- */
+extern int g_rr_skip_boss, g_rr_skip_hud;   /* 绘制诊断开关（rr_port.c） */
 static void draw_boss_engine(void)
 {
     int t, j, k;
@@ -344,7 +331,7 @@ uint32_t g_n_cmd_max, g_n_frag_max;
 uint32_t g_stall[16];
 /* Frame-loop phase totals (ticks). The section timers only cover the logic step
    and render_frame, so a frame that exceeds their sum is spending the rest in
-   the input poll, the batch handoff or the 60 Hz pacing loop. */
+   the input poll, the batch publication or the 60 Hz pacing loop. */
 uint32_t g_loop[4];
 extern uint32_t stage_eng[8];
 static uint32_t g_sec_t;
@@ -382,9 +369,8 @@ static void render_frame(void)
 #ifdef RR_BOARD
     if(blit2_ext_features & 1u) {
         d2_set_clear_color(5,7,13);
-        /* 游戏内两侧是静态底色：只写场地。换状态后必须先做满 4 帧全宽 —— 三缓冲有 3 块
-         * framebuffer，只擦 2 帧会漏掉一块，那块的两侧会永久留着上一状态的内容
-         * （实测：标题的提示串残影一直挂在两侧 [41,563)）。*/
+        /* 游戏内两侧是静态底色：只写场地。三缓冲轮换需要覆盖全部三块
+         * framebuffer；状态切换后先执行四帧全宽刷新，避免任一侧带残留上一状态。 */
         {
             static int last_st = -1, full = 4;
             if (g_shell_status != last_st) { last_st = g_shell_status; full = 4; }
@@ -550,7 +536,7 @@ static void write_ppm(const char* path)
  * 照 rr.c 的 status 机与 attractmanager.c 的标题菜单/结算画面。 */
 #define ST_TITLE     0
 #ifdef RR_PERF_REPLAY
-/* Fixed simulation ticks and an explicit boss destruction event allow A/B
+/* Fixed simulation ticks and an explicit boss destruction event allow a
  * comparison independent of renderer speed. Only benchmark builds use this.
  * Buffer measurements in DDR; never block on UART inside a measured frame. */
 #define PERF_FRAMES 240
@@ -563,10 +549,6 @@ static struct { uint32_t upd,build,submit,total,cmds,frag,crc; } perf_rows[PERF_
 #define STG_BOX_NUM  (MODE_NUM + STAGE_NUM + 1)
 #define QUIT_STAGE_NUM STAGE_NUM
 static int g_status = ST_TITLE, g_slcStg, g_slcMode = RR_MODE;
-#ifdef RR_SOA
-static int g_perf_style = 0;
-extern void rr_perf_apply(int);
-#endif
 static int g_actual_stage, g_actual_mode;
 static int g_goCnt, g_clearCnt, g_titleCnt, g_demoStg;
 static int g_stageX[STG_BOX_NUM], g_stageY[STG_BOX_NUM];
@@ -586,13 +568,13 @@ static void title_grid_init(void)      /* attractmanager.c: initAttractManager *
     }
 }
 
-/* 最炫关卡（“满天飞”示范关）：PC 逐关实测 40 关 × 4 模式的峰值在场弹数，
- * 每模式取前三。标题里画成放大 + 金色，方便直接选来演示性能。 */
+/* 高密度示范关卡：每种模式选择三个峰值在场弹数较高的关卡，
+ * 标题中放大并以金色显示，便于直接进入压力较大的场景。 */
 static const int g_hot_stages[4][3] = {
-    { 18, 16, 15 },   /* NORMAL：峰值 647 / 520 / 511 弹 */
-    { 33, 17, 30 },   /* PSY   ：1017 / 815 / 566 */
-    { 26, 33, 35 },   /* IKA   ： 654 / 619 / 549 */
-    { 24, 28, 20 },   /* GW    ：1020 / 1020 / 930 */
+    { 18, 16, 15 },   /* NORMAL */
+    { 33, 17, 30 },   /* PSY */
+    { 26, 33, 35 },   /* IKA */
+    { 24, 28, 20 },   /* GW */
 };
 static int stage_is_hot(int stg)
 {
@@ -649,10 +631,6 @@ static void gameover_draw(void)
 static void rr_begin_stage(int stg, int md)
 {
     int pm = md;
-#ifdef RR_SOA
-    g_perf_mode = (md == 4);
-    if (g_perf_mode) pm = 0;   /* 测试场景复用 NORMAL；档位跨重开保留 */
-#endif
     score=0;
     g_actual_stage = stg; g_actual_mode = md;
     mode = pm;
@@ -660,34 +638,7 @@ static void rr_begin_stage(int stg, int md)
     player_init(pm);
     lives = 2; gameOver = 0; shipUsed = 0;
     init_stage_state(stg);
-#ifdef RR_SOA
-    /* PERF: a normal boss stage. The boss's BML batteries are suppressed
-       below; the element table supplies the barrage. The tier only selects
-       the look (g_perf_look). */
-    if (g_perf_mode) {
-        if (g_perf_style < 0 || g_perf_style > 4) g_perf_style = 0;
-        rr_perf_apply(g_perf_style);
-    } else {
-        rr_perf_apply(-1);   /* normal stage: no script override */
-    }
-#endif
     createBoss(stageSeed, stageRank, stg / SAME_RANK_STAGE_NUM);
-#ifdef RR_SOA
-    if (g_perf_mode) {
-        /* Normal boss/stage/HUD, but no BulletML batteries: the element table
-           below is the only barrage source. The boss is kept alive so the
-           scene is a boss fight, not a test bench. */
-        int j, k;
-        for (j = 0; j < boss.patternNum; j++) {
-            boss.topAttack[j].barrageType = NOT_EXIST_BARRAGE;
-            for (k = 0; k < boss.batteryGroupNum; k++)
-                boss.batteryGroup[k].attack[j].barrageType = NOT_EXIST_BARRAGE;
-        }
-        boss.shield = BOSS_SHIELD_MAX;
-        boss.patternChangeShield = BOSS_SHIELD_MAX;
-        elem_reset(); elem_set_pattern(0);
-    }
-#endif
 }
 
 /* 原版 attractmanager.c: initTitleStage(stg) —— 演示用的关卡；stg<0（模式格）按 0 处理 */
@@ -731,11 +682,10 @@ int rr_game_main(void)
 #define RR_BUILD_ID "unversioned"
 #endif
     rr_printf("[rr] app %s\n", RR_BUILD_ID);
-    rr_printf("\n[rr] blit_dma_v2: %s\n", blit2_selftest() ? "ID FAIL" : "BLT2 ready");
+    rr_printf("\n[rr] blit_engine: %s\n", blit2_selftest() ? "ID FAIL" : "BLT2 ready");
     if (rr_assets_load() != 0) { rr_printf("[rr] assets FAIL\n"); return 1; }
     boss_barrage_table_board();
     rr_printf("[rr] bake bg cells\n");
-    d2_bg_cells_bake(250, 200, 20, 100);
     for (i = 0; i < BG_PLANES; i++)
         g_bg_tiles[i] = d2_bg_tile_make(i == 0 ? NULL : g_bg[i].cell,
                                         g_bg[i].alpha, 250, 200, 20, 5, 7, 13);
@@ -761,8 +711,8 @@ int rr_game_main(void)
     rr_printf("[rr] stage %d mode %d seed %d barrage %d\n",
               RR_STAGE, mode, stageSeed, rr_barrage_count());
 
-    {   /* CLINT 换算校准：拿 vsync 周期当尺子。实测 eng 段与引擎 cycles 完全吻合，
-         * 说明 CLINT 与引擎同是 100 MHz（1 tick = 10 ns），下面的 /100 是对的。 */
+    {   /* CLINT/引擎时钟换算：用 vsync 周期校准，两者均为 100 MHz
+         * （1 tick = 10 ns），因此下面的 /100 得到微秒数。 */
         uint32_t c0 = blit2_hal_tick(), c1;
         int k;
         for (k = 0; k < 60; k++) blit2_wait_vsync();
@@ -853,7 +803,7 @@ int rr_game_main(void)
         }
         b1 = blit2_hal_tick();
         rr_printf("[rr] BENCH d2_square: %u cycle/call\n", (unsigned)((b1 - b0) / (per * 5u) / 10u));
-        /* d2_star：端点光晕（emit_cell_ang 整数路径）*/
+        /* d2_star：端点光晕（整数仿射路径）*/
         b0 = blit2_hal_tick();
         for (bi = 0; bi < 5; bi++) {
             blit2.desc_count = 0;
@@ -1056,7 +1006,7 @@ int rr_game_main(void)
         /* 原版 move() 里每步都要跑的游戏更新（SECU(i) 记的是它**上面**那块的时间） */
         SECU(5);                       /* 5 = 状态机 + 准备 */
 #ifdef RR_INVINCIBLE
-        ship.invCnt = 1000;   /* 测试用：长期停留在游戏内（便于抓帧核对两侧）*/
+        ship.invCnt = 1000;   /* 标题演示中的自机保持安全状态。 */
 #endif
         if (g_status == ST_INGAME || g_status == ST_CLEAR) {
             player_move(1);
@@ -1281,12 +1231,11 @@ int rr_game_main(void)
             for(i=0;i<(int)nwin;i++) rr_printf(" %u",frame_times[i]);
             rr_printf("\n");
             /* build 段分节（累计 32 帧的均值）：0=清屏+背景 1=boss 2=激光 3=碎片 4=自机 5=弹 6=HUD */
-            rr_printf("[rr]  N=%u calls/frame: emit_cell %u d2_square %u line %u box %u QD %u\n",
+            rr_printf("[rr]  N=%u calls/frame: cells %u d2_square %u line %u box %u\n",
                       (unsigned)nwin,
                       (unsigned)(g_n_ec / nwin), (unsigned)(g_n_sq / nwin),
-                      (unsigned)(g_n_line / nwin), (unsigned)(g_n_box / nwin),
-                      (unsigned)(g_n_qd / nwin));
-            g_n_ec = g_n_sq = g_n_line = g_n_box = 0; g_n_qd = 0;
+                      (unsigned)(g_n_line / nwin), (unsigned)(g_n_box / nwin));
+            g_n_ec = g_n_sq = g_n_line = g_n_box = 0;
             rr_printf("[rr]  sec us: bg %u boss %u laser %u frag %u ship %u bullet %u hud %u\n",
                       (unsigned)(g_sec[0] / (100u * nwin)), (unsigned)(g_sec[1] / (100u * nwin)),
                       (unsigned)(g_sec[2] / (100u * nwin)), (unsigned)(g_sec[3] / (100u * nwin)),
@@ -1349,8 +1298,8 @@ int main(int argc, char** argv)
     uint64_t tot_cmds = 0, tot_bbox = 0, tot_cycles = 0;
     int max_cmds = 0;
 
-    {   /* 位置参数按"第几个"记，不能用 startStage==3 当哨兵：
-         * 那样 `frame_sim <root> <frames> 3 0` 会把 mode 也写进 stage（实测踩过）。 */
+    {   /* 位置参数按出现顺序计数；stage 的合法值包含 3，不能把
+         * startStage==3 当作哨兵，否则后续 mode 参数会被并入 stage。 */
         int npos = 0;
         for (i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--ppm-dir") == 0 && i + 1 < argc) ppm_dir = argv[++i];
@@ -1379,7 +1328,6 @@ int main(int argc, char** argv)
     blit2.desc_base = blit2_alloc(4096u * 80u);
     printf("# desc ring @ %08x (4096 cmds)\n", blit2.desc_base);
     d2_init("art2/atlas.bin", "art2/atlas_manifest.txt");
-    d2_bg_cells_bake(250, 200, 20, 100);   /* line_bg0 的色/alpha */
     for (i = 0; i < BG_PLANES; i++)        /* 平铺背景：与板端同一路（wrap+不透明） */
         g_bg_tiles[i] = d2_bg_tile_make(i == 0 ? NULL : g_bg[i].cell,
                                         g_bg[i].alpha, 250, 200, 20, 5, 7, 13);
@@ -1421,7 +1369,7 @@ int main(int argc, char** argv)
     init_stage_state(startStage);
     createBoss(stageSeed, stageRank, startStage / SAME_RANK_STAGE_NUM);
 
-    printf("# frame_sim: game logic unchanged; rendering via blit_dma_v2 model\n");
+    printf("# frame_sim: game logic unchanged; rendering via the blit2 command model\n");
     printf("# stage=%d mode=%d seed=%d rank=%.3f  fb=%dx%d stride=%d\n",
            startStage, mode, stageSeed, (double)stageRank / 281474976710656.0,
            FB_W, FB_H, FB_STRIDE);
@@ -1449,7 +1397,7 @@ int main(int argc, char** argv)
                     (float)boss.y / FIELD_SCREEN_RATIO);
         blit2_stats_reset();
         d2_stats_reset();
-        g_n_fragcall = 0; g_n_ec = 0; g_b_det = g_b_clip = g_b_nan = g_b_big = 0;
+        g_n_fragcall = 0; g_n_ec = 0;
         render_frame();
         {
             int n = d2_end_frame();
@@ -1465,11 +1413,10 @@ int main(int argc, char** argv)
 
         if (tick % stride == 0) {
             if (!quiet)
-                printf("%6d %5d %5d %8u %5u %8d %8d %9ld %12llu %10llu  bail %u/%u/%u/%u\n",
+                printf("%6d %5d %5d %8u %5u %8d %8d %9ld %12llu %10llu\n",
                        tick, foe_count_alive(), frag_alive(), (unsigned)g_n_fragcall, (unsigned)g_n_ec,
                        d2_stats.cmds_affine, d2_stats.cmds_rect, d2_stats.px_bbox,
-                       (unsigned long long)blit2.est_cycles, (unsigned long long)tot_cmds,
-                       (unsigned)g_b_det, (unsigned)g_b_clip, (unsigned)g_b_nan, (unsigned)g_b_big);
+                       (unsigned long long)blit2.est_cycles, (unsigned long long)tot_cmds);
             if (ppm_dir) {
                 snprintf(path, sizeof(path), "%s/frame_%04d.ppm", ppm_dir, tick);
                 write_ppm(path);

@@ -19,7 +19,7 @@
                               * 所以越界阈值 ±FIELD_HEIGHT_8/2 = ±61440，
                               * boss 初始 y = -FIELD_HEIGHT_8/3 = -40960
                               * （对应屏幕 y = 240 + (-40960/10000)*PX = 82，
-                              * 与 README 记录的 BOSS 初始位吻合）。 */
+                              * 与 BOSS 的初始位置一致）。 */
 #define FIELD_WIDTH_8  (FIELD_WIDTH << 8)
 #define FIELD_HEIGHT_8 (FIELD_HEIGHT << 8)
 #define COMMAND_SCREEN_SPD_RATE 512
@@ -55,12 +55,10 @@ int foe_barrage_count(void);
 
 /* ---- foe 池 ---- */
 /* Hot fields first: foe_move_all + drawBullets touch these every tick/frame.
-   The 224 B record lives in DDR with a 4 KiB 1-way D-cache — cold-first cost
-   ~7 line fills per scan. Draw used to read morphBulletShape/Size[] in the cold
-   tail every bullet (fixed scene: bullet section 28 ms vs shape+angmath+push
-   7.6 ms — the missing ~20 ms was this loop: get_deg + 2 float divs + cold
-   morph* loads, outside d2_shape's timers). bshape/bsize are the *active*
-   appearance, kept in sync with morphBullet*[shapeType] — same values, hot. */
+   The 224 B record lives in DDR with a 4 KiB 1-way D-cache, so placing the
+   frequently used fields together reduces line fills during a pool scan.
+   bshape/bsize are the active appearance, kept in sync with
+   morphBullet*[shapeType]. */
 typedef struct Foe {
     int spc;
     int x, y;            /* pos  */
@@ -74,8 +72,7 @@ typedef struct Foe {
     int color, shapeType, fireCnt;
     int   bshape;        /* = morphBulletShape[shapeType] */
     fix_t bsize;         /* = morphBulletSize[shapeType]  */
-    /* 原来这里还有一个 float bsize_f（qd_of 每颗一次的缓存）；绘制已改用
-       bsize>>32 的 s16.16，这个浮点字段与其注释一起删除。 */
+    /* 绘制使用 bsize>>32 得到的 s16.16 值。 */
 
     fix_t rank;
     int morphCnt, morphHalf, morphType;
@@ -109,7 +106,6 @@ void foe_init_tables(void);      /* 填 sctbl/tantbl（启动时调用一次） 
 int  sctbl_shared(int i);        /* degutil.c 的 sctbl（含确定化的越界区） */
 int  tantbl_get(int i);          /* degutil.c 的 tantbl */
 int  get_deg(int x, int y);      /* degutil.c 的 getDeg */
-float get_distance_float(float x, float y);
 void foe_srand_msvc(unsigned int s);
 Foe* foe_get_next(void);
 void foe_remove_forced(Foe* fe);

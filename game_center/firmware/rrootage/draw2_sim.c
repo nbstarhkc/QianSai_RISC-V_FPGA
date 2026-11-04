@@ -1,6 +1,6 @@
-/* draw2_sim.c — screen.c / background.c 的绘制 → blit_dma_v2 命令（见 draw2_sim.h）。
+/* draw2_sim.c — screen.c / background.c 的绘制到 blit 命令（见 draw2_sim.h）。
  *
- * 命令构造的对应关系（与 tools/render_sim.py 的 Python 合成器同式，便于对拍）：
+ * 命令构造的对应关系：
  *   线      -> op7 贴 line_unit（1px 宽、1 世界单位长的 cell），M = [perp | dir*k]
  *   四边形  -> op7 贴 tri_unit 两次（仿射把三角形精确映射成三角形，填充无误差）
  *   星/烟   -> op7 贴 star_big / smoke_big，scale/alpha 按 diffuse 公式，混合用 ADD
@@ -10,7 +10,7 @@
  *   自机    -> op7 贴 ship_r{相位} / ship_inv；破片 -> 预烘的彩色线段 cell
  *   UI 框   -> op1 SOLID 矩形
  *
- * 已知的两处"照抄既有实现"的近似（不是本轮引入，保留以便 A/B 对拍）：
+ * 两处与参考实现共用的近似：
  *   1. bake 出来的 cell 是 40px/世界单位，而 PX=38.6274 —— 线长与三角会有约 3.5% 富余；
  *      Python 合成器同样如此（k = L/PX 与 40px cell 的组合），这里保持一致。
  *   2. 引擎的 affine 用 floor(u) 取源像素（RTL 行为），而合成器用 round(u)：
@@ -89,10 +89,10 @@ uint32_t g_t_submit;
 uint32_t g_seg_in, g_seg_rej, g_seg_ok, g_seg_fail;
 int g_dump_tag, g_dump_n;   /* 描述符 dump（诊断） */
 uint32_t g_line_nocell, g_line_cull, g_line_short, g_line_call;
-int g_probe_dump_frag, g_probe_dump_line;   /* 旧触发（保留兼容） */
+int g_probe_dump_frag, g_probe_dump_line;   /* 兼容入口：描述符转储开关 */
 /* 'o': force one segment per line (fewer, larger descriptors). */
 int rr_diag_nosplit;
-/* Per-frame A/B driver, written by rr_port.c each frame. */
+/* Per-frame diagnostic-mode driver, written by rr_port.c each frame. */
 int rr_diag_mode;
 
 /* 预烘的碎片线段（白线 × fragColors[cp]） */
@@ -105,13 +105,10 @@ typedef struct { char name[40]; int32_t x, y, w, h, ax, ay; float nominal; } Atl
 
 static void die(const char* msg) { fprintf(stderr, "[draw2] %s\n", msg); exit(1); }
 
-/* ---------------- 热路径的两个表（板端 RV32 软浮点下的关键优化） ----------------
- * 每帧几百个精灵，原来每个都要：
- *   ① snprintf("bullet_t%d_c%d", ...) 拼名字（newlib 格式化，很贵）
- *   ② d2_cell() 线性 strcmp 85 个 cell
- *   ③ cosf/sinf（RV32 无 FPU，走软件三角函数）
- * 实测这三个加起来让"命令生成"段比引擎执行还慢 3 倍。
- * 这里改成：启动时按名字建一次 cell 指针表；角度本来就只有 1024 档，直接建 sin/cos 表。 */
+/* ---------------- 热路径的两个表（板端 RV32 软浮点优化） ----------------
+ * 每帧数百个精灵。若逐颗拼接 cell 名、线性查找 cell 并调用软件三角函数，
+ * 命令生成会成为主要开销。
+ * 启动时按名字建立 cell 指针表；角度只有 1024 档，预先建立 sin/cos 表。 */
 static const D2Cell* g_bullet_c[8][4];
 static const D2Cell* g_ring_c[4][2];
 static const D2Cell* g_laser_c[3][8];
@@ -127,36 +124,27 @@ static const D2Cell* g_ship_inv_c;
 static int32_t g_inv_dpx;   /* (1/D2_PX) 的 s16.16，d2_cache_cells 里算 */
 
 /* 绘制裁剪范围：BG3 每帧只重画 [cli0, cli1)，所以任何画出去的东西都必须落在这段里，
- * 否则会永久留在屏上（实测：弹幕会溢出场地 83px，两侧就堆积了）。
+ * 否则会永久留在屏上。
  * 只在游戏内生效，边带 32px 覆盖 HUD 溢出。 */
 int g_cli0 = 0, g_cli1 = FB_W;
 void d2_set_clip_x(int x0, int x1) { g_cli0 = x0; g_cli1 = x1; }
 /* 游戏用的角度单位是 1024 一圈（与 degutil 的 sctbl 一致） */
-/* 只存 1/4 圈（256 项），其余象限查表时翻符号 —— 数值逐位不变（取负在 IEEE
- * 里是精确的），4 张表从 16 KiB 降到 4 KiB，正好装进 4 KiB 的 D-cache。
- * 1024 项时弹幕/碎片每帧上千次随机查表会持续颠簸（实测 8 KiB 工作集
- * 104 cycle/op，4 KiB 只有 44）。 */
+/* 只存 1/4 圈（256 项），其余象限查表时翻符号。 */
 #define D2_TRIG_N 256
-static float g_cos1024[D2_TRIG_N], g_sin1024[D2_TRIG_N];
-/* 同一张表的 s16.16 整数版：热路径用它做整数矩阵运算（RV32 上每个软浮点
- * 库调用约 2k 周期，整数只有几条指令）。 */
+/* 热路径使用 s16.16 查表，避免每颗弹旋转时调用软浮点数学库。 */
 static int32_t g_cosq[D2_TRIG_N], g_sinq[D2_TRIG_N];
-/* 无分支：q&1 选 sin/cos，(q==1||q==2) 决定符号。 */
-static inline float d2_cosf(int a){int i=a&255,q=(a>>8)&3;float v=(q&1)?g_sin1024[i]:g_cos1024[i];return (q==1||q==2)?-v:v;}
-static inline float d2_sinf(int a){int i=a&255,q=(a>>8)&3;float v=(q&1)?g_cos1024[i]:g_sin1024[i];return (q==2||q==3)?-v:v;}
 static inline int32_t d2_cosi(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_sinq[i]:g_cosq[i];return (q==1||q==2)?-v:v;}
 static inline int32_t d2_sini(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_cosq[i]:g_sinq[i];return (q==2||q==3)?-v:v;}
-/* 旧 d2_sinf 的整数等价：它的 v 选择与 d2_sini 不同（历史实现）。碎片线的
-   角度要逐位保持旧行为，不能顺手"修正"成 d2_sini。 */
+/* 碎片线沿用原版 sctbl 的象限选择。 */
 static inline int32_t d2_sinf_q(int a){int i=a&255,q=(a>>8)&3;int32_t v=(q&1)?g_sinq[i]:g_cosq[i];return (q==2||q==3)?-v:v;}
 static inline int32_t mul16(int32_t x, int32_t y) { return (int32_t)(((int64_t)x * y) >> 16); }
-/* Preserve the original two's-complement wrap for extreme off-screen
-   projections while avoiding signed-overflow UB in host sanitizer builds. */
+/* 极端屏外投影只要求保留 32 位二进制补码结果，显式经 uint32_t 回绕，
+   避免有符号左移/加法进入未定义行为。 */
 static inline int32_t wrap_u32(uint32_t v) { return (int32_t)v; }
 /* 性能诊断计数器（每帧清一次） */
 uint32_t g_n_ec, g_n_sq, g_n_line, g_n_box;
 #ifdef RR_BULLET_PROF
-/* 子弹绘制归因（CLINT tick = 10ns；每帧清一次） */
+/* 子弹绘制计数（CLINT tick = 10ns；每帧清一次） */
 uint32_t g_t_shape, g_t_angmath, g_t_push;
 static inline uint32_t d2_tick(void) { return blit2_hal_tick(); }
 #else
@@ -210,7 +198,7 @@ static void d2_cache_cells(void)
     g_tri_c = d2_cell("tri_unit");
     g_line_c = d2_cell("line_unit");
     g_ship_inv_c = d2_cell("ship_inv");
-    g_inv_dpx = (int32_t)(65536.0f / D2_PX + 0.5f);   /* (1/D2_PX) 的 s16.16 */
+    g_inv_dpx = (int32_t)(((65536LL << 16) + D2_PX_FIX / 2) / D2_PX_FIX);
     for (i = 0; i < D2_TRIG_N; i++) {      /* 只烘 1/4 圈；其余象限查表时翻符号 */
 #ifdef RR_BOARD
         /* 复用 foe 的 sctbl（sin*256），板端不再调 libm 的 double sin/cos。
@@ -222,8 +210,6 @@ static void d2_cache_cells(void)
 #else
         double a = (double)i * 6.283185307179586476925286766559 / 1024.0;
         double cv = cos(a), sv = sin(a);
-        g_cos1024[i] = (float)cv;
-        g_sin1024[i] = (float)sv;
         g_cosq[i] = (int32_t)(cv * 65536.0 + (cv < 0 ? -0.5 : 0.5));
         g_sinq[i] = (int32_t)(sv * 65536.0 + (sv < 0 ? -0.5 : 0.5));
 #endif
@@ -297,7 +283,7 @@ static void d2_cells_finish(void)
 }
 
 #ifdef RR_BOARD
-/* 板端：图集已按 DDR 布局预烘（tools/bake_board_assets.py），只需登记 cell 表 */
+/* 板端：图集已按 DDR 布局预烘，只需登记 cell 表 */
 void d2_init_mem(const void* cells, int n, uint32_t ddr_base)
 {
     const RrAtlasCell* tab = (const RrAtlasCell*)cells;
@@ -313,7 +299,7 @@ void d2_init_mem(const void* cells, int n, uint32_t ddr_base)
     g_ncells = n;
     d2_cells_finish();
 }
-#endif /* !RR_BOARD */
+#endif /* RR_BOARD */
 
 void d2_init(const char* atlas_bin, const char* atlas_manifest)
 {
@@ -345,7 +331,7 @@ void d2_init(const char* atlas_bin, const char* atlas_manifest)
                 memcpy(d + ((size_t)row * w + col) * 4, s, 4);   /* BGRA 原样 */
             }
         /* 引擎约束（RTL dims_aff_ok）：sw,sh<=64 且 sw*sh<=4096。
-         * 超限的 cell（实测只有 star_big 74x73 与 title 120x36）在这里做面积平均降采样，
+         * 超限的 cell 在这里做面积平均降采样，
          * nominal 保持不变 —— 屏幕上的尺寸不变，只是软贴图的纹理分辨率降一点。 */
         if (w > 64 || h > 64 || (long)w * h > 4096) {
             float sc = 1.0f;
@@ -406,72 +392,6 @@ void d2_begin_frame(uint32_t fb_base)
     blit2.desc_count = 0;
     /* 计数器跨 32 帧累计，在打印处清零 */
     d2_stats_reset();
-}
-
-/* 轴对齐背景线：预烘 1xh / wx1 的实色带 alpha 的 cell，用 op5(ADD) 的 rect 路径一次画完。
- * 斜线做不到（包围盒代价），但 d1=0 的层是轴对齐的 —— 这层从"包围盒 570x119"降到
- * 真实像素数（1x480 或 640x1），是不要改 RTL 就能拿到的唯一一块。 */
-static int bake_axis_cell(const char* name, int w, int h, int r, int g, int b, int a)
-{
-    uint32_t addr = blit2_alloc((uint32_t)w * h * 4);
-    uint8_t* d = blit2_ddr() + (addr - DDR_BASE);
-    int i, n = w * h;
-    for (i = 0; i < n; i++) {
-        d[i * 4 + 0] = (uint8_t)b; d[i * 4 + 1] = (uint8_t)g;
-        d[i * 4 + 2] = (uint8_t)r; d[i * 4 + 3] = (uint8_t)a;
-    }
-    if (g_ncells < D2_MAX_CELLS) {
-        D2Cell* c = &g_cells[g_ncells];
-        snprintf(c->name, sizeof(c->name), "%s", name);
-        c->addr = addr; c->w = w; c->h = h; c->ax = 0; c->ay = 0;
-        c->nominal = 1.0f;
-        return g_ncells++;
-    }
-    return -1;
-}
-
-void d2_bg_cells_bake(int r, int g, int b, int a)
-{
-    bake_axis_cell("bg_v", 1, FB_H, r, g, b, a);
-    bake_axis_cell("bg_h", FB_W, 1, r, g, b, a);
-}
-
-/* 轴对齐线段 -> 1 条 rect；否则返回 0（交给 affine 斜线路径） */
-int d2_bg_line_axis(float x1, float y1, float x2, float y2, int r, int g, int b, int a)
-{
-    char nm[8];
-    const D2Cell* c;
-    int x0, y0, w, h, dx, dy;
-    /* Cached DDR scratch: the OCR stack made this the single most expensive
-       part of every command (see rr_port.c pushbench). */
-    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
-    dx = (int)(x2 - x1); dy = (int)(y2 - y1);
-    if (dx != 0 && dy != 0) return 0;                  /* 斜线 */
-    if (dx == 0 && dy == 0) return 1;
-    snprintf(nm, sizeof(nm), "%s", dx == 0 ? "bg_v" : "bg_h");
-    c = d2_cell(nm);
-    if (!c) return 0;
-    if (dx == 0) {                                     /* 竖线：1 x |dy| */
-        x0 = (int)(x1 + 0.5f); y0 = (int)(y1 < y2 ? y1 : y2);
-        w = 1; h = (dy < 0 ? -dy : dy);
-    } else {                                           /* 横线：|dx| x 1 */
-        x0 = (int)(x1 < x2 ? x1 : x2); y0 = (int)(y1 + 0.5f);
-        w = (dx < 0 ? -dx : dx); h = 1;
-    }
-    if (x0 < 0) { w += x0; x0 = 0; }
-    if (y0 < 0) { h += y0; y0 = 0; }
-    if (x0 + w > FB_W) w = FB_W - x0;
-    if (y0 + h > FB_H) h = FB_H - y0;
-    if (w <= 0 || h <= 0) return 1;
-    memset(dd, 0, sizeof(dd));
-    dd[0] = BL2_ADD;                    /* op5 加算，src 带烘焙好的 alpha */
-    dd[1] = c->addr; dd[2] = g_fb + (uint32_t)y0 * FB_STRIDE + (uint32_t)x0 * 4u;
-    dd[3] = (uint32_t)w; dd[4] = (uint32_t)h;
-    dd[5] = (uint32_t)c->w * 4u; dd[6] = FB_STRIDE;
-    dd[9] = 255;
-    push_cmd(dd);
-    d2_stats.cmds++; d2_stats.cmds_rect++; d2_stats.px_bbox += (long)w * h;
-    return 1;
 }
 
 static uint32_t g_clear_color = 0xFF000000u;   /* 清屏色，也就是平铺 tile 的底色（= key） */
@@ -593,21 +513,6 @@ int d2_end_frame(void)
     return n;
 }
 
-/* -fno-builtin 下 fabsf/floorf/ceilf/lrintf 全是库调用；RV32 无 FPU，而 newlib 的
- * lrintf 还会经 double/rint。emit_cell 每帧几百次、每次 6 个 lrintf —— 实测这是
- * 命令生成段（比引擎还慢 3 倍）的头号开销。这里用位运算/直接转换替代：
- * fabs 位清零；floor/ceil 用截断加一次比较（精确）；lrintf 用截断（差 ≤1 个
- * 1/65536 单位，不会改变采样到的纹素）。 */
-static inline float d2_fabsf(float x)
-{ uint32_t u; memcpy(&u, &x, 4); u &= 0x7fffffffu; memcpy(&x, &u, 4); return x; }
-static inline int d2_floorf_i(float x) { int i = (int)x; if (x < (float)i) i--; return i; }
-static inline int d2_ceilf_i(float x)  { int i = (int)x; if (x > (float)i) i++; return i; }
-#define D2_F2FIX(v) ((uint32_t)(int32_t)((v) * 65536.0f))
-
-/* 65536/D2_PX_FIX 与 D2_PX_FIX*65536 的编译期常数：线长换算 kf/invkf 用。 */
-#define D2_PX_INV_FIX (65536.0 / (double)D2_PX_FIX)
-#define D2_PX_FIX_65536 ((double)D2_PX_FIX * 65536.0)
-
 /* boss 弹幕的混合算子：max(lighten) 防叠加溢出；-DRR_BULLET_ADD 回到加算。 */
 #ifdef RR_BULLET_ADD
 #define D2_BULLET_AFOP AF_ADD
@@ -615,116 +520,7 @@ static inline int d2_ceilf_i(float x)  { int i = (int)x; if (x > (float)i) i++; 
 #define D2_BULLET_AFOP AF_MAX
 #endif
 
-/* 仿射贴图：把 cell（像素偏移相对 anchor）映射到屏幕。
- * M = [[a,b],[c,d]] 是"cell 像素 -> 屏幕像素"的正变换；引擎要的是反查。 */
-#ifdef RR_FRAG_PROF
-uint32_t g_n_seg, g_t_line, g_t_ec;
-#endif
-static void emit_cell(const D2Cell* cell, float cx, float cy, float a, float b, float c, float d,
-                      int alpha, int afop, int solid_color)
-{
-#ifdef RR_FRAG_PROF
-    uint32_t _te0 = d2_tick();
-#endif
-    float det = a * d - b * c;
-    float x0f, x1f, y0f, y1f, ia, ib, ic, id, u0, v0;
-    int x0, y0, bw, bh;
-    float corners[4][2];
-    int i;
-    /* Cached DDR scratch: the OCR stack made this the single most expensive
-       part of every command (see rr_port.c pushbench). */
-    static uint32_t dd[20] __attribute__((section(".ddr_bss"),aligned(64)));
-    g_n_ec++;
-    if (!cell || d2_fabsf(det) < 1e-9f) { g_b_det++; return; }
-    /* cell 四角（相对 anchor）经正变换 */
-    corners[0][0] = -cell->ax;              corners[0][1] = -cell->ay;
-    corners[1][0] = cell->w - cell->ax;     corners[1][1] = -cell->ay;
-    corners[2][0] = cell->w - cell->ax;     corners[2][1] = cell->h - cell->ay;
-    corners[3][0] = -cell->ax;              corners[3][1] = cell->h - cell->ay;
-    x0f = x1f = cx + a * corners[0][0] + b * corners[0][1];
-    y0f = y1f = cy + c * corners[0][0] + d * corners[0][1];
-    for (i = 1; i < 4; i++) {
-        float px = cx + a * corners[i][0] + b * corners[i][1];
-        float py = cy + c * corners[i][0] + d * corners[i][1];
-        if (px < x0f) x0f = px; if (px > x1f) x1f = px;
-        if (py < y0f) y0f = py; if (py > y1f) y1f = py;
-    }
-    x0 = d2_floorf_i(x0f) - 1; y0 = d2_floorf_i(y0f) - 1;
-    bw = d2_ceilf_i(x1f) + 2 - x0; bh = d2_ceilf_i(y1f) + 2 - y0;
-    if (x0 < 0) { bw += x0; u0 = (float)x0; x0 = 0; } else u0 = (float)x0;
-    if (y0 < 0) { bh += y0; y0 = 0; }
-    if (x0 + bw > FB_W) bw = FB_W - x0;
-    if (y0 + bh > FB_H) bh = FB_H - y0;
-    if (bw <= 0 || bh <= 0) { g_b_clip++; return; }
-    /* 裁剪到 BG3 每帧会重画的范围（见 g_cli0/g_cli1）*/
-    if (g_cli0 > 0 || g_cli1 < FB_W) {
-        if (x0 < g_cli0) { bw -= (g_cli0 - x0); x0 = g_cli0; }
-        if (x0 + bw > g_cli1) bw = g_cli1 - x0;
-        if (bw <= 0) return;
-    }
-    /* 板端防御：坐标一旦不是有限值（除零/NaN 变换），包围盒会变成天文数字，
-     * 引擎会（正确地）以 error 1 拒掉 —— 与其让整批命令里混进废命令，不如就地丢掉
-     * 这条退化几何（它本来也是零面积/不可见的）。 */
-    if (!(x0f == x0f) || !(y0f == y0f) || !(x1f == x1f) || !(y1f == y1f)) { g_b_nan++; return; }
-    if (bw > 4096 || bh > 4096 || bw < -4096 || bh < -4096) { g_b_big++; return; }
-
-    /* 反查：cell 像素 = M^{-1} (p - c) + anchor；引擎再补 +0.5 采样偏移 */
-    if (b == 0.0f && c == 0.0f) {
-        /* 轴对齐缩放（d2_star / emit_cell_rs 的常见情形，boss 每帧几百次）：
-           ib/ic 必然是 ±0，直接给 -0.0f，省掉两次浮点除法。后续只做
-           D2_F2FIX(±0)=0 与加法，-0.0f 与 -0/det 的结果逐位一致。 */
-        ia = d / det; ib = -0.0f; ic = -0.0f; id = a / det;
-    } else {
-        ia =  d / det; ib = -b / det; ic = -c / det; id = a / det;
-    }
-    {
-        float dx = u0 - cx, dy = (float)y0 - cy;
-        u0 = ia * dx + ib * dy + cell->ax + 0.5f;
-        v0 = ic * dx + id * dy + cell->ay + 0.5f;
-    }
-
-    /* 大包围盒的调试打印默认关掉：板端 stderr 直连 UART（115200 波特、阻塞写），
-     * 一帧几十行就能吃掉整帧预算（实测 boss 段 79 ms 全是这行打印）。
-     * 需要时用 -DD2_BBOX_TRACE 打开。 */
-#ifdef D2_BBOX_TRACE
-    if ((long)bw * bh > 30000)
-        fprintf(stderr, "[draw2] big bbox %dx%d cell=%s\n", bw, bh, cell->name);
-#endif
-    if (solid_color >= 0) {
-        /* SOLID 仍走描述符路径（d2_box 现在由 CPU 直绘，这里只剩极少数调用） */
-        dd[0]=BL2_SOLID; dd[1]=cell->addr;
-        dd[2]=g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u;
-        dd[3]=(uint32_t)bw; dd[4]=(uint32_t)bh; dd[5]=(uint32_t)cell->w*4u; dd[6]=FB_STRIDE;
-        dd[7]=(uint32_t)solid_color; dd[8]=0; dd[9]=(uint32_t)alpha;
-        for(int _i=10;_i<20;_i++)dd[_i]=0;
-        push_cmd(dd);
-        d2_stats.cmds++; d2_stats.cmds_rect++;
-    } else if (rr_submit_affine(cell->addr,g_fb+(uint32_t)y0*FB_STRIDE+(uint32_t)x0*4u,
-                                (uint32_t)bw,(uint32_t)bh,FB_STRIDE,
-                                (int32_t)D2_F2FIX(ia),(int32_t)D2_F2FIX(ib),
-                                (int32_t)D2_F2FIX(ic),(int32_t)D2_F2FIX(id),
-                                (int32_t)D2_F2FIX(u0),(int32_t)D2_F2FIX(v0),
-                                (uint32_t)cell->w,(uint32_t)cell->h,
-                                ((uint32_t)alpha<<24)|0xffffffu,0x80000000u|((uint32_t)afop<<24))) {
-        g_cmds++;
-        d2_stats.cmds++;
-        d2_stats.cmds_affine++;
-        d2_stats.px_bbox += (long)bw * bh;
-    }
-#ifdef RR_FRAG_PROF
-    g_t_ec += d2_tick() - _te0;
-#endif
-}
-
-/* 轴对齐贴图（rot=0/scale=1 的常见情形走同一条路） */
-/* emit_cell_rs removed: unused, and its cosf/sinf pulled libm double code. */
-
-/* 按"1024 一圈"的整数角度贴图：旋转×均匀缩放。
- * 全程整数（矩阵 s16.16）：正变换查表 × scale，反变换有解析解
- * （M = R(θ)·s 时 det = s²、M⁻¹ = R(θ)/s），所以只需要 1 次浮点除法算 1/s、
- * 几次 float→int；不再有每命令 ~35 次的软浮点库调用。 */
-/* 整数缩放版（与 emit_cell_ang 同几何）：scale 已是 Q16。
-   1/scale 只在 scale 变化时算一次 —— 同一帧的弹只有几种尺寸。 */
+/* 按 1024 分度角贴图：正变换和反变换全部使用 s16.16 整数运算。 */
 static void emit_cell_ang_fx(const D2Cell* c, int32_t sxq, int32_t syq, int ang,
                              int32_t sc_fix, int alpha, int afop)
 {
@@ -790,51 +586,8 @@ static void emit_cell_ang_fx(const D2Cell* c, int32_t sxq, int32_t syq, int ang,
     }
 }
 
-static void emit_cell_ang(const D2Cell* c, int32_t sxq, int32_t syq, int ang, float scale,
-                          int alpha, int afop)
-{
-    if (!c || scale == 0.0f) return;
-    if (scale > 8.0f || scale < -8.0f) {   /* 极端缩放：原浮点路径（几何同样整数化） */
-        emit_cell(c, (float)sxq * (1.0f / 65536.0f), (float)syq * (1.0f / 65536.0f),
-                  d2_cosf(ang) * scale, -d2_sinf(ang) * scale,
-                  d2_sinf(ang) * scale, d2_cosf(ang) * scale, alpha, afop, -1);
-        return;
-    }
-    emit_cell_ang_fx(c, sxq, syq, ang, (int32_t)(scale * 65536.0f), alpha, afop);
-}
-
 /* ---------------- 世界 -> 屏幕 ---------------- */
-/* 世界->屏幕。z==0 时透视系数 15/(15-0) 恒等于 1.0（精确），可以直接跳过
- * 那次软浮点除法 —— 绝大多数精灵（弹/碎片/翼板/自机）都在 z=0，这一条把
- * 每次投影的浮点库调用砍掉三分之一。 */
-static inline float w2sx(float x, float z) { return 320.0f + x * D2_PX * (z == 0.0f ? 1.0f : 15.0f / (15.0f - z)); }
-static inline float w2sy(float y, float z) { return 240.0f - y * D2_PX * (z == 0.0f ? 1.0f : 15.0f / (15.0f - z)); }
-/* Q16 版本（方案 C）：与上面同式，z==0 走 1.0；z!=0 的透视比也是整数。 */
-static inline int32_t w2s_ratio_q(float z)
-{
-    int32_t zq, den;
-    if (z == 0.0f) return 65536;
-    zq = (int32_t)(z * 65536.0f);
-    den = (15 << 16) - zq;
-    if (den <= 0) return 0x40000000;             /* 原版得到 inf/NaN，最终被剔除 */
-    return (int32_t)(((int64_t)15 << 32) / den);
-}
-static inline int32_t w2sx_q(float x, float z)
-{
-    int32_t rq = w2s_ratio_q(z);
-    if (rq == 0x40000000) return rq;
-    return (320 << 16) + mul16(mul16((int32_t)(x * 65536.0f), D2_PX_FIX), rq);
-}
-static inline int32_t w2sy_q(float y, float z)
-{
-    int32_t rq = w2s_ratio_q(z);
-    if (rq == 0x40000000) return rq;
-    return (240 << 16) - mul16(mul16((int32_t)(y * 65536.0f), D2_PX_FIX), rq);
-}
-
-/* ---- Q16.16 世界坐标版（入参已是 s16.16 世界单位）----
-   boss 线框每帧几十次映射，原来是 float 入参 + 每次 (int32_t)(x*65536.0f)；
-   直接把世界坐标按 s16.16 传进来，省掉每角两次浮点转换，数值差别 < 1/65536 世界单位。 */
+/* ---- Q16.16 世界坐标版（入参已是 s16.16 世界单位）---- */
 static inline int32_t w2s_ratio_q16(int32_t zq)
 {
     int32_t den;
@@ -859,21 +612,19 @@ static inline int32_t w2sy_q16(int32_t yq, int32_t zq)
 /* ---------------- screen.c 的原语 ---------------- */
 #define LINE_SPLIT_PX  48.0f    /* 每段最多这么长（屏幕像素） */
 #define LINE_SPLIT_MAX 16       /* 段数上限，别把命令数撑爆 */
-/* ---- 整数线段发射：替代浮点 emit_cell 路径 ----
+/* ---- 整数线段发射 ----
  * 线段矩阵 M = R(theta)*diag(1,-k)（k = L/D2_PX）的逆有解析解：
  *   det = -k, ia = -uy, ib = ux, ic = ux/k, id = uy/k
  * 因此整条线只要 1 次整数开方 + 3 次整数除法，逐段不再做求逆与浮点 bbox。
- * 端点/中点用 s16.16 像素坐标，保留亚像素精度；u0/v0 与 emit_cell_ang 同式。*/
+ * 端点/中点用 s16.16 像素坐标，保留亚像素精度；u0/v0 使用同一套仿射公式。*/
 static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
                        int32_t uxf, int32_t uyf, int32_t kf, int32_t invkf, int alpha)
 {
     int32_t a, b, cc, d, ia, ib, ic, id;
     int x0f, y0f, x1f2, y1f2, x0, y0, bw, bh;
     int px, py, ux, uy;
-    /* 四角用标量逐个算，不建数组：数组会把整个函数推进 128 B 栈帧（12 个
-       callee-saved 寄存器 + 4 个数组），而 OCR 栈的访问代价远高于 DDR ——
-       上一轮把描述符从栈搬到 .ddr_bss 就快了近一倍。此处同样按原来的整数
-       表达式逐角展开，结果逐位不变。 */
+    /* 四角用标量逐个算，不建数组，避免把小函数推进大栈帧。描述符使用
+       .ddr_bss 中的稳定地址，减少 OCR 栈访问。 */
     int cx = (int)((cxf + 32768) >> 16), cy = (int)((cyf + 32768) >> 16);
     a  = -uyf;
     b  = mul16(uxf, kf);
@@ -929,8 +680,7 @@ static void emit_seg_i(const D2Cell* c, int32_t cxf, int32_t cyf,
    g_lt1 = 转换+开方，g_lt2 = 3 次除法，g_lt3 = 包围盒+描述符+提交。 */
 uint32_t g_lt1,g_lt2,g_lt3,g_ln;
 #endif
-/* 方案 C M2：线段/碎片按 s16.16 端点发射。旧的浮点版本只留薄包装，
-   给 d2_line / d2_emit 等尚未定点化的调用方；碎片热路径直接进这里。 */
+/* 线段/碎片按 s16.16 端点发射。 */
 static void emit_line_fx(const D2Cell* c, int32_t x1f, int32_t y1f,
                          int32_t x2f, int32_t y2f, int alpha)
 {
@@ -939,7 +689,7 @@ static void emit_line_fx(const D2Cell* c, int32_t x1f, int32_t y1f,
     g_n_line++;
     g_line_call++;
     if (!c) { g_line_nocell++; return; }
-    {   /* 出屏剔除：贴图高度方向的 pad 用整数 Q16，和旧浮点版同义 */
+    {   /* 出屏剔除：贴图高度方向的 pad 使用整数 Q16。 */
         int32_t pad = (int32_t)(c->h + 4) << 16;
         int32_t lo_x = (x1f < x2f ? x1f : x2f) - pad;
         int32_t hi_x = (x1f < x2f ? x2f : x1f) + pad;
@@ -997,17 +747,6 @@ static void emit_line_fx(const D2Cell* c, int32_t x1f, int32_t y1f,
             xs = sx2; ys = sy2;
         }
     }
-}
-
-static void emit_line_c(const D2Cell* c, float x1, float y1, float x2, float y2, int alpha)
-{
-    emit_line_fx(c, (int32_t)(x1 * 65536.0f), (int32_t)(y1 * 65536.0f),
-                 (int32_t)(x2 * 65536.0f), (int32_t)(y2 * 65536.0f), alpha);
-}
-
-static void emit_line(float x1, float y1, float x2, float y2, const char* cellname, int alpha)
-{
-    emit_line_c(d2_cell(cellname), x1, y1, x2, y2, alpha);
 }
 
 void d2_line_q(int32_t x1q, int32_t y1q, int32_t z1q,
@@ -1231,15 +970,14 @@ void d2_shot_q(int32_t wxq, int32_t wyq, int ang, int color, int32_t hq)
 }
 
 uint32_t g_n_fragcall;
-uint32_t g_b_det, g_b_clip, g_b_nan, g_b_big;
 #ifdef RR_FRAG_PROF
 uint32_t g_n_fragdraw;
 #endif
-/* 碎片计数（诊断用）。注意：不要在这里用 rdcycle —— 这颗核执行 rdcycle 会陷入
- * 异常并挂死（实测：加上后进游戏约 1 秒整机静默）。 */
+/* 碎片计数（诊断用）。这里不能使用 rdcycle：该核心执行 rdcycle 会进入
+ * 异常路径。 */
 uint32_t g_n_fragdraw2;
 #ifdef RR_FRAG_SAMPLE
-uint32_t g_t_line_s;    /* 抽样计时：emit_line_c 的 CLINT tick 总和 */
+uint32_t g_t_line_s;    /* 抽样计时：emit_line_fx 的 CLINT tick 总和 */
 uint32_t g_n_line_s;    /* 抽样次数 */
 #endif
 void d2_frag_q(int32_t wxq, int32_t wyq, int32_t wzq, int32_t wq, int a,
@@ -1376,15 +1114,8 @@ void d2_box_i(int x, int y, int w, int h, int r, int g, int b)
     d2_box_core(x - w, y - h, 2 * w, 2 * h, r, g, b);
 }
 
-void d2_bg_line(float x1, float y1, float x2, float y2, const char* cell, int r, int g, int b, int a)
-{
-    (void)r; (void)g; (void)b;
-    emit_line(x1, y1, x2, y2, cell, a);      /* 背景线 alpha 100/50，别丢 */
-}
-
 /* ---------------- 背景平面：wrap 平铺（1 层 = 1 条命令） ----------------
- * 原来一层网格要发 xn+yn 条 affine（每条线一个包围盒，斜线 570x119），
- * 实测占整帧周期 ~73%。这里把"一个格距"烘成 64x32 的 tile（左列/顶行各 1 texel 的线），
+ * 这里把"一个格距"烘成 64x32 的 tile（左列/顶行各 1 texel 的线），
  * 用引擎的 wrap（cfg_flags[0]，源坐标按 2 的幂取模）铺满整层：
  * 采样周期 = tile 尺寸，所以 tile 必须 2 的幂（64x32 ✓，sw*sh=2048 ≤ 4096 ✓）。
  * 线宽 = 1 texel ≈ 1.09 屏幕像素（64 texel 覆盖一个 3 单位格 ≈ 69.5 px）。 */

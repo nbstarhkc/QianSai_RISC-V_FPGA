@@ -1,5 +1,5 @@
 #include "rr_bench.h"
-/* Original branch state machine, main's input/present and a bounded clock.
+/* Original state machine, shared input/present and a bounded clock.
  * The 16 ms game tick and original boss/BulletML/player update order remain. */
 #ifdef RR_HOST_TEST
 void rr_test_stage(int stage,int md){rr_begin_stage(stage,md);g_status=ST_INGAME;}
@@ -10,7 +10,7 @@ void rr_test_stage(int stage,int md){rr_begin_stage(stage,md);g_status=ST_INGAME
    walks the ship instead of being quantised away. */
 extern int bossLastDamage;      /* boss_sim.c */
 /* game_center 的震动入口（gc_common.h）。这里只声明，不包含那个头 —— 这个 .inc 也
-   被宿主测试编译，拉进整份游戏中心头会连出 APB 寄存器路径。 */
+   被宿主模型编译，拉进整份游戏中心头会连出 APB 寄存器路径。 */
 void gc_rumble(uint8_t left,uint8_t right);
 #define RR_RT_FIRE 24
 static int rr_firing(const RrInput *in) { return in->rt>=RR_RT_FIRE || (in->pad&16)!=0; }
@@ -41,7 +41,6 @@ int rr_game_main(void)
     blit2_init();
     if(rr_assets_load()) return 1;
     boss_barrage_table_board();
-    d2_bg_cells_bake(250,200,20,100);
     for(int i=0;i<BG_PLANES;i++)
         g_bg_tiles[i]=d2_bg_tile_make(i==0?NULL:g_bg[i].cell,g_bg[i].alpha,250,200,20,5,7,13);
     foe_pools_init();foe_init_tables();foe_init();frag_init();
@@ -70,24 +69,6 @@ int rr_game_main(void)
         /* n/m/j/o/b drive the descriptor-path diagnostics (see rr_board.h). */
         if(in.ch) rr_diag_key(in.ch);
         if(in.ch=='y'){ rr_bench_start(); g_status=ST_INGAME; }
-#ifdef RR_SOA
-        if (g_perf_mode) {   /* PERF element scene: B/X = size, Y = pattern (keys: [ ] v) */
-            if (in.rise & 32u) elem_add_size(-50);    /* pad B = GC_B: smaller */
-            if (in.rise & 128u) elem_add_size(50);    /* pad X = GC_X: larger */
-            if (in.rise & 64u) elem_next_pattern();      /* pad Y = GC_Y */
-            if (in.ch == '[') elem_add_size(-50);
-            else if (in.ch == ']') elem_add_size(50);
-            else if (in.ch == 'v' || in.ch == '|') elem_next_pattern(); /* |: no diagnostic side effect */
-            else if (in.ch == '{') elem_add_target(-25);
-            else if (in.ch == '}') elem_add_target(25);
-            else if (in.ch == '~') {extern void elem_clear(void);elem_clear();}
-            else if (in.ch == '^') {extern void elem_toggle_inplace(void);elem_toggle_inplace();}
-            else if (in.ch == 'b') elem_bench_restart();   /* 600->2000 in +50 steps */
-            else if (in.ch == '=') elem_set_target(1000); /* fixed-size A/B, no ramp */
-            else if (in.ch == '+') elem_add_target(100);
-            else if (in.ch == '-') elem_add_target(-100);
-        }
-#endif
         if(in.rebase){previous=blit2_hal_tick();remainder=0;}
         g_in_dx=((in.pad&2)!=0)-((in.pad&1)!=0);
         g_in_dy=((in.pad&8)!=0)-((in.pad&4)!=0);
@@ -205,30 +186,11 @@ int rr_game_main(void)
             /* 演示模式：自机无敌（和风暴 bench 同手法，每步重钉是因为 player_move
                里会 invCnt--）。碰撞判定照旧走 player_foe_hit，只是不掉命。 */
             if(g_demo)ship.invCnt=1000;
-#ifdef RR_SOA
-            if (g_perf_mode) ship.invCnt = 700;   /* 测试模式：只在这个模式里无敌 */
-#endif
             if(g_status==ST_INGAME||g_status==ST_CLEAR){
                 player_move(1);player_move_lasers();moveShots();
             }
             SECU(1);
-#ifdef RR_PERF_UPDATE_PROF
-            uint32_t pu0=blit2_hal_tick();
-#endif
             moveBoss();
-#ifdef RR_PERF_UPDATE_PROF
-            uint32_t pu1=blit2_hal_tick();
-#endif
-#ifdef RR_SOA
-            if (g_perf_mode) elem_step((int)boss.x, (int)boss.y);
-#endif
-#ifdef RR_PERF_UPDATE_PROF
-            if(g_perf_mode){
-                static uint32_t pb,pe,pn;
-                pb+=pu1-pu0;pe+=blit2_hal_tick()-pu1;
-                if(++pn==600){rr_printf("RRUPDATE boss=%u elem=%u n=600 ticks_per_step\n",pb/pn,pe/pn);pb=pe=pn=0;}
-            }
-#endif
             SECU(2);
             {
 #if defined(RR_BOARD) && !defined(RR_HOST_TEST)

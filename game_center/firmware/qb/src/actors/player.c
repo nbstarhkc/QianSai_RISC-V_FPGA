@@ -26,7 +26,7 @@
 #include "actors/player.h"
 #include "assert.h"
 #include "camera.h"
-#include "sprites.h"
+#include "qb_sprites.h"
 #include "stage.h"
 #include "utilities.h"
 

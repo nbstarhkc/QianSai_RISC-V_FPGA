@@ -26,7 +26,7 @@
 #include "actors/enemies/mine.h"
 #include "actors/player.h"
 #include "camera.h"
-#include "game.h"
+#include "qb_game.h"
 #include "log.h"
 #include "managed_actor.h"
 #include "stage.h"

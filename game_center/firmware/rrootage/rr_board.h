@@ -51,7 +51,7 @@ extern int rr_diag_nosplit;
 /* 0 = real submission, 1 = geometry/matrix adaptation only, 2 = + descriptor
    stores into a scratch ring (no engine, no APB doorbell, no cache publish). */
 extern int rr_diag_stage;
-/* Paired A/B: -1 off, else index into the mode-pair table. When enabled the
+/* Paired measurement: -1 off, else index into the mode-pair table. When enabled the
    firmware switches the diagnostic mode every rendered frame and accumulates
    the section times per parity, so both halves sample the same fight. */
 extern int rr_diag_ab;

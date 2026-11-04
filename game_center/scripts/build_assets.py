@@ -22,6 +22,7 @@ def main():
     art = GC / 'assets/art_src'
     raw = GC / 'assets/build'
     gen = GC / 'firmware'
+    raw.mkdir(parents=True, exist_ok=True)
     generate('make_previews.py', [GC / f'assets/previews/{n}.bmp' for n in ('kit','shmup','qb','ecs','rrootage')],
              [ROOT / 'firmware/locale/gc_previews.c',ROOT / 'firmware/locale/gc_previews.h'])
     generate('make_rr_assets.py', [GC / f'assets/rrootage/{n}.bin' for n in ('atlas', 'barrage')],
@@ -41,7 +42,7 @@ def main():
     generate('qb_assets.py', [p for p in (art / 'qb_res').rglob('*.png')] + [font],
              [ROOT / 'firmware/build' / ('qb_' + name + '.bin')
               for name in ('ship_z', 'mine_z', 'title_z', 'font_z', 'stage_z', 'stage_pal')]
-             + [gen / 'qb/gen/qb_sprites.h', gen / 'qb/gen/maps.h', gen / 'qb/gen/sprites.h'])
+             + [gen / 'qb/gen/qb_sprites.h', gen / 'qb/gen/maps.h'])
 
 
 if __name__ == '__main__':

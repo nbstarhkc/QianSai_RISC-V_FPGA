@@ -1,6 +1,6 @@
 /* bml_vm.c — 定点 BulletML 运行时实现（逐条对应 bulletmlrunnerimpl.cpp）。
  *
- * 与原版的差别（全部是刻意的，见 README「②b-3b」）：
+ * 与参考实现的差别（全部是刻意的）：
  *   1. double → Q16.16；乘除 64 位中间值 + round-half-away-from-zero。
  *   2. 指针 → 索引；BML_NULL 代替 NULL。
  *   3. 公式树在二进制里已是编译好的前缀树，求值时按树递归（每次重新求值，
@@ -90,11 +90,11 @@ static uint32_t g_next_sib[160][BML_NEXT_CAP];
 /* 乘除都做 round-half-away-from-zero。为什么不是截断：原版是 double 的
  * round-to-nearest，某些"除不尽"的组合会被舍入恰好拉回整数（如
  * 0.5/60 的 double 略小于 1/120，但 ×15 后双精度舍入恰好得到 0.125，
- * 于是 (int)(0.125*512)=64）。截断会丢掉这个"拉回"，实测就是
- * side_cracker/aim_accel_90deg 这类 1 单位偏差。 */
+ * 于是 (int)(0.125*512)=64）。截断会丢掉这个"拉回"，因此必须使用
+ * round-half-away-from-zero，保持与原版相同的整数结果。 */
 /* 纯软件的乘/除。运行期只作为 QMTH 缺席时的兜底，但**加载期折叠必须**走这里：
  * bml_fold_pool 在解析 barrage 时调用，那时 QMTH 叶子尚未被 qmth_selftest 探过，
- * 而且宿主测试进程根本没有那段 MMIO。两个实现逐位一致（selftest 证的正是这件事），
+ * 而且宿主模型进程根本没有那段 MMIO。两个实现逐位一致（selftest 验证的正是这件事），
  * 所以折出来的常量与运行期在板上算出来的完全相同。 */
 static inline fix_t bml_sw_mul(fix_t a, fix_t b)
 {
@@ -188,10 +188,9 @@ static void bml_fold_pool(BmlFNode* pool, uint32_t count)
             {
                 fix_t a = pool[n->lhs].constVal;
                 fix_t b = pool[n->rhs].constVal;
-                /* 必须走 bml_sw_*：bml_f_mul/bml_f_div 在 RR_BOARD 下会先去探
-                 * QMTH 的 APB 寄存器，而加载期那段 MMIO 既没准备好（宿主测试
-                 * 里更是根本不存在）——实测就是在这里 SEGV 的。两者结果逐位
-                 * 相同，所以折叠值不受影响。 */
+                /* 必须走 bml_sw_*：bml_f_mul/bml_f_div 在 RR_BOARD 下会先访问
+                 * QMTH 的 APB 寄存器，而加载期该 MMIO 尚未就绪；宿主模型也
+                 * 没有这段 MMIO。两者结果逐位相同，因此折叠值不受影响。 */
                 if (n->op == BML_F_add)      v = a + b;
                 else if (n->op == BML_F_sub) v = a - b;
                 else if (n->op == BML_F_mul) v = bml_sw_mul(a, b);
@@ -325,9 +324,9 @@ int bml_parse(BmlParser* p, const uint8_t* blob, int length)
 #endif
     /* const 只是"只读"的口头承诺：调用方给的都是可写副本（g_blob / DDR barrage），
      * 折叠是就地改写那些副本，不是改 flash。 */
-    /* RR_NO_FOLD 用来做折叠前/折叠后的 A/B：
-     *   宿主测试里走 getenv（同一份二进制跑两次断言，比 desc_hash）；
-     *   板端走编译期开关（scripts/build_firmware.py --no-fold），因为固件没有
+    /* RR_NO_FOLD 用来比较折叠前后的结果：
+ *   宿主模型里可通过 getenv 选择折叠开关，用于同条件对比；
+     *   板端走编译期开关（scripts/build_firmware.py 读取 RR_NO_FOLD 环境变量），因为固件没有
      *   getenv。两条路径都只影响"折不折"，不影响别的。 */
 #ifdef RR_HOST_TEST
     if (getenv("RR_NO_FOLD")) return 0;
@@ -411,8 +410,8 @@ static fix_t bml_number(const BmlImpl* im, uint32_t node)
  * 然后 getValue(x) = firstY + gradient*(x-firstX)。double 的 gradient 有舍入，
  * 当 (lastY-firstY) 无法被 (lastX-firstX) 整除时结果会**略小于**精确值，
  * 而游戏侧是 (int)(value*512) 这类截断 —— 差一点就会掉一个单位。
- * 因此这里也必须"先除后乘"，且乘法向零截断（不是四舍五入），以贴住 double 的
- * 截断方向。实测这是 oval/allround/forward_3way 三个 1 单位偏差的根因。 */
+ * 因此这里也必须"先除后乘"，且乘法向零截断（不是四舍五入），以保持
+ * double 路径的截断方向。 */
 /* gradient：设段时算一次（与原版 LinearFunc 构造时算 gradient_ 一致）。
  * 表达式与原先每帧重算的完全相同，所以缓存下来的值逐位相同。 */
 static bml_grad_t lin_grad(int firstX, int lastX, fix_t firstY, fix_t lastY)
@@ -927,9 +926,9 @@ static void bml_run_sub(BmlImpl* im)
                 im->parser->nodes[pp].name == BML_N_bulletml) {
                 if (im->cold->refTop <= 0) {
                     /* 空栈：说明这个 bulletml 根节点不是被 ref 调用进来的
-                     * （push 在 bml_run_ref，只有在栈满时才拒绝）。原版这里
-                     * 没有检查，refTop 会变成 -1 然后读 refStack[-1] —— 越界，
-                     * UBSan 实测抓到。退化处理与 push 端保持一致：结束该 action。 */
+                     * （push 在 bml_run_ref，只有在栈满时才拒绝）。空栈时
+                     * refTop 会下溢，因此这里结束该 action，与 push 端的失败
+                     * 处理保持一致。 */
                     im->act = BML_NULL;
                     break;
                 }
@@ -989,8 +988,8 @@ void bml_impl_init(BmlImpl* im, BmlCold* cold, const BmlParser* p, BmlRunner* r,
     if (cold) {
         /* Zero only the live cold prefix. Stacks stay dirty (tops=0 means
            unread); ramps stay dirty (has_*=0 means unread); params/prev* are
-           overwritten below / gated by *_valid=0. Spawns used to memset the
-           whole ~1.5 KiB record — this is the same idea one level deeper. */
+           overwritten below or gated by *_valid=0. This avoids clearing the
+           whole ~1.5 KiB record for every spawn. */
         cold->spd_valid = cold->dir_valid = 0;
         cold->prevSpd_valid = cold->prevDir_valid = 0;
         cold->repeatTop = 0;

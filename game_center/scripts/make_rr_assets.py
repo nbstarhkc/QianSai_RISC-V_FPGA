@@ -1,4 +1,4 @@
-"""Pack verified branch resources using the firmware's fixed DEFLATE format."""
+"""Pack the rRootage resources using the firmware's fixed DEFLATE format."""
 from pathlib import Path
 import zlib
 

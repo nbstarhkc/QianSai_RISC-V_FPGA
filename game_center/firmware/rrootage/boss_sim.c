@@ -10,7 +10,7 @@
  * 不包含：碎片（addBossTreeFrag → frag.c）、计分、音效、IKA/GW 模式、morph 多重形态的
  *         渲染细节（数据已带出）。
  *
- * 输出（stdout，文本，供 tools/render_sim.py 渲染成 PNG）：
+ * 输出（stdout，文本，可供离线分析或渲染）：
  *   H <mode> <rank> <round> <seed> <frames>
  *   C <nBatteryGroup> ...            创建后一次性：boss 形状（树/翼/端点）
  *   T <tick> <nfoes> <state> <bx> <by> <bd> <shield> <cnt> <r> <g> <b>
@@ -497,10 +497,8 @@ void createBoss(int seed, fix_t rank, int round)
     int i, j;
     int wx, wy, cx, cy;
     /* 原版 initBoss() 会先把 boss.pos 设成初始位置，createBoss 的巡逻路径点
-     * (mpx/mpy) 是"围绕 boss.y"生成的。独立工具 boss_sim 的 main 里做了这一步，
-     * 但游戏（frame_sim/shell_sim）直接调 createBoss —— 于是路径点围绕 0 生成，
-     * boss 一直待在屏幕正中而不是上方（实测重心 y≈248，原版 y≈82）。
-     * 放在这里，对所有权重都成立。 */
+     * (mpx/mpy) 是"围绕 boss.y"生成的。createBoss 在此先设置初始位置，
+     * 使游戏和独立工具得到相同的上方起始位置。 */
     boss.x = BOSS_INITIAL_X; boss.y = BOSS_INITIAL_Y; boss.d = 0;
     fix_t tr, sr, sra;
     int bx, by;
@@ -757,7 +755,6 @@ int bossLastDamage;
 
 void boss_damage(int dmg)
 {
-    if (g_perf_mode) return;   /* PERF element scene: keep the boss fight alive */
     /* Homing/reflected shots can arrive after a phase has ended. */
     if(dmg<=0||(boss.state!=ATTACKING&&boss.state!=LAST_ATTACK))return;
     if(dmg>boss.shield)dmg=boss.shield;
@@ -1032,8 +1029,8 @@ void moveBoss(void)
     /* drawBoss 的副作用（boss.cc: drawBoss 在 CREATING/CHANGE 时给 wing/eWing 赋 size）。
      * 原版是在渲染时赋值，但那会喂给下一帧的 DESTROIED 衰减（wing[j].size *= 0.99），
      * 所以必须作为**状态**在每帧更新 —— 否则翼板永远是 0（初始值），boss 只有骨架。
-     * 关键点：只有 `crBpn == bpn`（最后一段已长成）时才赋值；ATTACKING 之后冻结在
-     * 最后一帧的值，实测为 crBpl/255 = 255/255 = 1.0。 */
+     * 关键点：只有 `crBpn == bpn`（最后一段已长成）时才赋值；ATTACKING 之后
+     * 冻结在最后一帧的值。 */
     if (boss.state == CREATING || boss.state == CHANGE) {
         for (i = 0; i < boss.batteryGroupNum; i++) {
             BossTree* bt = &bossShape.tree[i];

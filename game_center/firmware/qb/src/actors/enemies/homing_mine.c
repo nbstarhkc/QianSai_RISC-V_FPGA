@@ -27,7 +27,7 @@
 #include "actors/player.h"
 #include "assert.h"
 #include "managed_actor.h"
-#include "sprites.h"
+#include "qb_sprites.h"
 #include "utilities.h"
 
 // constants

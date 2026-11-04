@@ -55,7 +55,7 @@ static inline fix_t fix_div256(int64_t t)
     return (t >= 0) ? ((t + 128) >> 8) : -(((-t) + 128) >> 8);
 }
 
-/* get_distance_float 的整数等价（八方向近似，无开方；float 版对整数输入精确） */
+/* 八方向距离近似，全部使用整数。 */
 static inline int dist_oct(int x, int y)
 {
     int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;

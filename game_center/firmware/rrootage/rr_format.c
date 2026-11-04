@@ -67,7 +67,7 @@ static void rr_vformat(Sink* s, const char* fmt, va_list ap)
             break;
         case 'c': sk_put(s, (char)va_arg(ap, int)); break;
         case 's': { const char* p = va_arg(ap, const char*); sk_str(s, p ? p : "(null)"); break; }
-        case 'f': break;   /* 方案 C：去掉浮点格式化（去 D 后不能触发软双） */
+        case 'f': break;   /* 整数构建不格式化浮点，避免引入软浮点库。 */
         case '%': sk_put(s, '%'); break;
         case 0: return;
         default: sk_put(s, '%'); sk_put(s, *fmt); break;

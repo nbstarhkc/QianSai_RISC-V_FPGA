@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build the 8x8 ASCII atlas used by the branch shmup and ECS HUDs.
+"""Build the 8x8 ASCII atlas used by the shmup and ECS HUDs.
 
 The source table is the public-domain font8x8_basic.h already kept with the
 game-center scripts. Each glyph is expanded to 8x8 ARGB8888, with 0x00000000
-for off pixels so main's COPY+key path skips the glyph background.
+for off pixels so the COPY+key path skips the glyph background.
 """
 import re
 from pathlib import Path

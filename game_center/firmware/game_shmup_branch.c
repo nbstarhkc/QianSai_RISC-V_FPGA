@@ -1,23 +1,23 @@
 // Thunder-Fighter style vertical shooter, written for this board.
 //
-// Rendering model: a starfield backdrop (loaded from flash into DDR) is painted
-// once; every moving thing restores its previous rectangle from that backdrop
+// Rendering model: a starfield backdrop is generated into DDR at launch; every
+// moving thing restores its previous rectangle from that backdrop
 // (one op=2) and then draws itself (one op=3), so a full-screen scrolling
-// starfield costs ~3 ms/sh_frame instead of re-writing 1.2 MB. The RISC-V core
-// never writes a pixel. Art: Kenney.nl "Space Shooter Extension" (CC0) sliced by
-// tools/make_shmup_assets.py; font: public-domain font8x8.
+// starfield avoids re-writing the full background every frame. Gameplay pixels
+// are engine-rendered after the one-time backdrop build. Art: Kenney.nl "Space Shooter Extension" (CC0) sliced by
+// game_center/scripts/make_shmup_assets.py; font: public-domain font8x8.
 #include "game.h"
 #include "gc_common.h"
 #include "gc_assets.h"
 #include "sh_sprites.h"
 
-/* The branch ran this game with a 640x480 scanout and its own opcode map.
-   On the game-center RTL the panel is 640x360 and COPY/BLEND have main's
-   semantics, so this file keeps the branch game logic but adapts only the
+/* The original game used a 640x480 scanout and its own opcode map.
+   On this platform the panel is 640x360 and COPY/BLEND use the firmware
+   driver's semantics, so this file keeps the game logic but adapts only the
    low-level transport:
-     branch op=2 copy       -> main op=2 COPY
-     branch op=3 colour key -> main op=2 COPY with flags[0]
-     branch op=1 fill       -> main op=1 FILL
+     source op=2 copy       -> OP_COPY
+     source op=3 colour key -> OP_COPY with flags[0]
+     source op=1 fill       -> OP_FILL
    The static starfield lives in FB2; the game uses FB0/FB1 as a true
    double buffer (FB2 is not queued to the scanout here). */
 #define FB2 0x00400000u
@@ -69,7 +69,7 @@ static uint32_t sh_saved_triple;   /* the launcher runs with triple buffering */
 static uint32_t tick_(void) { return REG(SYSTEM_CLINT_CTRL + 0xbff8u); }
 static void barrier_(void) { barrier(); }
 
-/* Branch command transport -> the proven game-center driver. The wrapper is
+/* Source command transport -> the shared game-center driver. The wrapper is
    deliberately one-for-one so the original game logic above it stays intact. */
 static void cmd(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
                 uint32_t ss, uint32_t color, uint32_t key, uint32_t alpha) {
@@ -79,18 +79,18 @@ static void cmd(uint32_t op, uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
   } else if (op == 2u) {
     blit(OP_COPY, src, dst, w, h, ss, STRIDE, 0u, key, 0u);
   } else if (op == 3u) {
-    /* main's colour key is COPY plus flags[0]; key is the low 24-bit RGB. */
+    /* Colour key is COPY plus flags[0]; key is the low 24-bit RGB. */
     blit(OP_COPY, src, dst, w, h, ss, STRIDE, 0u, key, 1u);
   } else {
     blit(OP_BLEND, src, dst, w, h, ss, STRIDE, color, key, 0u);
   }
 }
 
-/* The branch embedded a 640x480 starfield, which does not fit in main's
+/* The original game embedded a 640x480 starfield, which does not fit in the
    five-megabyte application window. Generate the same kind of backdrop once
    into FB2: a dark vertical gradient plus deterministic stars. The game code
    still restores every erased rectangle from FB2 exactly as it did on the
-   branch, so gameplay and sprite rendering remain the original ones. */
+   original version, so gameplay and sprite rendering remain unchanged. */
 static uint32_t sh_bg_rnd;
 static uint32_t sh_bg_rand(void) {
   sh_bg_rnd = sh_bg_rnd * 1103515245u + 12345u;
@@ -446,10 +446,9 @@ void gc_run_shmup(uint32_t *fbin) {
   while (!(B(4) & 8) || !(V(4) & 4))
     if ((uint32_t)(tick_() - t0) > 200000000u) fail(2);
 
-  /* Two framebuffers only: the game presents through main's present(), which
+  /* Two framebuffers only: the game presents through present(), which
      owns the flip mailbox and the present_active bookkeeping. Writing V(8)/V(12)
-     by hand left that state stale, so the next present_wait() - returning to the
-     launcher, or a JTAG hold - failed with FAIL=5. */
+     directly would leave that state stale and break the next present_wait(). */
   sh_saved_triple = triple_buffer;
   blit_fence();
   present_wait();
@@ -486,7 +485,7 @@ void gc_run_shmup(uint32_t *fbin) {
     blit_batch_begin();
     update();
 
-    /* The branch's ASCII HUD already covers sh_score/wave/lives. Add the common
+    /* The game's ASCII HUD already covers sh_score/wave/lives. Add the common
        game-center exit hint in the same raster path, so it follows the same
        double buffer instead of being a CPU-written overlay. */
     draw();

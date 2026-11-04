@@ -1,10 +1,10 @@
 /* quantum-burst (MIT) inside the boot game center: where every piece of art
    lives in the engine's DMA window.
 
-   main's blit engine only accepts COPY/BLEND source and destination addresses
-   inside 0x00100000..0x00800000 (rtl/blit_dma.v), so the branch's own layout
+   The blit engine only accepts COPY/BLEND source and destination addresses
+   inside 0x00100000..0x00800000 (rtl/blit_engine.v), so the original layout
    (map at 0x00400000 with a widened 16 MiB aperture) cannot be reused as is.
-   The game-center layout uses the space main already reserves:
+   The game-center layout uses the space already reserved:
 
      0x001E1000 .. 0x001FA300   title + mine + 8x8 font atlases  (124 KiB gap
                                 between FB0 and FB1)
